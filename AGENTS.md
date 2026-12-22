@@ -27,6 +27,18 @@ The host owns trust decisions and effects.
 - State the distinction between proved and tested behavior. In particular,
   the Rust interpreter is checked against examples, not verified by Lean.
 
+## Writing language documentation
+
+- Lead the README with a short example of Shikaku's named syntax.
+  Show the code before installation instructions or compiler details.
+- Introduce each language feature with an example, then explain what
+  it means using the names and values in the example.
+- Keep runnable policies in `examples/` and compile them in CI. Copy
+  excerpts verbatim and link directly to the complete source.
+- Label proposed syntax and examples that intentionally fail to compile.
+- Keep the formal grammar and bytecode format in [GRAMMAR.md](docs/GRAMMAR.md)
+  and compiler internals in [DESIGN.md](docs/DESIGN.md).
+
 ## Checks
 
 Run `typos` from the repository root. From `lean/`:
