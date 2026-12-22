@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Lean
+        env:
+          SHA256: dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
+        run: |
+          version=$(sed 's|^leanprover/lean4:v||' lean-toolchain)
+          cd "$RUNNER_TEMP"
+          archive="lean-$version-linux.tar.zst"
+          curl -fsSLO "https://github.com/leanprover/lean4/releases/download/v$version/$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar --zstd -xf "$archive"
+          echo "$RUNNER_TEMP/lean-$version-linux/bin" >> "$GITHUB_PATH"
+      - run: lake build

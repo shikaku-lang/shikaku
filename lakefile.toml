@@ -1,0 +1,6 @@
+name = "shikaku"
+defaultTargets = ["Shikaku"]
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "Shikaku"
