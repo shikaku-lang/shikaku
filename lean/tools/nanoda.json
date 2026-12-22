@@ -1,0 +1,10 @@
+{
+  "export_file_path": ".lake/proofs.ndjson",
+  "nat_extension": true,
+  "string_extension": true,
+  "pp_to_stdout": true,
+  "num_threads": 1,
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
+  "unpermitted_axiom_hard_error": true,
+  "print_success_message": true
+}

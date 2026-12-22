@@ -1,0 +1,54 @@
+# Working on Shikaku
+
+Start with [the grant proof](lean/Shikaku/Time.lean), [design](DESIGN.md),
+and [v1 grammar](GRAMMAR.md). Keep the policy language first-order,
+deterministic, and free of I/O. The host owns trust decisions and effects.
+
+## Boundaries
+
+- Keep the semantics, bytecode compiler, and proofs in `lean/`. Match the
+  case of `Shikaku.*` imports in `lean/Shikaku/`. Import new modules from
+  `lean/Shikaku.lean` directly or transitively so the axiom audit sees them.
+  Use the pinned toolchain and standard library.
+- Keep the Rust interpreter in `rust/`. Preserve Rust 1.85, `no_std`, and
+  the fixed stack. Avoid unsafe code, allocation, and dependencies in the
+  library. Keep file handling and argument parsing in the host examples.
+- Review changes to source typing, opcodes, wire bytes, costs, and stack
+  limits together. Version incompatible changes. Check both interpreters,
+  examples, and fixtures. Explain the invariant above each nontrivial
+  calculation, including units and overflow behavior.
+- Keep the ShellGuard specification independent of the compiler and VM.
+  Never weaken a theorem or change the oracle to accommodate an implementation.
+  No proof holes, new axioms, or compiler-trusting proof shortcuts.
+- State the distinction between proved and tested behavior. In particular,
+  the Rust interpreter is checked against examples, not verified by Lean.
+
+## Checks
+
+Run `typos` from the repository root. From `lean/`:
+
+```sh
+lake build
+LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
+lake env lean -DwarningAsError=true Audit.lean
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shikaku ../grant.shk
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
+lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
+```
+
+Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
+Keep the CI release checksum aligned with `lean/lean-toolchain`. From `rust/`:
+
+```sh
+cargo +1.85.0 check --locked --all-targets
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo test --locked --doc
+cargo run --locked --example eval -- ../grant.shk --words 10,30,39 --budget 4
+cargo run --locked --example status -- ../status.shk
+```
+
+Only for an intentional change to the shared vectors, use
+`lake env lean --run Check.lean --write-fixtures` from `lean/` and review
+each changed byte and decision in `rust/tests/fixtures/status.txt`.

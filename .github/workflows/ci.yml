@@ -11,6 +11,9 @@ jobs:
   lean:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lean
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,4 +29,52 @@ jobs:
           echo "$SHA256  $archive" | sha256sum --check
           tar --zstd -xf "$archive"
           echo "$RUNNER_TEMP/lean-$version-linux/bin" >> "$GITHUB_PATH"
-      - run: lake build
+      - name: Build, replay, and audit proofs
+        run: |
+          lake build
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
+          lake env lean -DwarningAsError=true Audit.lean
+      - name: Check exported proofs with Nanoda
+        run: |
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
+            Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+            Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+            Shikaku.Status.refines Shikaku.Status.noninterference \
+            Shikaku.Status.history_noninterference > .lake/proofs.ndjson
+          nanoda_bin tools/nanoda.json
+      - name: Compare compiler output to both proved programs
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shikaku ../grant.shk
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shk
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
+          lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
+      - name: Run the emitted bytes in Rust
+        working-directory: rust
+        run: |
+          cargo +stable run --locked --example eval -- ../grant.shk --words 10,30,39 --budget 4
+          cargo +stable run --locked --example status -- ../status.shk
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 check --locked --all-targets
+      - name: Check formatting and lints
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Test the interpreter and shared fixtures
+        run: |
+          cargo +stable test --locked --all-targets
+          cargo +stable test --locked --doc
