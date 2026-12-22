@@ -154,6 +154,7 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
+| The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
 | Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |
 
 ## Next proof
