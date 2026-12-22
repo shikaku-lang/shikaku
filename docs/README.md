@@ -68,13 +68,17 @@ Pick one question and follow it across that boundary.
 
 ## Background and proposals
 
-- [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
-  a service should accept, and for what purpose.
+[Influences](INFLUENCES.md) starts with Martín Abadi on whose word
+a service should accept, and for what purpose.
+
+The following proposals explore extensions to the language:
+
+- [Sum types and exhaustive matching](ENUMS.md) shows how to check a
+  macaroon caveat and prove that its bytecode ignores unused inputs.
 - [Parameterized data and predicates](TYPES.md#proposal-parameterized-data-and-predicates)
   considers a shared schema language for Proofbuf and Shikaku.
 - [Modes](MODES.md) works through two ways to run one credential rule:
-  checking a macaroon and issuing one. Both this and the generics
-  proposal are design sketches.
+  checking a macaroon and issuing one.
 
 For maintenance, see the [build and test commands](../AGENTS.md#checks)
 and the [Rust release process](RELEASING.md).
