@@ -108,6 +108,40 @@ Flattening nested predicates would preserve the answer on total facts
 but change the positions of the AND instructions. The existing wire
 format and bytecode compiler need no new instructions.
 
+## Specializing a fixed program
+
+From `lean/`, after `lake build`:
+
+```sh
+lake env lean --run Main.lean compile ../examples/status.shikaku ../status.shk
+lake env lean --run Main.lean specialize ../status.shk .lake/status.rs
+cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+```
+
+The [generated Rust](../rust/tests/fixtures/status.rs) takes two flags,
+nine words, and four identifiers. It computes the decision directly.
+This lets a Rust proof use the predicate repeatedly without unrolling
+the interpreter at every call.
+
+[Specialize.lean](../lean/Shikaku/Specialize.lean) partially evaluates
+the VM. The instructions and budget are known, but the facts are not.
+For example, `word:4 word:5 lt` pushes two expressions and replaces them
+with the expression for `words[4] < words[5]`. Evaluating the resulting
+stack gives the same values as taking the corresponding VM steps.
+The proof includes underflow, type mismatches, and invalid final stacks.
+
+The command uses the full v1 budget of 1,024 instructions. It rejects
+invalid programs before writing output. [Rust.lean](../lean/Shikaku/Rust.lean)
+prints the remaining expression as a sequence of local bindings. Each
+array has length one past its largest index, or zero if unused. A caller
+must supply these complete tables and allow the full cost of the program.
+Use the VM when missing facts or an insufficient budget must be reported
+at runtime.
+
+Lean proves the transformation to a typed expression. The Rust printer
+is outside that proof. [Check the actual Rust](AUDIT.md#check-the-generated-rust)
+against the interpreter for the fixed status program with Kani.
+
 ## ShellGuard bindings
 
 The independent [reference](../lean/Shikaku/Reference.lean) models a restricted
@@ -148,12 +182,15 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
 | A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
 | Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
+| Specializing any byte stream preserves the Lean VM result, including rejection | `specialize_correct` in Lean |
+| Specializing the status bytes recovers the typed policy and agrees with the reference | `Status.specialized` and `Status.specialized_iff` |
 | The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
 | The status policy emits the specified 72 bytes and costs 34 instructions | `Status.assembled` and `Status.cost` |
 | Those bytes implement the independent relation for every grant, query, and sample | `Status.check_exact` and `Status.decision_iff` |
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
+| The generated Rust predicate agrees with the Rust VM on every input to the fixed status program | [Kani harness](../rust/tests/status.rs) and [instructions](AUDIT.md#check-the-generated-rust) |
 | The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
 | Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |
 

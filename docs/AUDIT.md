@@ -80,6 +80,7 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.Surface.conjoin_iff \
   Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+  Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \
   Shikaku.Status.history_noninterference > .lake/proofs.ndjson
 lake env nanoda_bin tools/nanoda.json
@@ -92,6 +93,39 @@ and exported. For a stronger review, state the expected proposition
 independently in a trusted environment and compare declarations. See
 Lean's [proof validation guide](https://lean-lang.org/doc/reference/4.37.0/ValidatingProofs/)
 for the distinction between replay, external checking, and comparison.
+
+## Check the generated Rust
+
+From `lean/` after the build, check the bytes against the Lean literals
+before comparing the emitted Rust with the fixture:
+
+```sh
+lake env lean --run Main.lean compile ../examples/grant.shikaku ../grant.shk
+lake env lean --run Main.lean compile ../examples/status.shikaku ../status.shk
+lake env lean --run Check.lean --binaries ../grant.shk ../status.shk
+lake env lean --run Main.lean specialize ../status.shk .lake/status.rs
+cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+```
+
+CI checks this reproduction and runs both Rust paths on the 17 cases
+derived from `ShellGuard.allowed`. For an optional exhaustive comparison,
+run the following from `rust/` with Kani 0.68.0:
+
+```sh
+cargo kani --tests --harness fixed_status_matches_specialization --output-format terse
+```
+
+The [harness](../rust/tests/status.rs) fixes the 72 bytes from
+`../status.shk` and leaves every bit of the three input arrays symbolic.
+It checks that the interpreter returns `Ok(generated::allowed(...))`
+with budget 34. Look for successful verification and all three covers:
+allow, deny, and an allowed grant whose endpoint exceeds `u64::MAX`.
+The unwind bound includes the loop exit after instruction 34.
+
+This compares two Rust implementations for one program. It cannot
+exclude a shared mistake, prove the printer for other programs, or
+verify the host's mapping of real requests to slots. Review that mapping
+against [the entry block](../examples/status.shikaku) and `Status.facts`.
 
 ## Make the proof fail
 

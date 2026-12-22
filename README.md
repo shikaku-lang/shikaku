@@ -99,6 +99,11 @@ for every input to that program. Separate proofs check the job window
 and login cache against the same predicate. ShellGuard uses Shikaku
 only for verification.
 
+Shikaku can also [specialize the bytecode](docs/DESIGN.md#specializing-a-fixed-program)
+to generate a [Rust predicate](rust/tests/fixtures/status.rs). A
+[separate Kani check](docs/AUDIT.md#check-the-generated-rust) compares that
+function with the interpreter for every input to the status program.
+
 ## What Lean checks
 
 The compiler preserves the meaning of the typed expression produced by the

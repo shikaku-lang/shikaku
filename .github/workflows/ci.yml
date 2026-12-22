@@ -44,6 +44,7 @@ jobs:
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
             Shikaku.Surface.conjoin_iff \
             Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+            Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
@@ -53,6 +54,10 @@ jobs:
           lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shk
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
           lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
+      - name: Reproduce the Rust predicate from the checked bytecode
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shk .lake/status.rs
+          cmp .lake/status.rs ../rust/tests/fixtures/status.rs
       - name: Run the emitted bytes in Rust
         working-directory: rust
         run: |

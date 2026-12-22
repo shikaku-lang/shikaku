@@ -10,6 +10,9 @@ complete set of declarations emitted by the build. -/
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
 #check Shikaku.validation_iff
+#check Shikaku.specialize_correct
+#check Shikaku.Status.specialized
+#check Shikaku.Status.specialized_iff
 #check Shikaku.Grant.decision_iff
 #check Shikaku.Status.decision_iff
 #check Shikaku.Status.refines
@@ -20,6 +23,9 @@ complete set of declarations emitted by the build. -/
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
 #print axioms Shikaku.validation_iff
+#print axioms Shikaku.specialize_correct
+#print axioms Shikaku.Status.specialized
+#print axioms Shikaku.Status.specialized_iff
 #print axioms Shikaku.Grant.decision_iff
 #print axioms Shikaku.Status.decision_iff
 #print axioms Shikaku.Status.refines

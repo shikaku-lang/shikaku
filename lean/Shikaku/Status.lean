@@ -1,5 +1,5 @@
 import Shikaku.Reference
-import Shikaku.Wire
+import Shikaku.Specialize
 
 /-!
 # Compiling ShellGuard's status check
@@ -94,6 +94,16 @@ denial is consistent with this theorem and the reference assumptions. -/
 theorem decision_iff (g : Grant) (q : Query) (t : Sample) :
     check g q t = some true ↔ allowed g q t := by
   rw [check_exact, Option.some.injEq, policy_iff]
+
+/-- Specializing the pinned bytes recovers the original tree exactly. -/
+theorem specialized : specialize program 34 = some policy := by rfl
+
+/-- The specialized decision agrees with the independent specification. -/
+theorem specialized_iff (g : Grant) (q : Query) (t : Sample) :
+    (specialize program 34).map (fun p => p.eval (facts g q t)) = some true ↔
+      allowed g q t := by
+  rw [specialize_correct]
+  exact decision_iff g q t
 
 /-- Cache only the admission summary. A new sample rechecks authority
 before each reply, without reading the private command again. -/

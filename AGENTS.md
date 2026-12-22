@@ -50,6 +50,8 @@ lake env lean -DwarningAsError=true Audit.lean
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shikaku ../grant.shk
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
+lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shk .lake/status.rs
+cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 ```
 
 Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
@@ -64,6 +66,10 @@ cargo test --locked --doc
 cargo run --locked --example eval -- ../grant.shk --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shk
 ```
+
+For changes to specialization, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)
+against the checked status bytes. Regenerate the Rust fixture with
+`specialize` and review the diff instead of editing it by hand.
 
 Only for an intentional change to the shared vectors, use
 `lake env lean --run Check.lean --write-fixtures` from `lean/` and review
