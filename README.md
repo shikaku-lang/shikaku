@@ -2,8 +2,8 @@
 
 # Shikaku
 
+[![crates.io](https://img.shields.io/crates/v/shikaku.svg?logo=rust)](https://crates.io/crates/shikaku)
 [![CI](https://github.com/shikaku-lang/shikaku/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/shikaku-lang/shikaku/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/shikaku.svg)](https://crates.io/crates/shikaku)
 [![docs.rs](https://docs.rs/shikaku/badge.svg)](https://docs.rs/shikaku/)
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
