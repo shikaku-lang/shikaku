@@ -8,3 +8,6 @@ repository = "https://github.com/shikaku-lang/shikaku"
 license = "MIT OR Apache-2.0"
 categories = ["no-std", "authentication"]
 keywords = ["authorization", "policy", "interpreter"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

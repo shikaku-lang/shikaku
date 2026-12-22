@@ -1,6 +1,7 @@
 import Shikaku.Frontend
+import Shikaku.Rust
 
-/-! Compile a text policy, or inspect a complete v1 byte stream. All file
+/-! Compile a text policy, or inspect or specialize a v1 byte stream. All file
 access lives in this driver. The policy itself has no I/O operations. -/
 
 open Shikaku
@@ -58,4 +59,12 @@ def main (args : List String) : IO Unit := do
     | .error msg => throw <| IO.userError s!"{input}: {msg}"
     | .ok code => IO.FS.writeBinFile output ⟨code.toArray⟩
   | ["inspect", path] => inspectProgram path
-  | _ => throw <| IO.userError "usage: lake env lean --run Main.lean (compile INPUT OUTPUT | inspect FILE)"
+  | ["specialize", input, output] =>
+    let bytes := (← readBounded input 2052).toList
+    -- Every valid v1 program fits the full instruction budget.
+    let some p := specialize bytes 1024
+      | throw <| IO.userError s!"{input}: invalid v1 program"
+    IO.FS.writeFile output (Rust.render p)
+  | _ =>
+    throw <| IO.userError
+      "usage: lake env lean --run Main.lean (compile INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT)"
