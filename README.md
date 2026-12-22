@@ -10,6 +10,14 @@
 
 Shikaku is an experimental language for writing authorization predicates.
 
+The implementation consists of a compiler written in Lean and a VM written
+in safe Rust, designed for `no_std` and requiring no allocator.
+
+In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
+A proof of the first ends with the second. □
+
+## Example
+
 A reader can lose access to a job between asking for its status and
 receiving the reply. In the [ShellGuard example](examples/status.shikaku),
 the host checks `status` both when it accepts the request and before
@@ -41,9 +49,6 @@ The host chooses the policy, supplies immutable facts for each check,
 and acts on the Boolean result. The [Lean compiler](lean/) turns the
 policy into bytecode. The [Rust interpreter](rust/) runs it without
 an allocator, unsafe code, a JIT, or dependencies.
-
-In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
-A proof of the first ends with the second. □
 
 ## Run the policy
 
