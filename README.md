@@ -18,10 +18,12 @@ A proof of the first ends with the second. □
 
 ## Example
 
-A reader can lose access to a job between asking for its status and
-receiving the reply. In the [ShellGuard example](examples/status.shikaku),
-the host checks `status` both when it accepts the request and before
-it delivers the reply. Here's part of the policy:
+In the [ShellGuard example](examples/status.shikaku), an authorized reader
+can lose access to a job between asking for its status and receiving the reply. 
+The host checks `status` both when it accepts the request and before
+it delivers the reply.
+
+Here's part of the policy:
 
 ```rust
 predicate status(grant: Grant, request: Request, facts: Facts) {
