@@ -1,5 +1,8 @@
 # Shikaku v0.1
 
+For a first program, [walk through a retry](TUTORIAL.md). To find
+the implementation of a rule, use the [source map](README.md#follow-the-code).
+
 This document specifies the text accepted by the reference compiler and
 the bytes accepted by the interpreter. The language is a quantifier-free,
 many-sorted fragment of first-order logic. Its only free variables are
@@ -7,11 +10,10 @@ the indexed facts. Two input syntaxes share the same typed core and
 bytecode. The named syntax is experimental. See the [type system](TYPES.md)
 for a worked example of type checking and erasure.
 
-The language version follows the major and minor versions of the
-[`shikaku` crate](../rust/Cargo.toml). The 0.1.x series corresponds to
-Shikaku v0.1. The [bytecode format](#bytecode) has its own version.
-For example, `status.shk` is source and `status.shkc` contains SHK v1
-bytecode. The interpreter checks the header, not the filename.
+The language and [bytecode](#bytecode) share the major and minor
+versions of the [`shikaku` crate](../rust/Cargo.toml). For the 0.1.x
+series, both are Shikaku v0.1. The compiler reads `status.shk` and
+writes `status.shkc`. The interpreter checks the header, not the filename.
 
 ## Text
 
@@ -142,11 +144,15 @@ without overflow, first reject `now < start`, then test
 
 ## Bytecode
 
-The four bytes `53 48 4b 01` (hex) identify SHK v1 bytecode. Each instruction
-is exactly two bytes: opcode, then operand. There are no variable-length
-fields, padding, terminators, or trailing data. The following opcode column
-is **decimal**. In a stack effect, the rightmost input is on top. Lower
-values are preserved. Every instruction pushes exactly one value.
+Shikaku v0.1 bytecode begins with `53 48 4b 01` (hex). This is ASCII
+`SHK` followed by the fixed format marker `01`. The marker does not
+encode the crate version.
+
+Each instruction has a one-byte opcode and a one-byte operand. There are
+no variable-length fields, padding, terminators, or trailing data.
+The opcode column is **decimal**. In a stack effect, the rightmost input
+is on top. Lower values are preserved. Every instruction pushes exactly
+one value.
 
 | Opcode | Operand | Source | Stack inputs | Result |
 | ---: | --- | --- | --- | --- |
@@ -167,6 +173,11 @@ values are preserved. Every instruction pushes exactly one value.
 For example, `(lt word:0 word:1)` encodes as
 `53 48 4b 01 02 00 02 01 0a 00` in hex. For inputs 12 and 20 it returns
 true. Reversing the loads changes the comparison.
+
+Read the table alongside [`Op.encode` and `Op.decode`](../lean/Shikaku/Wire.lean),
+then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) with
+[`run` in Rust](../rust/src/lib.rs#L348). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
+uses opcodes 2 and 12.
 
 ## Validation and budget
 

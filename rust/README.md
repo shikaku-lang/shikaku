@@ -6,9 +6,13 @@
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
 A `no_std` interpreter for Shikaku v0.1 authorization predicates. It
-borrows the caller's SHK v1 bytecode and input tables, uses a fixed stack,
+borrows the caller's bytecode and input tables, uses a fixed stack,
 and has no dependencies. Rust 1.85 or later is sufficient. Building and
 testing this crate does not require Lean.
+
+Use this crate when your application needs to load a reviewed policy as
+data. For a fixed rule you can also [generate a standalone Rust function](https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md#generate-a-rust-function).
+To check an existing implementation, [use Shikaku in a Kani harness](https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md#model-check-rust).
 
 ## Quick start
 
@@ -50,6 +54,12 @@ The budget counts instructions. For this program, a budget below four returns
 [`Error::BudgetExceeded`](https://docs.rs/shikaku/latest/shikaku/enum.Error.html#variant.BudgetExceeded)
 before the interpreter reads any facts.
 
+The [first tutorial](https://github.com/shikaku-lang/shikaku/blob/main/docs/TUTORIAL.md#put-a-clock-on-it)
+shows the contents of the stack after each instruction. The [Lean walkthrough](https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md#why-subtract)
+explains why the VM can check the grant's age even if its expiration
+would overflow. See [`Program::evaluate`](https://docs.rs/shikaku/latest/shikaku/struct.Program.html#method.evaluate)
+for the distinction between missing inputs and a denial.
+
 ## Compiling policies
 
 The Lean compiler, wire specification, and proof audit guide live in the
@@ -61,8 +71,11 @@ The Lean compiler, wire specification, and proof audit guide live in the
 cargo run --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 ```
 
-The Rust implementation is tested against shared vectors, not formally proved
-equivalent to the Lean interpreter.
+For a complete example of a host that reuses the same program, see
+[the status example](https://github.com/shikaku-lang/shikaku/blob/main/rust/examples/status.rs).
+The [audit guide](https://github.com/shikaku-lang/shikaku/blob/main/docs/AUDIT.md#check-the-generated-rust)
+explains the shared test cases and fixed-program Kani comparison. General
+equivalence of the Rust and Lean interpreters remains open.
 
 ## License
 

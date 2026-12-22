@@ -8,14 +8,9 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-Shikaku is an experimental first-order language for specifying
-authorization policies. You can run a policy in Shikaku's safe Rust
-interpreter or use the [Lean compiler](lean/) to generate a
-[standalone Rust function](rust/tests/fixtures/status.rs) from it.
-
-The interpreter is small enough to run inside
-[Kani](https://model-checking.github.io/kani/), so you can model check
-Rust code against an independent, executable specification.
+Shikaku is an experimental language for writing authorization rules.
+You can use a rule to model check Rust code with Kani, generate a
+standalone Rust function, or run bytecode in an embedded Rust VM.
 
 In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
 A proof of the first ends with the second. □
@@ -27,9 +22,9 @@ can lose access to a job between asking for its status and receiving the reply.
 The host checks `status` both when it accepts the request and before
 it delivers the reply.
 
-Here's part of the policy:
+Here is the part that handles revocation.
 
-```rust
+```text
 predicate status(grant: Grant, request: Request, facts: Facts) {
     require eligible(grant, facts);
     require matches(grant, request, facts);
@@ -51,11 +46,25 @@ Every `require` must hold. If `facts.revoked` is true at delivery,
 `live`, `eligible`, and `status` all return false. The host withholds
 the cached reply.
 
-The host chooses the policy, supplies immutable facts for each check,
-and acts on the Boolean result. The [Lean compiler](lean/) compiles
-[Shikaku v0.1](docs/GRAMMAR.md) source (`.shk`) to SHK v1 bytecode
-(`.shkc`). The [Rust interpreter](rust/) supports `no_std` and needs
-no allocator, JIT, or dependencies.
+**New to logic languages?** [Follow one lost reply](docs/TUTORIAL.md)
+from a Rust truth table to the four instructions that check a grant's
+lifetime. You'll also see why a retry can get a different answer from
+a new request at the same instant in [the Lean model](docs/LEAN.md#from-an-answer-to-a-reply).
+
+## Choose a Rust workflow
+
+The [Lean compiler](lean/Main.lean) turns [Shikaku v0.1](docs/GRAMMAR.md)
+source (`.shk`) into bytecode (`.shkc`). [Build the example once](docs/THREE-WAYS.md#build-the-common-input)
+and use the same bytes in three workflows.
+
+| I want to... | Start here |
+| --- | --- |
+| Check existing Rust code against an executable rule | [Model checking with Kani](docs/THREE-WAYS.md#model-check-rust) |
+| Build a fixed policy into an application | [Generate and call a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) |
+| Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
+
+The host chooses a policy, supplies fresh facts, and acts on the result.
+Neither Rust execution path needs Lean at runtime.
 
 ## Run the policy
 
@@ -99,7 +108,7 @@ reveal a later change in job status or restore access after revocation.
 
 Kani holds the 72-byte program fixed and treats all 1,090 input bits
 as symbolic. It proves that the interpreter agrees with a Rust
-transcription of [`ShellGuard.allowed`](lean/Shikaku/Reference.lean#L62)
+transcription of [`ShellGuard.allowed`](lean/Shikaku/Reference.lean#L85)
 for every input to that program. Separate proofs check the job window
 and login cache against the same predicate. ShellGuard uses Shikaku
 only for verification.
@@ -121,9 +130,9 @@ Parsing, name resolution, and the Rust implementation are tested against
 the model. They have no general equivalence proof. This prototype has no
 cryptographic operations, credential issuer, or policy I/O.
 
-- [Type system, from named fields to VM values](docs/TYPES.md)
-- [Grammar, execution limits, and byte encoding](docs/GRAMMAR.md)
-- [Design, input bindings, and proof boundaries](docs/DESIGN.md)
+- [Read your first proof and try it in Lean](docs/LEAN.md)
+- [Find a definition, test, or theorem in the source](docs/README.md#follow-the-code)
+- [Language, compiler, and VM references](docs/README.md#the-current-language)
 - [Audit the proofs, rerun them in Nanoda, and try breaking one](docs/AUDIT.md)
 - [Build and test commands](AGENTS.md)
 
@@ -135,21 +144,10 @@ to decide the question at hand. A service might trust an employer to
 say who works there but reserve for itself the decision about who may
 read a job's status.
 
-Start with Abadi's [Logic in Access Control](https://users.soe.ucsc.edu/~abadi/Papers/fosad-acllogic.pdf).
-Sections 2 and 4.1 distinguish what a principal says from what it
-controls. Section 7.2 examines John DeTreville's **Binder**,
-where a signed certificate can carry a rule attributed to its issuer.
-
-Matt Blaze and his collaborators showed how local policy can use
-credentials in **PolicyMaker** and **KeyNote**. **Pact** and Dan
-Robinson's **Ivy** at Chain offer two precedents for expressing
-authorization as a small set of declarative checks.
-**Mercury** suggests how to [derive an issuer from a verifier](docs/MODES.md)
-by changing which arguments a predicate receives and which it produces.
-
-See [Influences and further reading](docs/INFLUENCES.md) for the papers,
-languages, and systems behind these ideas, including Macaroons, Biscuit,
-and the type systems that informed the design.
+Read [the history behind these choices](docs/INFLUENCES.md), from
+Binder and KeyNote to partial evaluation and bounded model checking.
+The [modes proposal](docs/MODES.md) explores what Mercury might teach
+us about generating an issuer from a verifier.
 
 ## License
 

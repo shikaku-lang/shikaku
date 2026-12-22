@@ -1,5 +1,9 @@
 # Shikaku's type system
 
+New to predicates? [Trace the job comparison](TUTORIAL.md#find-the-value-behind-a-name)
+before reading the rules below. For the proof after type checking,
+see [how a Boolean comparison becomes a proposition](LEAN.md#read-a-policy-as-a-proposition).
+
 Shikaku v0.1 is a statically typed, first-order predicate language with
 nominal types and nonrecursive definitions. A predicate takes named
 records of facts and tests a conjunction of requirements. Its successful

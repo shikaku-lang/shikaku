@@ -1,5 +1,9 @@
 # Auditing a Shikaku proof
 
+For a first encounter with Lean, [run a theorem's examples](LEAN.md#ask-lean)
+and [match each requirement to the proposition](LEAN.md#read-a-policy-as-a-proposition)
+before auditing the proof. For the Rust side, [run both implementations](THREE-WAYS.md).
+
 Start with [the grant rule](../lean/Shikaku/Time.lean). It states that the age
 check accepts the half-open interval. [Grant.lean](../lean/Shikaku/Grant.lean)
 connects that rule to the exact bytes you can run. Two more general
@@ -121,6 +125,19 @@ It checks that the interpreter returns `Ok(generated::allowed(...))`
 with budget 34. Look for successful verification and all three covers:
 allow, deny, and an allowed grant whose endpoint exceeds `u64::MAX`.
 The unwind bound includes the loop exit after instruction 34.
+
+If CBMC runs out of memory, a failed run leaves the question open.
+With Kani 0.68.0 you can also try optimizing Rust's intermediate
+representation (MIR) before model checking. Run this from `rust/`.
+
+```sh
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --tests --harness fixed_status_matches_specialization --output-format terse
+```
+
+This option uses the nightly compiler that comes with Kani. Record
+the flag with the result because the checker sees optimized MIR. The
+program, symbolic inputs, assertions, covers, and unwind bound stay
+the same. Check all three covers again.
 
 This compares two Rust implementations for one program. It cannot
 exclude a shared mistake, prove the printer for other programs, or

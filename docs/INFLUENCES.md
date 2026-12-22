@@ -1,5 +1,32 @@
 # Influences and further reading
 
+If you came here from the tutorials, follow the question you just met.
+
+- [Who gets to supply a fact?](#credentials-as-policy) Compare the
+  credentials in Binder with the host's [retry decision](TUTORIAL.md#who-decides-what-to-believe).
+- [Where did the instruction loop go?](#specializing-an-interpreter)
+  Compare two uses of the same stack machine.
+- [How can a finite bound cover every input?](#looking-for-a-counterexample)
+  Follow one fixed program into a Rust model checker.
+
+## Why start with a clock?
+
+Shikaku's [first Lean file](https://github.com/shikaku-lang/shikaku/blob/2167ffcfca16c1d78bb5b0d518bf0ae27cac0074c3ed4489cdd7a54912f8969f/Shikaku.lean)
+had one definition and one theorem. Given a start tick and a lifetime,
+does comparing the age give exactly the intended interval? You can
+still read that argument in [Time.lean](../lean/Shikaku/Time.lean).
+
+The [compiler and VM](https://github.com/shikaku-lang/shikaku/pull/1)
+made the same question executable from [four instructions](TUTORIAL.md#put-a-clock-on-it).
+The [named frontend](https://github.com/shikaku-lang/shikaku/pull/3)
+let the author spell the inputs `grant.claimed`, `grant.lifetime`, and
+`facts.elapsed`. The [Rust generator](https://github.com/shikaku-lang/shikaku/pull/6)
+made it possible to remove the instruction loop for a fixed rule. Compare
+`v13` and `v14` in the
+[generated function](../rust/tests/fixtures/status.rs) with that first
+theorem. The sum on one side of the theorem and the difference on the
+other are now two Rust implementations of the same test.
+
 ## Martín Abadi: who speaks, and with what authority?
 
 The work of **Martín Abadi** on authentication, access control, and
@@ -57,8 +84,10 @@ restricted AWK variant called AWKWARD.
 Matt Blaze, Joan Feigenbaum, John Ioannidis, and Angelos D. Keromytis
 designed [KeyNote](https://www.rfc-editor.org/rfc/rfc2704.html) around one
 assertion language for local policy and signed credentials. The application
-supplies the action attributes. That is a precedent for a host supplying
-facts and keeping responsibility for enforcement.
+supplies the action attributes. Section 3 of the 1999 RFC describes
+name-value pairs. Compare [the Rust host](../rust/examples/status.rs),
+where the same kind of interface uses typed, numbered slots. The
+application still decides what a value means and enforces the answer.
 
 - [Macaroons](https://theory.stanford.edu/~ataly/Papers/macaroons.pdf)
   let a holder add restrictions. The [mode sketch](MODES.md) uses the
@@ -130,6 +159,36 @@ level can double the size at each step.
 - The [eBPF verifier](https://docs.kernel.org/bpf/verifier.html)
   tracks machine state before execution. The Shikaku VM needs just one
   straight-line pass to check its stack. See [validation](DESIGN.md#from-an-expression-to-bytes).
+
+## Specializing an interpreter
+
+Imagine stopping an interpreter just before it needs an input. How much
+work could it finish if it already knew the whole program? Jones, Gomard,
+and Sestoft's [Partial Evaluation and Automatic Program Generation](https://raspi.itu.dk/people/sestoft/pebook/pebook.html)
+explains the idea in terms of two arguments. Fix the first and produce
+a new program waiting for the second.
+
+For Shikaku the first argument is the bytecode. The second is the facts.
+At instruction 25 of the [status example](THREE-WAYS.md#build-the-common-input),
+the [VM](../rust/src/lib.rs) compares two actual words. The
+[specializer](../lean/Shikaku/Specialize.lean) can do the stack
+manipulation now, leaving a comparison for later. Look at `v11` in the
+[result](../rust/tests/fixtures/status.rs). You can still see the
+comparison, but there is no opcode to decode and no stack to pop.
+
+## Looking for a counterexample
+
+Biere, Cimatti, Clarke, and Zhu's [Symbolic Model Checking without BDDs](https://www.cs.cmu.edu/~emc/papers/Conference%20Papers/Symbolic%20Model%20Checking%20Without%20BDDs.pdf)
+describes a way to ask whether a counterexample of a given length exists.
+Encode the steps and the failure as a Boolean formula. A satisfying
+assignment tells you how to reach the failure. A bound that misses
+longer executions can leave important behavior unexplored.
+
+Compare the [Kani harness](../rust/tests/status.rs). It fixes a program
+with no jumps and exactly 34 instructions. That lets the author justify
+an unwind bound from the program itself, while leaving all the inputs
+symbolic. The [walkthrough](THREE-WAYS.md#model-check-rust) explains
+the extra loop check and the separate questions asked by `cover!`.
 
 ## Data and proof tools
 

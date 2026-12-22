@@ -3,9 +3,21 @@ import Shikaku.Surface
 /-!
 # Reading a Shikaku policy
 
-Fold the source left to right. An open call lives on an explicit stack,
-so even a long run of unmatched parentheses cannot nest parser calls.
-The local mutation below is confined to the parser, not the language.
+Start at `parse` at the bottom of this file. The first characters select
+one of two paths to a [typed expression](Core.lean).
+
+* [status.shk](../../examples/status.shk) starts with `//`. The
+  [named frontend](Surface.lean) resolves the job comparison through
+  predicate parameters, field types, and entry bindings.
+* [status.core.shk](../../examples/status.core.shk) starts with `;`.
+  `parseCore` can read `(eq.id id:0 id:1)` directly. It checks that both
+  operands are identifiers. The distinction between
+  [jobs and windows](../../docs/TYPES.md#source-types-and-representations)
+  has already been erased.
+
+The [core grammar](../../docs/GRAMMAR.md#core-expressions) allows nested
+calls. We keep unfinished calls on an explicit stack and scan once from
+left to right, so nesting in the text never nests parser calls.
 -/
 
 set_option autoImplicit false
@@ -13,6 +25,9 @@ set_option autoImplicit false
 namespace Shikaku
 namespace Parser
 
+/-- A parser stack holds syntax. A VM stack later holds values. For
+example, `id:0` pushes a tree describing a load here. No facts are needed
+until execution. `opening` and `operator` mark unfinished calls. -/
 private inductive Item where
   | opening (offset : Nat)
   | operator (name : String) (offset : Nat)
@@ -20,14 +35,18 @@ private inductive Item where
   | word (e : Expr .word)
   | ident (e : Expr .ident)
 
-/-- Check the spelling before narrowing: conversion to UInt8 alone
-would silently interpret 256 as slot zero. -/
+/-- Every allowed byte has at most three decimal digits. Round-tripping
+through a natural number excludes leading zeros. Check the range before
+conversion to `UInt8`, which would silently turn 256 into slot zero. -/
 private def index (s : String) (offset : Nat) : Except String UInt8 := do
   if s.utf8ByteSize ≤ 3 then
     if let some n := s.toNat? then
       if n ≤ 255 && toString n == s then return n.toUInt8
   throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
 
+/-- Each prefix length includes the colon. Advance by that many ASCII
+bytes so a bad index points at the number itself. A `const` uses the
+same byte syntax but embeds its value directly in the expression. -/
 private def atom (s : String) (offset : Nat) : Except String Item := do
   match s.splitOn ":" with
   | ["true"] => return .flag (.bool true)
@@ -42,6 +61,9 @@ private def atom (s : String) (offset : Nat) : Except String Item := do
 is on top. Requiring the operator immediately below the arguments
 checks arity and prevents consuming an enclosing call's operands. -/
 private def close (stack : List Item) (offset : Nat) : Except String (List Item) := do
+  -- For (lt word:4 word:5) we see word:5 first. Restore the original
+  -- order in .lt a b so the policy asks whether the current second
+  -- precedes certificate expiry. Preserve the enclosing stack s.
   match stack with
   | .flag a :: .operator "not" _ :: s => return .flag (.not a) :: s
   | .flag b :: .flag a :: .operator "and" _ :: s => return .flag (.and a b) :: s
@@ -71,8 +93,10 @@ private def close (stack : List Item) (offset : Nat) : Except String (List Item)
 end Parser
 open Parser
 
-/-- Parse exactly one predicate. Byte offsets start at zero. Each atom
-and each operator contributes one instruction in the current compiler. -/
+/-- Parse exactly one Boolean expression. Each atom and operator emits
+one instruction, so counting complete tokens gives the exact cost for
+accepted core text. The parser stack can grow with nesting. Assembly
+checks the separate limit on the VM's stack of live values. -/
 def parseCore (source : String) : Except String (Expr .flag) := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
   let mut stack : List Item := []
@@ -84,11 +108,13 @@ def parseCore (source : String) : Except String (Expr .flag) := do
   -- A final newline terminates the last token even when the file ends
   -- immediately after an atom. Comments stop at either kind of line end.
   for c in source.push '\n' do
+    -- Offsets start at zero and count UTF-8 bytes even in a comment.
     let pos := offset
     offset := offset + c.utf8Size
     let newline := c == '\n' || c == '\r'
     if newline then comment := false
     if comment then continue
+
     unless newline || c == ' ' || c == '\t' || c == ';' || c == '(' || c == ')' do
       token := token.push c
       -- The longest valid token is const:255. Bound work on malformed numbers.
@@ -101,6 +127,9 @@ def parseCore (source : String) : Except String (Expr .flag) := do
       let start := pos - token.utf8ByteSize
       terms := terms + 1
       if terms > 1024 then throw s!"byte {start}: policy exceeds 1024 instructions"
+
+      -- Only the token immediately after '(' names an operator. Keep
+      -- that opening position for reporting a missing closing delimiter.
       match stack with
       | .opening left :: s => stack := .operator token left :: s
       | _ => stack := (← atom token start) :: stack
@@ -116,6 +145,8 @@ def parseCore (source : String) : Except String (Expr .flag) := do
     | ')' => stack ← close stack pos
     | _ => pure ()
 
+  -- Matching the whole stack rules out a valid prefix followed by a
+  -- second policy. Any operator still on the stack awaits its ')'.
   match stack with
   | [.flag e] => return e
   | [.word _] | [.ident _] => throw "expected a Boolean policy"
@@ -126,9 +157,10 @@ def parseCore (source : String) : Except String (Expr .flag) := do
       | _ => pure ()
     throw "expected exactly one policy"
 
-/-- A declaration or a line comment selects the named grammar. Dispatch
-once, before lexing: a semicolon ends a requirement in a named module
-but starts a comment in the core syntax. Never retry a failed parse. -/
+/-- Dispatch once using a prefix after leading whitespace. The same
+semicolon ends a requirement in a named module but begins a comment in
+core syntax. A parse failure stays in the selected grammar. Pass the
+original text through so every byte offset still refers to the file. -/
 def parse (source : String) : Except String (Expr .flag) := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
   let start := source.trimAsciiStart

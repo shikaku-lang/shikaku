@@ -1,15 +1,66 @@
 # Shikaku documentation
 
-Read the [ShellGuard policy](../examples/status.shk), then
-[run it](../README.md#run-the-policy) to see how revocation and
-expiration affect access to a cached reply.
+## Start with a question
+
+1. [Can I still send this reply?](TUTORIAL.md) Read a rule like a Rust
+   function, try a type error, and trace a grant through four instructions.
+2. [Where should the rule run?](THREE-WAYS.md) Embed the VM, generate
+   a Rust function, or use a policy only when model checking with Kani.
+3. [What does a proof buy me?](LEAN.md) Run a Lean definition, read a
+   theorem, and follow the result all the way to a reader's reply.
+
+Have Rust and no Lean installation? Start with the [12-byte example](../rust/README.md#quick-start).
+For the full demo, [compile and run the status policy](../README.md#run-the-policy).
+
+## How the pieces fit
+
+Both [named](../examples/status.shk) and [core](../examples/status.core.shk)
+syntax describe the same status rule. The top half of this diagram runs
+in Lean. At the bottom are two ways to compute the answer in Rust and
+one way to check that they agree.
+
+```mermaid
+flowchart TD
+    Named["Named policy (.shk)"] -->|resolve fields| Tree["Typed expression"]
+    Core["Core policy (.shk)"] -->|check slots| Tree
+    Tree -->|compile and encode| Bytes["Bytecode (.shkc)"]
+    Bytes -->|validate| VM["Rust VM"]
+    Bytes -->|specialize and print| Native["Generated Rust function"]
+    VM -->|evaluate| Check["Kani compares answers"]
+    Native -->|call| Check
+```
+
+For this comparison, Kani supplies the same symbolic inputs to both
+paths. A separate [Lean proof](LEAN.md#read-a-policy-as-a-proposition)
+compares the status program with an independent statement of the rule.
+In a running application the host supplies real facts to whichever
+path it uses and decides what to do with the answer.
+
+## Follow the code
+
+The [file driver](../lean/Main.lean) reads and writes files. The
+[Lean library](../lean/Shikaku.lean) works on values. The
+[Rust crate](../rust/src/lib.rs) starts at the bytecode boundary.
+Pick one question and follow it across that boundary.
+
+| Question | Start here | Follow it to |
+| --- | --- | --- |
+| How does `q.job` become `id:0`? | [Named syntax](../lean/Shikaku/Surface/Parser.lean) | [`layout`, `bind`, and `lowerTest`](../lean/Shikaku/Surface.lean) |
+| Why do two spellings give one program? | [`parse`](../lean/Shikaku/Parser.lean#L164) and [`Expr`](../lean/Shikaku/Core.lean) | [`compileSource`](../lean/Shikaku/Frontend.lean#L28) and [file comparisons](../lean/Check.lean) |
+| Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
+| How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L87) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
+| Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L188) | [`Program::validate`](../rust/src/lib.rs#L131) and [VM tests](../rust/tests/vm.rs) |
+| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`run` in Rust](../rust/src/lib.rs#L348) |
+| Who generates `allowed`? | [`specialize`](../lean/Shikaku/Specialize.lean#L132) and [`render`](../lean/Shikaku/Rust.lean#L96) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
+| Which fields may the policy see? | [`entry status`](../examples/status.shk) | [`Status.facts`](../lean/Shikaku/Status.lean#L62) and [the Rust host](../rust/examples/status.rs) |
+| Can a retry reveal a private update? | [Independent reference](../lean/Shikaku/Reference.lean) | [`Status.history_noninterference`](../lean/Shikaku/Status.lean#L222) and [axiom audit](../lean/Audit.lean) |
 
 ## The current language
 
 - [Types](TYPES.md) follows a comparison from a field name to an opcode.
   Try changing a job ID to a window ID to see what the compiler catches.
-- [Grammar](GRAMMAR.md) specifies both Shikaku v0.1 source syntaxes
-  (`.shk`), SHK v1 bytecode (`.shkc`), and the limits on execution.
+- [Grammar](GRAMMAR.md) specifies Shikaku v0.1 source (`.shk`), bytecode
+  (`.shkc`), and execution limits.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies
   the theorem, test, or caller obligation behind each claim.
 - [Audit](AUDIT.md) shows how to inspect the Lean statements, replay

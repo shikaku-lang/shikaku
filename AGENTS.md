@@ -24,14 +24,76 @@ The host owns trust decisions and effects.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
-- State the distinction between proved and tested behavior. In particular,
-  the Rust interpreter is checked against examples, not verified by Lean.
+- State the scope of each claim. Separate Lean theorems, comparisons by
+  Kani for a fixed program, concrete test cases, and host obligations.
+  General equivalence of the Rust and Lean VMs remains open.
+
+## Mathematical Prose Comments
+
+Always document new and changed code in this style. Write for a Rust
+developer meeting logic programming and Lean for the first time. Keep
+the explanation in the same change as the implementation or proof.
+
+- Start modules with the question they answer, a small example, and
+  where their inputs come from and outputs go. Use Lean `/-! ... -/`
+  and `/-- ... -/` or Rust `//!` and `///` for discoverable documentation.
+- Group statements or tactics by idea. Immediately above each nontrivial
+  group, explain what follows from the previous step and why it works.
+  Leave a blank line before the next group. Skip narration of obvious syntax.
+- Use the same example across layers. Map Shikaku names through `entry`
+  slots to the typed tree, Lean proposition, and Rust values as applicable.
+  Define notation, units, preconditions, and failure cases before use.
+- State a theorem in ordinary language. Explain both directions of an
+  equivalence and what the hypotheses exclude. For induction, say what
+  stays invariant and why the claim applies to the smaller problem.
+  Explain what a rewrite buys the reader, even if `simp` finishes the proof.
+- Derive non-obvious bounds and transformations. Show a boundary case
+  that would fail with the obvious alternative. Cite the relevant section
+  of a paper when implementing a published algorithm.
+
+### Example with a proof
+
+In [the status policy](examples/status.shk), `require q.job == g.job;`
+reads `id:0` and `id:1`. [`Status.facts`](lean/Shikaku/Status.lean)
+places the two protocol IDs there. Explain why the proof can replace
+equality of their VM representations with `q.job = g.job` in
+[`ShellGuard.allowed`](lean/Shikaku/Reference.lean). See [the full
+derivation](docs/LEAN.md#read-a-policy-as-a-proposition) for the other
+requirements.
+
+```lean
+-- The two ID comparisons test jobs and windows. In each case,
+-- same_id lets us replace equality of the byte representations with
+-- equality of the protocol IDs. Regrouping exposes the clauses of allowed.
+simp [policy, Expr.eval, facts, allowed, same_id, and_assoc]
+```
+
+### Example with an implementation
+
+Follow [`within`](examples/grant.shk) from [`validAt_iff`](lean/Shikaku/Time.lean)
+to [opcode 12](rust/src/lib.rs). Give the reader the reason for the
+calculation immediately before the calculation.
+
+```rust
+// We want start <= now < start + width. Before the start,
+// checked_sub returns None. Otherwise subtract start from
+// both sides of now < start + width to get age < width.
+// The age fits even if the endpoint exceeds u64::MAX.
+Value::Flag(now.checked_sub(start).is_some_and(|age| age < width))
+```
+
+Before handing off a patch, read the comments alone as a continuous
+argument. Then check each group against the code. Run the examples,
+verify copied output, and follow links in both directions between
+[the guides](docs/README.md) and the declarations they explain. Update
+the source map when moving code. Document generated behavior beside
+the generator and regenerate fixtures instead of annotating them by hand.
 
 ## Writing language documentation
 
-- Use `.shk` for source and `.shkc` for compiled bytecode. Name the
-  language after the crate's major and minor versions (Shikaku v0.1).
-  Refer to the bytecode format separately (SHK v1).
+- Use `.shk` for source and `.shkc` for compiled bytecode. Use the crate's
+  major and minor versions for both the language and bytecode (Shikaku
+  v0.1). The final header byte is a format marker, not a release number.
 - Lead the README with a short example of Shikaku's named syntax.
   Show the code before installation instructions or compiler details.
 - Introduce each language feature with an example, then explain what
@@ -66,6 +128,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo test --locked --doc
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
 ```

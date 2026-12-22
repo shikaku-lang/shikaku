@@ -1,16 +1,37 @@
 import Lean
 import Shikaku
 
-/-! Show the statements and exact assumptions before auditing every imported
-project declaration. Keep this outside the library so it can inspect the
-complete set of declarations emitted by the build. -/
+/-!
+# What did Lean prove, and what did it assume?
 
+Begin with `Shikaku.Status.decision_iff` in the output. `#check` prints
+the type of the proof, which is the proposition it establishes. Compare
+the two sides of its `↔` in [Status.lean](Shikaku/Status.lean) with the
+[reference policy](Shikaku/Reference.lean). In particular, decide whether
+the modeled inputs and the meaning of an allowed request match your intent.
+
+`#print axioms` answers a different question. Which assumptions did this
+proof use, including those inherited from helpers? The final command
+checks those dependencies for every declaration imported from the
+[project library](Shikaku.lean), including private definitions.
+
+See the [audit guide](../docs/AUDIT.md#reproduce-the-checks) for how to
+run this file and replay proofs. [Checking actual compiler output](Check.lean)
+and [testing Rust](../rust/tests/status.rs) are separate tasks.
+-/
+
+-- Start with arithmetic, compilation, and execution. Pay attention to
+-- which statements require successful compilation and which quantify
+-- over arbitrary bytes, including programs the compiler never emits.
 #check Shikaku.validAt64_eq
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
 #check Shikaku.validation_iff
 #check Shikaku.specialize_correct
+
+-- Apply the general results to particular programs. The last statements
+-- move from a single decision to the packets visible over many requests.
 #check Shikaku.Status.specialized
 #check Shikaku.Status.specialized_iff
 #check Shikaku.Grant.decision_iff
@@ -18,6 +39,9 @@ complete set of declarations emitted by the build. -/
 #check Shikaku.Status.refines
 #check Shikaku.Status.noninterference
 #check Shikaku.Status.history_noninterference
+
+-- Display the transitive axiom dependencies of the same selection, so a
+-- reviewer can inspect each theorem even when the full audit passes.
 #print axioms Shikaku.validAt64_eq
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
@@ -34,15 +58,26 @@ complete set of declarations emitted by the build. -/
 
 open Lean
 
+-- `run_cmd` runs while Lean processes this file. Keeping the command
+-- outside the library lets it inspect the finished imported modules.
 run_cmd do
   let env ← getEnv
   let mut count : Nat := 0
+
+  -- The two arrays advance together. Select modules by their hierarchical
+  -- name, so `Shikaku.Wire` counts but an unrelated library does not.
   for mod in env.header.moduleNames, data in env.header.moduleData do
     if (`Shikaku).isPrefixOf mod then
       for decl in data.constNames do
+        -- Follow dependencies even across module boundaries. Accept
+        -- only propositional extensionality, classical choice, and the
+        -- rule identifying related representatives in a quotient.
         for ax in ← collectAxioms decl do
           unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
             throwError "{decl} depends on disallowed axiom {ax}"
         count := count + 1
+
+  -- An empty selection would pass every check above, even if a change
+  -- to the imports accidentally excluded the whole project.
   if count == 0 then throwError "no project declarations found"
   logInfo m!"Audited {count} declarations"

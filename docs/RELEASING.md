@@ -2,9 +2,9 @@
 
 Each new `rust/shikaku/v<VERSION>` tag publishes the `shikaku` crate from
 [`rust/`](../rust/). Use the full Cargo version for the tag. The
-[language](GRAMMAR.md) follows the crate's major and minor versions:
-both `0.1.0` and `0.1.1` correspond to Shikaku v0.1. The SHK bytecode
-version is independent. The first release, `0.1.0`, was published manually.
+[language and bytecode](GRAMMAR.md) follow the crate's major and minor
+versions. For example, `0.1.0` and `0.1.1` both correspond to Shikaku
+v0.1. The first release, `0.1.0`, was published manually.
 
 ## One-time setup
 
