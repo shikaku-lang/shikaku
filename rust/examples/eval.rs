@@ -1,5 +1,10 @@
 //! Evaluate a compiled predicate with public facts supplied on the command line.
 //! The caller chooses the policy and the meaning of each table slot.
+//!
+//! Try [the four-instruction grant](../../docs/TUTORIAL.md) first. Unlike
+//! [the status host](status.rs), this example has no policy-specific fields.
+//! Keep parsing, allocation, diagnostics, and exit codes here so the same
+//! interpreter can run on a host without a filesystem or an allocator.
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +29,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // A denial answers the policy question. A bad file or missing fact
+    // means we could not ask it. Preserve that distinction for scripts.
     match evaluate(path, args) {
         Ok(true) => {
             println!("allow");
@@ -48,6 +55,8 @@ fn evaluate(
     let mut words = Vec::new();
     let mut ids = Vec::new();
     let mut budget = None;
+
+    // Each option owns the complete table, starting at slot zero.
     while let Some(option) = args.next() {
         let name = option.to_str().ok_or("expected a UTF-8 option name")?;
         let input = args.next().ok_or(USAGE)?;
@@ -76,6 +85,9 @@ fn evaluate(
         .take((4 + 2 * MAX_INSTRUCTIONS + 1) as u64)
         .read_to_end(&mut bytes)?;
     let program = Program::validate(&bytes)?;
+
+    // The vectors outlive this call. The VM can borrow their contents
+    // directly and report any absent slot by returning MissingInput.
     let facts = Facts {
         flags: &flags,
         words: &words,
@@ -85,6 +97,8 @@ fn evaluate(
 }
 
 fn table<T>(name: &str, value: &str, parse: impl Fn(&str) -> Option<T>) -> Result<Vec<T>, String> {
+    // Indices 0 through 255 fit in the operand byte. Check the index
+    // before parsing so a table can contain all 256 addressable slots.
     let mut result = Vec::new();
     for (index, item) in value.split(',').enumerate() {
         if index > usize::from(u8::MAX) {
@@ -96,6 +110,8 @@ fn table<T>(name: &str, value: &str, parse: impl Fn(&str) -> Option<T>) -> Resul
 }
 
 fn decimal(text: &str) -> Option<u64> {
+    // 2^64 - 1 has 20 decimal digits. The length bound keeps long runs
+    // of leading zeros out. Parsing still checks the exact upper bound.
     if text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

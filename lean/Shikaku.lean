@@ -3,3 +3,29 @@ import Shikaku.Grant
 import Shikaku.Rust
 import Shikaku.Status
 import Shikaku.Validation
+
+/-!
+# Shikaku for a Rust reader
+
+`import Shikaku` brings both the executable definitions and the theorems
+about them into scope. Try the commands in [Reading Lean](../docs/LEAN.md).
+The names below give three ways to explore the same program.
+
+* Start with an answer you can compute. [Time](Shikaku/Time.lean) defines
+  `validAt64`. [Grant](Shikaku/Grant.lean) ties the corresponding interval
+  to the bytes that the [Rust VM](../rust/src/lib.rs) consumes.
+* Start with a file. [Main](Main.lean) calls `compileSource` in
+  [Frontend](Shikaku/Frontend.lean). Follow `parse` to the typed tree
+  and `assemble` to the bytes. [Validation](Shikaku/Validation.lean)
+  explains how to check even bytes that never went through this compiler.
+  [Rust](Shikaku/Rust.lean) prints a standalone function after
+  [specialization](Shikaku/Specialize.lean) removes the instruction loop.
+* Start with a requirement. [Reference](Shikaku/Reference.lean) defines
+  `ShellGuard.allowed` without mentioning a VM. [Status](Shikaku/Status.lean)
+  connects one fixed program to that decision and then to what a reader
+  can observe across a history of requests.
+
+[Check](Check.lean) compares actual files and examples. [Audit](Audit.lean)
+inspects proof dependencies. The [three Rust workflows](../docs/THREE-WAYS.md)
+show how to use the result and which claims still need a Rust check.
+-/

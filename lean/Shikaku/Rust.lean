@@ -3,15 +3,28 @@ import Shikaku.Specialize
 /-!
 # Rust output for a fixed policy
 
-Emit a pure predicate over complete input arrays. All names come from
-this module or fresh temporary numbers. No source text is spliced into Rust.
-The specialization proof covers the typed tree, not this printer.
+Compare `live` in [status.shk](../../examples/status.shk) with the first
+two bindings in [the generated function](../../rust/tests/fixtures/status.rs).
+The `entry` block maps `facts.bound` to flag 0 and `facts.revoked` to flag 1.
+By the time we reach this printer the names have disappeared. We emit
+`!flags[1]` as `v0`, then `flags[0] && v0` as `v1`. Only fixed names, slot
+numbers, temporary numbers, and literal values enter the output.
+
+[Specialization](Specialize.lean) proves that evaluating the remaining
+Lean expression agrees with the VM. Translating that expression into a
+Rust function is a separate step. See the [audit guide](../../docs/AUDIT.md#check-the-generated-rust)
+for how to regenerate the fixture and compare the two Rust paths for
+that particular program.
 -/
 
 set_option autoImplicit false
 
 namespace Shikaku.Rust
 
+/-- State shared across a traversal. Each counter is the required length
+of an input array. `lines[i]` holds the right-hand side that computes `vi`.
+Read `StateM Body String` below like a Rust helper that takes `&mut Body`
+and returns a `String`. Lean passes the updated state to the next action. -/
 private structure Body where
   flags : Nat := 0
   words : Nat := 0
@@ -25,11 +38,16 @@ private def save (rhs : String) : StateM Body String := do
   modify fun b => { b with lines := b.lines.push rhs }
   return s!"v{i}"
 
-/-- Track each table's required length as we visit the loads. Convert
-the index to Nat before adding one: slot 255 requires 256 entries. -/
+/-- Return the Rust operand for a subtree. A leaf is already an operand.
+For an operation we first lower its children, then save the calculation
+and return the name of its result. -/
 private def lower : {t : Ty} → Expr t → StateM Body String
   | _, .bool b => pure (toString b)
   | _, .lit n => pure s!"{n}u64"
+
+  -- Reading index i requires at least i + 1 entries even if earlier
+  -- slots are unused. Take the maximum for each table independently.
+  -- Widen to Nat before adding one so index 255 gives 256 without wrap.
   | _, .flag i => do
     modify fun b => { b with flags := max b.flags (i.toNat + 1) }
     return s!"flags[{i}]"
@@ -39,6 +57,11 @@ private def lower : {t : Ty} → Expr t → StateM Body String
   | _, .ident i => do
     modify fun b => { b with ids := max b.ids (i.toNat + 1) }
     return s!"ids[{i}]"
+
+  -- Rust can skip the right operand of && or ||. The VM visits both.
+  -- Every load here is in bounds by the input array lengths, and the
+  -- expressions are pure and total. Skipping one cannot hide a missing
+  -- input error as it could with the interpreter's variable-length slices.
   | _, .not a => do save s!"!{← lower a}"
   | _, .and a b => do save s!"{← lower a} && {← lower b}"
   | _, .or a b => do save s!"{← lower a} || {← lower b}"
@@ -46,32 +69,48 @@ private def lower : {t : Ty} → Expr t → StateM Body String
   | _, .eqId a b => do save s!"{← lower a} == {← lower b}"
   | _, .lt a b => do save s!"{← lower a} < {← lower b}"
   | _, .le a b => do save s!"{← lower a} <= {← lower b}"
+
   | _, .within a b c => do
-    -- The exclusive endpoint can reach 2^65 - 2. Widen both inputs
-    -- before addition to implement the exact sum used by Expr.eval.
+    -- In ticks, the interval includes start and excludes start + width.
+    -- The start and current tick each appear twice in the calculation.
     let start ← lower a
     let width ← lower b
     let now ← lower c
+
+    -- Two u64 inputs can sum to 2 * (2^64 - 1) = 2^65 - 2. Widen
+    -- before adding to preserve the exact endpoint from `Expr.eval`.
+    -- Compare with `validAt64` in [Time.lean](Time.lean), which computes
+    -- the same answer using only the age in a single machine word.
     let stop ← save s!"u128::from({start}) + u128::from({width})"
     save s!"{start} <= {now} && u128::from({now}) < {stop}"
 
+/-- Keep a position for each table in the calling convention. Prefix an
+unused parameter with `_` so the generated Rust compiles without an
+unused-variable warning. -/
 private def param (name ty : String) (size : Nat) : String :=
   let arg := if size == 0 then "_" ++ name else name
   s!"{arg}: [{ty}; {size}]"
 
-/-- Emit a Rust function with the v1 flag, word, and identifier tables
+/-- Emit a Rust function with the v0.1 flag, word, and identifier tables
 in that order. An unused table has length zero. -/
 def render (p : Expr .flag) : String := Id.run do
+  -- Traverse the tree before printing the signature. Only then do we
+  -- know the three array lengths the caller must provide.
   let (answer, body) := (lower p).run {}
   let args := String.intercalate ", "
     [param "flags" "bool" body.flags, param "words" "u64" body.words,
      param "ids" "[u8; 16]" body.ids]
   let mut out := "// Generated by Shikaku. Regenerate with Main.lean specialize.\n"
   out := out ++ s!"pub fn allowed({args}) -> bool " ++ "{\n"
-  -- Return the last calculation directly. A single variable or literal
-  -- needs no temporary at all.
+
+  -- Every line except the last names an intermediate calculation.
+  -- `pop` gives that prefix without modifying the original array.
   for (line, i) in body.lines.pop.zipIdx do
     out := out ++ s!"    let v{i} = {line};\n"
+
+  -- Use the last right-hand side as the function's tail expression.
+  -- A lone flag or Boolean literal saved no lines, so `getD` supplies
+  -- the operand itself in that case.
   return out ++ "    " ++ body.lines.back?.getD answer ++ "\n}\n"
 
 end Shikaku.Rust

@@ -1,23 +1,42 @@
 import Std
 
 /-!
-# Named policies
+# Reading a named policy
 
-Keep parsing independent of declaration order. A requirement can refer to
-fields or call a named predicate, but a call takes only record parameters.
-There are no nested expressions to parse recursively. Each loop consumes
-at least one token, so the remaining input bounds the number of iterations.
+Consider two lines from [status.shk](../../../examples/status.shk).
+
+```text
+    require matches(grant, request, facts);
+```
+
+```text
+    require q.job == g.job;
+```
+
+The second line occurs inside `matches`. How can `q` refer to `request`
+when the caller appears before the declaration of `matches`? We save the
+call and comparison as data. Once `readModule` has seen the whole file,
+[`bind` and `resolve`](../Surface.lean) can put the two lines together.
+
+Follow the [named grammar](../../../docs/GRAMMAR.md#named-policies) from
+`declarations` down to `condition`. A call takes only parameter names, and
+each comparison operand is a field path. Neither needs another condition
+parser, even when one predicate calls many others.
 -/
 
 set_option autoImplicit false
 
 namespace Shikaku.Surface
 
-/-- A parameter and a single field of its record. -/
+/-- A parameter and a single field of its record, e.g. `("q", "job")`. -/
 abbrev Path := String × String
+
 /-- A field or parameter name and its declared type. -/
 abbrev Named := String × String
 
+/-- The alternatives after `require`, like variants of a Rust enum.
+`compare` still carries the spelling `"=="`. Only the type checker
+can tell whether to compare two words or two identifiers. -/
 inductive Condition where
   | flag (field : Path)
   | compare (op : String) (lhs rhs : Path)
@@ -25,15 +44,23 @@ inductive Condition where
   | within (start width now : Path)
   | call (name : String) (args : List String)
 
+/-- Keep a leading `!` separate from the test so expansion can negate
+an entire call. `offset` is the zero-based byte position of `require`,
+retained for errors discovered much later while expanding the body. -/
 structure Clause where
   offset : Nat
   negated : Bool
   test : Condition
 
+/-- Parameter order determines argument binding. Requirement order
+determines the order in which the compiler will emit the checks. -/
 structure Predicate where
   params : List Named
   body : List Clause
 
+/-- Declarations indexed by name, plus the selected entry predicate
+and its assignments from field paths to table names and slot numbers.
+Names can still be unresolved, and two paths might claim the same slot. -/
 structure Module where
   scalars : List Named := []
   records : List (String × List Named) := []
@@ -54,12 +81,19 @@ private def lex (source : String) : Except String (List Token) := do
   let mut offset := 0
   let mut atom := ""
   let mut comment := false
+
+  -- The synthetic newline flushes a final name or number at EOF. Save
+  -- the delimiter's starting byte so we can recover the atom's start
+  -- by subtracting its byte length, even after a UTF-8 comment.
   for c in source.push '\n' do
     let pos := offset
     offset := offset + c.utf8Size
     let newline := c == '\n' || c == '\r'
     if newline then comment := false
     if comment then continue
+
+    -- Keep a run such as a slot number in one piece. The consumer
+    -- decides whether the token must be a name or a decimal number.
     if initial c || c.isDigit then
       atom := atom.push c
       if atom.utf8ByteSize > 64 then throw s!"byte {pos}: token too long"
@@ -85,6 +119,10 @@ private def lex (source : String) : Except String (List Token) := do
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
 
+/-- Read `P α` as a function from remaining tokens to either an error
+string or a pair of an `α` and the unused suffix. In a `do` block,
+`←` propagates errors like Rust's `?` and threads that suffix through
+the next parser. `peek` leaves it alone and `takeToken` advances it. -/
 private abbrev P := StateT (List Token) (Except String)
 
 private def peek : P Token := do
@@ -121,7 +159,12 @@ private def path : P Path := do
 to this parser so no caller can accidentally accept a prefix of a list. -/
 private def separated {α : Type} (stop : String) (item : P α) : P (List α) := do
   let mut xs := []
+
+  -- The loop ranges over a snapshot. The actual cursor lives in P.
+  -- Each continuing iteration consumes at least a comma, so the initial
+  -- token count suffices. Prepend in constant time and reverse once.
   for _ in ← get do
+    -- A delimiter here closes an empty list or follows a trailing comma.
     if ← accept stop then return xs.reverse
     xs := (← item) :: xs
     if ← accept stop then return xs.reverse
@@ -141,6 +184,8 @@ private def names (stop : String) : P (List Named) := do
   return xs
 
 private def condition : P Condition := do
+  -- The built-in window test takes three fields. An ordinary predicate
+  -- call takes whole records, so recognize the reserved word first.
   if ← accept "within" then
     expect "("
     let start ← path
@@ -150,12 +195,18 @@ private def condition : P Condition := do
     let now ← path
     expect ")"
     return .within start width now
+
+  -- After a name, '(' selects a call. A dot starts a field, which
+  -- already forms a complete condition if no comparison follows it.
   let root ← name
   if ← accept "(" then return .call root (← separated ")" name)
   expect "."
   let lhs := (root, ← name)
   let op := (← peek).text
   unless ["==", "!=", "<", "<="].contains op do return .flag lhs
+
+  -- Only the half-open interval can extend a binary comparison.
+  -- Keep the middle operand once until all three types are known.
   discard takeToken
   let rhs ← path
   if op == "<=" then
@@ -175,6 +226,9 @@ private def predicate : P Predicate := do
     expect "require"
     let negated ← accept "!"
     let test ← condition
+
+    -- Check the shape after parsing the whole condition. This keeps
+    -- leading '!' unambiguous without a precedence rule for comparisons.
     if negated then
       match test with
       | .flag _ | .call .. => pure ()
@@ -193,7 +247,9 @@ private def entryBindings : P (List (Path × (String × UInt8))) := do
     let table ← name
     expect ":"
     let t ← takeToken
-    -- Narrow only after checking the range and canonical spelling.
+
+    -- Conversion to UInt8 wraps modulo 256. Check the natural number
+    -- first, then round-trip its spelling to reject leading zeros.
     let some n := t.text.toNat? | throw s!"byte {t.offset}: expected a slot"
     unless n ≤ 255 && toString n == t.text do
       throw s!"byte {t.offset}: expected decimal 0..255 without leading zeros"
@@ -203,6 +259,9 @@ private def entryBindings : P (List (Path × (String × UInt8))) := do
 
 private def declarations : P Module := do
   let mut m : Module := {}
+
+  -- Types and predicates share a namespace. The entry refers to an
+  -- existing or future predicate, so its name can appear twice.
   let mut used : Std.HashSet String := {"bool", "u64", "id"}
   for _ in ← get do
     if (← get).isEmpty then break
@@ -233,6 +292,10 @@ private def declarations : P Module := do
   if m.entry.isEmpty then throw "missing entry"
   return m
 
+/-- Parse one complete named file, counting even skipped comments toward
+the 65,536-byte limit. Success means we have declarations and one entry.
+Continue with [`Surface.parse`](../Surface.lean) for the checks that need
+other declarations, including argument counts and slot types. -/
 def readModule (source : String) : Except String Module := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
   let (m, []) ← declarations.run (← lex source) | throw "unexpected trailing tokens"

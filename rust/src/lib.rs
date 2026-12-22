@@ -1,19 +1,62 @@
-//! Execute a straight-line Shikaku predicate over caller-supplied facts.
+//! Run a compiled authorization policy inside a Rust application.
 //!
-//! Validate the bytecode once and reuse the borrowed program. When using it for
-//! authorization, grant access only on `Ok(true)`. An error is not a decision.
+//! A **predicate** answers a yes/no question about one set of inputs. The
+//! [Lean compiler] turns a policy (`.shk`) into v0.1 bytecode (`.shkc`). This
+//! `no_std` crate runs those bytes without an allocator or a Lean runtime.
+//! The host chooses the policy, samples the inputs, and enforces the answer.
+//!
+//! # Is a grant still live?
+//!
+//! [The grant policy] reads three words in order. A grant made at tick 10
+//! for 30 ticks includes tick 10. Which is the last tick it covers?
 //!
 //! ```
-//! use shikaku::{Facts, Program};
+//! use shikaku::{Error, Facts, Program};
 //!
-//! // Load the current time and the deadline, then compare now < deadline.
-//! let bytes = [b'S', b'H', b'K', 1, 2, 0, 2, 1, 10, 0];
-//! let program = Program::validate(&bytes)?;
-//! assert_eq!(program.requirements().words, 2);
-//! let facts = Facts { words: &[12, 20], ..Facts::default() };
-//! assert_eq!(program.evaluate(facts, 3), Ok(true));
-//! # Ok::<(), shikaku::Error>(())
+//! // In an application these bytes could come from include_bytes!("grant.shkc").
+//! let bytes = [b'S', b'H', b'K', 1, 2, 0, 2, 1, 2, 2, 12, 0];
+//! let grant = Program::validate(&bytes)?;
+//! assert_eq!(grant.requirements().words, 3);
+//! assert_eq!(grant.instruction_count(), 4);
+//!
+//! // Reuse the program. Each call borrows its own clock sample.
+//! for (now, expected) in [(9, false), (10, true), (39, true), (40, false)] {
+//!     let facts = Facts {
+//!         words: &[10, 30, now],
+//!         ..Facts::default()
+//!     };
+//!     assert_eq!(grant.evaluate(facts, 4)?, expected);
+//! }
+//! # Ok::<(), Error>(())
 //! ```
+//!
+//! At tick 39 the grant is 29 ticks old. At tick 40 it has used all 30.
+//! The first four bytes identify the format. The next three pairs load
+//! `words[0]`, `words[1]`, and `words[2]` onto a stack. The last pair,
+//! `12, 0`, replaces those three numbers with the answer.
+//!
+//! # Integrating a policy
+//!
+//! 1. Pick a trusted program. [Validation](Program::validate) checks that
+//!    the instructions fit together. A policy that always allows also passes.
+//! 2. Match the program's [slot assignments] to your data. [`Requirements`]
+//!    tells you how much space to supply. Only the host knows which clock
+//!    a particular word represents.
+//! 3. On each decision, build fresh [`Facts`] and [evaluate](Program::evaluate)
+//!    within your instruction limit. Grant access only on `Ok(true)`. Keep
+//!    `Ok(false)` distinct from [`Error`] for reporting and testing.
+//!
+//! The [status host] checks twice because a grant can be revoked between
+//! accepting a request and sending its reply. For a fixed policy you can
+//! also [generate a Rust function or check it with Kani]. The [proof guide]
+//! distinguishes the Lean model, Rust tests, and fixed-program comparison.
+//!
+//! [Lean compiler]: https://github.com/shikaku-lang/shikaku/blob/main/lean/Main.lean
+//! [The grant policy]: https://github.com/shikaku-lang/shikaku/blob/main/examples/grant.shk
+//! [slot assignments]: https://github.com/shikaku-lang/shikaku/blob/main/docs/DESIGN.md#shellguard-bindings
+//! [status host]: https://github.com/shikaku-lang/shikaku/blob/main/rust/examples/status.rs
+//! [generate a Rust function or check it with Kani]: https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md
+//! [proof guide]: https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -23,11 +66,19 @@ use core::fmt;
 
 /// Maximum number of instructions, independent of the caller's budget.
 pub const MAX_INSTRUCTIONS: usize = 1024;
+
 /// Maximum number of values simultaneously on the operand stack.
 pub const MAX_STACK_DEPTH: usize = 32;
 
 /// Immutable input tables, each addressed independently by an 8-bit index.
-/// The default has three empty tables. Reading a missing slot is an error.
+///
+/// For example, `flag:0` and `word:0` read the first elements of different
+/// slices. Source names disappear during compilation. Swapping two words
+/// can change the answer without causing a type error. Use one snapshot
+/// for the whole decision and expose only inputs the policy may read.
+///
+/// The default has three empty tables. An empty table is fine until a load
+/// addresses it, at which point evaluation returns [`Error::MissingInput`].
 #[derive(Clone, Copy, Default)]
 pub struct Facts<'a> {
     /// Boolean facts.
@@ -39,7 +90,11 @@ pub struct Facts<'a> {
 }
 
 /// Minimum input table lengths and peak operand depth for a complete run.
-/// Lengths include any gaps: reading just slot 255 requires 256 elements.
+///
+/// A slice must reach the largest referenced index, even if intermediate
+/// elements are unused. Reading slot 255 twice still needs 256 elements.
+/// An unused table needs zero. Stack depth counts live values across all
+/// three types, independently of the number of distinct inputs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Requirements {
     /// Number of elements needed in [`Facts::flags`].
@@ -52,7 +107,11 @@ pub struct Requirements {
     pub stack_depth: usize,
 }
 
-/// A validated view of a complete SHK v1 bytecode program.
+/// A validated view of a complete Shikaku v0.1 bytecode program.
+///
+/// The program borrows the original bytes for `'a`. Keep them alive across
+/// calls to [`evaluate`](Self::evaluate). Each call uses a fresh stack and
+/// may borrow much shorter-lived input tables.
 #[derive(Clone, Copy, Debug)]
 pub struct Program<'a> {
     code: &'a [u8],
@@ -61,8 +120,18 @@ pub struct Program<'a> {
 
 impl<'a> Program<'a> {
     /// Check the header, instruction encoding, size limits, and stack types.
-    /// This cannot check whether the caller will supply all referenced facts.
+    ///
+    /// Validation makes one pass without real inputs. It records the table
+    /// lengths and peak stack depth for [`requirements`](Self::requirements).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the bytes fail to describe a complete program
+    /// within both limits that leaves exactly one Boolean on the stack.
     pub fn validate(bytes: &'a [u8]) -> Result<Self, Error> {
+        // Only the body counts toward the budget. A pair is an opcode and
+        // one operand, even for operators whose operand must be zero. Reject
+        // a spare byte here so the pair iterator cannot silently drop it.
         let code = bytes.strip_prefix(b"SHK\x01").ok_or(Error::InvalidHeader)?;
         if code.len() > 2 * MAX_INSTRUCTIONS {
             return Err(Error::TooLong);
@@ -71,8 +140,11 @@ impl<'a> Program<'a> {
             return Err(Error::TruncatedInstruction);
         }
 
-        // All operators are total on their input types. There is no conditional
-        // control flow, so representative values exercise every stack effect.
+        // Replace every input by a value of the right type. For example,
+        // comparing two zero words leaves a flag just as comparing two
+        // real words would. No instruction branches on that flag, so the
+        // next operator sees the same stack types in either run. See
+        // step_erase and validation_iff in lean/Shikaku/Validation.lean.
         let mut requirements = Requirements::default();
         run(code, &mut requirements)?;
         Ok(Self { code, requirements })
@@ -84,12 +156,34 @@ impl<'a> Program<'a> {
     }
 
     /// Exact cost of a successful evaluation, in instructions.
+    ///
+    /// A 72-byte policy costs `(72 - 4) / 2 = 34` instructions. The count
+    /// says nothing about CPU cycles or the time spent preparing facts.
     pub fn instruction_count(&self) -> usize {
         self.code.len() / 2
     }
 
     /// Reject insufficient budgets before reading any inputs. Otherwise, run
     /// the entire predicate, including both operands of Boolean connectives.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BudgetExceeded`] takes precedence over [`Error::MissingInput`].
+    /// A false left operand cannot hide a missing right operand. The VM
+    /// computes both before reaching the `and` instruction.
+    ///
+    /// ```
+    /// use shikaku::{Error, Facts, Program};
+    ///
+    /// // false AND flag:0
+    /// let p = Program::validate(&[b'S', b'H', b'K', 1, 0, 0, 1, 0, 6, 0])?;
+    /// assert_eq!(p.evaluate(Facts::default(), 2), Err(Error::BudgetExceeded));
+    /// assert_eq!(p.evaluate(Facts::default(), 3), Err(Error::MissingInput));
+    ///
+    /// let complete = Facts { flags: &[true], ..Facts::default() };
+    /// assert_eq!(p.evaluate(complete, 3), Ok(false));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn evaluate(&self, mut facts: Facts<'_>, budget: usize) -> Result<bool, Error> {
         if self.instruction_count() > budget {
             return Err(Error::BudgetExceeded);
@@ -102,13 +196,13 @@ impl<'a> Program<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Error {
-    /// Missing magic or unsupported version.
+    /// Missing magic or unsupported bytecode marker.
     InvalidHeader,
     /// The instruction stream exceeds the static size limit.
     TooLong,
     /// The last instruction is missing its operand.
     TruncatedInstruction,
-    /// The opcode has no SHK v1 definition.
+    /// The opcode has no v0.1 definition.
     UnknownOpcode,
     /// A Boolean literal is not 0 or 1, or a reserved operand is nonzero.
     InvalidOperand,
@@ -129,7 +223,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidHeader => "invalid SHK v1 bytecode header",
+            Self::InvalidHeader => "invalid Shikaku v0.1 bytecode header",
             Self::TooLong => "program exceeds instruction limit",
             Self::TruncatedInstruction => "truncated instruction",
             Self::UnknownOpcode => "unknown opcode",
@@ -146,6 +240,8 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
+/// The source checker has already distinguished jobs from windows.
+/// These tags retain just the distinctions a bytecode operator needs.
 #[derive(Clone, Copy)]
 enum Value {
     Flag(bool),
@@ -153,6 +249,9 @@ enum Value {
     Id([u8; 16]),
 }
 
+/// Only `slots[..len]` is live, with the newest value at the right.
+/// Lean's `Stack` lists that same value first. Moving `len` back by one
+/// implements the list's head/tail split without moving the other slots.
 struct Stack {
     slots: [Value; MAX_STACK_DEPTH],
     len: usize,
@@ -188,8 +287,9 @@ impl Stack {
     }
 }
 
-// Both passes execute the same instructions. Only validation records the
-// resource bounds; evaluation must fail on an absent fact.
+/// Supply operands to the same instruction loop in two ways. During
+/// validation, each load records a table bound and returns a stand-in.
+/// During evaluation it reads the requested slot and can fail.
 trait Inputs {
     fn flag(&mut self, index: u8) -> Result<bool, Error>;
     fn word(&mut self, index: u8) -> Result<u64, Error>;
@@ -198,6 +298,8 @@ trait Inputs {
 }
 
 impl Inputs for Requirements {
+    // A load at i needs a prefix of length i + 1. Take the maximum over
+    // all loads in this table, widening first so 255 + 1 fits.
     fn flag(&mut self, index: u8) -> Result<bool, Error> {
         self.flags = self.flags.max(usize::from(index) + 1);
         Ok(false)
@@ -239,8 +341,10 @@ fn read<T: Copy>(table: &[T], index: u8) -> Result<T, Error> {
         .ok_or(Error::MissingInput)
 }
 
-// Each instruction consumes an opcode and one operand byte and pushes one
-// result. Binary operators pop the right operand first.
+/// Execute the already framed body. Compare `step` in
+/// `lean/Shikaku/Compiler.lean` and the opcode table in `docs/GRAMMAR.md`.
+/// After each instruction the stack holds the values of completed
+/// subexpressions that a later operator still needs to consume.
 fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
     let mut stack = Stack {
         slots: [Value::Flag(false); MAX_STACK_DEPTH],
@@ -249,18 +353,29 @@ fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
 
     while let Some((&[op, arg], rest)) = code.split_first_chunk::<2>() {
         code = rest;
+
+        // The first five opcodes introduce leaves of the expression.
+        // A load interprets arg as a table index. A literal uses it as
+        // the value itself, so only 0 and 1 encode Boolean literals.
         let value = match (op, arg) {
             (0, 0 | 1) => Value::Flag(arg == 1),
             (1, i) => Value::Flag(inputs.flag(i)?),
             (2, i) => Value::Word(inputs.word(i)?),
             (3, i) => Value::Id(inputs.id(i)?),
             (4, n) => Value::Word(u64::from(n)),
+
+            // Both subexpressions have already run. Pop both flags
+            // before applying Rust's short-circuiting operators.
             (5, 0) => Value::Flag(!stack.flag()?),
             (6 | 7, 0) => {
                 let rhs = stack.flag()?;
                 let lhs = stack.flag()?;
                 Value::Flag(if op == 6 { lhs && rhs } else { lhs || rhs })
             }
+
+            // The compiler emits left, right, operator. Reading the top
+            // first therefore gives the right operand. Reversing them
+            // would preserve equality but invert an order comparison.
             (8 | 10 | 11, 0) => {
                 let rhs = stack.word()?;
                 let lhs = stack.word()?;
@@ -270,28 +385,46 @@ fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
                     _ => lhs <= rhs,
                 })
             }
+
+            // IDs have equality alone. Keep them opaque even if their
+            // bytes happen to represent an integer on this host.
             (9, 0) => {
                 let (Value::Id(rhs), Value::Id(lhs)) = (stack.pop()?, stack.pop()?) else {
                     return Err(Error::TypeMismatch);
                 };
                 Value::Flag(lhs == rhs)
             }
+
             (12, 0) => {
-                // The half-open interval [start, start + width) may extend
-                // past u64::MAX. Subtract instead: a negative age is outside,
-                // and any nonnegative age fits in a word.
+                // The top of the stack is the last argument of within.
+                // All three quantities use the same tick unit.
                 let now = stack.word()?;
                 let width = stack.word()?;
                 let start = stack.word()?;
+
+                // We want start <= now < start + width. Before the start,
+                // checked_sub returns None. Otherwise subtract start from
+                // both sides of now < start + width to get age < width.
+                // The age fits even if the endpoint exceeds u64::MAX.
+                // See validAt64_eq in lean/Shikaku/Time.lean for the
+                // corresponding Lean law.
                 Value::Flag(now.checked_sub(start).is_some_and(|age| age < width))
             }
+
+            // Distinguish a known opcode with a noncanonical operand
+            // from an instruction outside this version of the format.
             (0..=12, _) => return Err(Error::InvalidOperand),
             _ => return Err(Error::UnknownOpcode),
         };
+
+        // Each instruction pops zero or more values and pushes exactly
+        // one. A new peak can occur only after this push.
         stack.push(value)?;
         inputs.pushed(stack.len);
     }
 
+    // A lone word has the right depth but the wrong result type. Check
+    // the depth first so an extra value cannot hide below a valid flag.
     if stack.len != 1 {
         return Err(Error::InvalidResult);
     }

@@ -96,7 +96,7 @@ check. Reject unresolved choices, missing producers, and dependency
 cycles instead of searching at runtime. This is a restricted version of
 the producer selection and scheduling described by [Overton, Somogyi,
 and Stuckey][analysis]. It applies to these pure conjuncts, not to
-arbitrary Boolean expressions or to already compiled SHK v1 bytecode.
+arbitrary Boolean expressions or to already compiled v0.1 bytecode.
 
 The decisive variable is `tag`. In verification, only `wire` can supply
 `body`. It supplies `tag` at the same time, so `chain` becomes a check.
