@@ -2,12 +2,21 @@
 
 # Shikaku
 
+[![CI](https://github.com/shikaku-lang/shikaku/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/shikaku-lang/shikaku/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/shikaku.svg)](https://crates.io/crates/shikaku)
+[![docs.rs](https://docs.rs/shikaku/badge.svg)](https://docs.rs/shikaku/)
+[![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
+[![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
+
 An experimental language for authorization predicates. A program takes
 immutable facts and returns a Boolean. The host chooses the policy, supplies
 the facts, and decides what to do with the result.
 
-The [compiler and reference machine](lean/) are written in Lean. The [Rust interpreter](rust/)
-runs the same bytes with no allocator, unsafe code, JIT, or dependencies.
+The [compiler and reference machine](lean/) are written in Lean. The
+[Rust interpreter](rust/) runs the same bytes with no allocator, unsafe
+code, JIT, or dependencies. To run a compiled policy without installing
+Lean, see the [Rust quick start](rust/README.md#quick-start).
+
 The name plays on Japanese 資格 (qualification) and 四角 (square).
 
 ## Try the first proof
@@ -98,4 +107,14 @@ cryptographic operations, credential issuer, or policy I/O.
 - [Audit the proofs, rerun them in Nanoda, and try breaking one](docs/AUDIT.md)
 - [Build and test commands](AGENTS.md)
 
-Licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+## License
+
+Shikaku is licensed under the [Apache License, Version 2.0](LICENSE-APACHE)
+or the [MIT License](LICENSE-MIT), at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms
+or conditions.

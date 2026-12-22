@@ -1,0 +1,55 @@
+# Releasing the Rust interpreter
+
+Each new `rust/shikaku/v<VERSION>` tag publishes the `shikaku` crate from
+[`rust/`](../rust/). The version is the Cargo package version, independent
+of the bytecode format. The first release, `0.1.0`, was published manually.
+
+## One-time setup
+
+1. Create a [GitHub environment](https://github.com/shikaku-lang/shikaku/settings/environments)
+   named `publish`. Under **Deployment branches and tags**, select
+   **Selected branches and tags** and add a **Tag** rule for
+   `rust/shikaku/v*`. Limit who can create, update, and delete those tags
+   using a [tag ruleset](https://github.com/shikaku-lang/shikaku/settings/rules).
+2. As a crate owner, [add a trusted publisher](https://crates.io/crates/shikaku/settings/new-trusted-publisher)
+   on crates.io using the values below. The workflow lookup uses a public
+   URL. For a private repository, check [publish.yml](../.github/workflows/publish.yml)
+   while signed in if the form reports that it cannot find the file.
+
+| Field | Value |
+| --- | --- |
+| Publisher | GitHub |
+| Repository owner | `shikaku-lang` |
+| Repository name | `shikaku` |
+| Workflow filename | `publish.yml` |
+| Environment name | `publish` |
+
+The environment name must match in both places. This setup requires a
+GitHub plan that supports environments for the repository. No crates.io
+API token needs to be stored in GitHub.
+
+## Cut a release
+
+Update `rust/Cargo.toml` and `rust/Cargo.lock` together. From `rust/`,
+review the archive contents and check that Cargo can build the package:
+
+```sh
+cargo package --locked --list
+cargo publish --locked --dry-run --registry crates-io
+```
+
+After merging, tag the reviewed commit on `main`. For example, if the
+manifest version is `0.1.1` and the checkout is at that commit:
+
+```sh
+git tag -s rust/shikaku/v0.1.1 -m "Release shikaku v0.1.1"
+git push origin refs/tags/rust/shikaku/v0.1.1
+```
+
+The [publish workflow](https://github.com/shikaku-lang/shikaku/actions/workflows/publish.yml)
+checks the tag against Cargo metadata, checks that the commit is on
+`main`, and runs a dry run. It then runs the full Lean and Rust CI suite
+on the tagged commit. Only the final job can request a short-lived
+crates.io token. Check the [published versions](https://crates.io/crates/shikaku/versions)
+before retrying a failed upload. Rerun the failed job for a transient
+failure. Do not move an existing tag.
