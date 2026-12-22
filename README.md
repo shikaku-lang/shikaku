@@ -9,9 +9,13 @@
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
 Shikaku is an experimental first-order language for specifying
-authorization policies. Its safe Rust interpreter is small enough to
-run inside [Kani](https://model-checking.github.io/kani/), so you can
-model check Rust code against an independent, executable specification.
+authorization policies. You can run a policy in Shikaku's safe Rust
+interpreter or use the [Lean compiler](lean/) to generate a
+[standalone Rust function](rust/tests/fixtures/status.rs) from it.
+
+The interpreter is small enough to run inside
+[Kani](https://model-checking.github.io/kani/), so you can model check
+Rust code against an independent, executable specification.
 
 In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
 A proof of the first ends with the second. □
