@@ -5,10 +5,10 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](https://crates.io/crates/shikaku)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-A `no_std` interpreter for Shikaku v1 authorization predicates. It borrows
-the caller's bytecode and input tables, uses a fixed stack, and has no
-dependencies. Rust 1.85 or later is sufficient. Building and testing this
-crate does not require Lean.
+A `no_std` interpreter for Shikaku v0.1 authorization predicates. It
+borrows the caller's SHK v1 bytecode and input tables, uses a fixed stack,
+and has no dependencies. Rust 1.85 or later is sufficient. Building and
+testing this crate does not require Lean.
 
 ## Quick start
 
@@ -54,11 +54,11 @@ before the interpreter reads any facts.
 
 The Lean compiler, wire specification, and proof audit guide live in the
 [language repository](https://github.com/shikaku-lang/shikaku). From its
-`rust/` directory, run the example below after compiling `grant.shk` in
-the repository root:
+`rust/` directory, run the example below after compiling the source
+`examples/grant.shk` to `grant.shkc` in the repository root:
 
 ```sh
-cargo run --example eval -- ../grant.shk --words 10,30,39 --budget 4
+cargo run --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 ```
 
 The Rust implementation is tested against shared vectors, not formally proved

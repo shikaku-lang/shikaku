@@ -16,7 +16,7 @@ namespace Shikaku.Status
 
 open ShellGuard
 
-/-- Typed counterpart of `examples/status.shikaku`. The fixture check
+/-- Typed counterpart of `examples/status.shk`. The fixture check
 compares the text compiler's output with these exact program bytes. -/
 def policy : Expr .flag :=
   .and

@@ -52,7 +52,7 @@ pub struct Requirements {
     pub stack_depth: usize,
 }
 
-/// A validated view of a complete Shikaku v1 program.
+/// A validated view of a complete SHK v1 bytecode program.
 #[derive(Clone, Copy, Debug)]
 pub struct Program<'a> {
     code: &'a [u8],
@@ -108,7 +108,7 @@ pub enum Error {
     TooLong,
     /// The last instruction is missing its operand.
     TruncatedInstruction,
-    /// The opcode has no v1 definition.
+    /// The opcode has no SHK v1 definition.
     UnknownOpcode,
     /// A Boolean literal is not 0 or 1, or a reserved operand is nonzero.
     InvalidOperand,
@@ -129,7 +129,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidHeader => "invalid Shikaku v1 header",
+            Self::InvalidHeader => "invalid SHK v1 bytecode header",
             Self::TooLong => "program exceeds instruction limit",
             Self::TruncatedInstruction => "truncated instruction",
             Self::UnknownOpcode => "unknown opcode",

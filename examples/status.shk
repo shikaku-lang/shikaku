@@ -58,7 +58,7 @@ predicate valid(grant: Grant, request: Request, facts: Facts) {
     require within(grant.claimed, grant.lifetime, facts.elapsed);
 }
 
-// The host supplies the same three tables as the v1 Rust interpreter.
+// The host supplies the three input tables used by SHK v1 bytecode.
 entry status {
     facts.bound = flag:0;
     facts.revoked = flag:1;

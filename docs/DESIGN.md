@@ -1,6 +1,6 @@
 # Design
 
-Shikaku v1 separates two questions: what does a policy say, and should
+Shikaku v0.1 separates two questions: what does a policy say, and should
 this particular policy have authority? The interpreter answers the first.
 The caller answers the second. In the status example the caller chooses
 a local policy, binds facts from an authenticated exchange, and performs
@@ -42,7 +42,7 @@ see the [type system guide](TYPES.md).
    decoder and a separate execution function for proofs.
 4. [Rust](../rust/src/lib.rs) validates the borrowed bytes before constructing
    a `Program`. It runs the same instructions on representative values
-   to check stack shape and types. This works because all v1 operations
+   to check stack shape and types. This works because all SHK v1 operations
    are total on their declared types, have fixed stack effects, and never
    change which instruction executes next. Evaluation reads real tables,
    reporting missing slots as errors. Data-dependent control flow or
@@ -113,8 +113,8 @@ format and bytecode compiler need no new instructions.
 From `lean/`, after `lake build`:
 
 ```sh
-lake env lean --run Main.lean compile ../examples/status.shikaku ../status.shk
-lake env lean --run Main.lean specialize ../status.shk .lake/status.rs
+lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 ```
 
@@ -130,7 +130,7 @@ with the expression for `words[4] < words[5]`. Evaluating the resulting
 stack gives the same values as taking the corresponding VM steps.
 The proof includes underflow, type mismatches, and invalid final stacks.
 
-The command uses the full v1 budget of 1,024 instructions. It rejects
+The command uses the full SHK v1 budget of 1,024 instructions. It rejects
 invalid programs before writing output. [Rust.lean](../lean/Shikaku/Rust.lean)
 prints the remaining expression as a sequence of local bindings. Each
 array has length one past its largest index, or zero if unused. A caller

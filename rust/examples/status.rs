@@ -1,6 +1,6 @@
 //! Supply a synthetic exchange to the compiled status policy.
 //!
-//! This demo expects the local build of examples/status.shikaku. Validation
+//! This demo expects the local build of examples/status.shk. Validation
 //! checks program shape. The host still chooses which policy to trust.
 
 #![forbid(unsafe_code)]
@@ -9,7 +9,7 @@ use shikaku::{Facts, MAX_INSTRUCTIONS, Program};
 use std::{env, error::Error, fs::File, io::Read};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let path = env::args_os().nth(1).ok_or("expected a status.shk path")?;
+    let path = env::args_os().nth(1).ok_or("expected a status.shkc path")?;
     let mut bytes = Vec::new();
     File::open(path)?
         .take((4 + 2 * MAX_INSTRUCTIONS + 1) as u64)

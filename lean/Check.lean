@@ -87,8 +87,8 @@ private def checkSurface : IO (List UInt8) := do
 
   -- The named file, old text representation, and proved literal are
   -- independent inputs. Do not regenerate any of them from another.
-  let status ← IO.FS.readFile "../examples/status.shikaku"
-  let core ← requireOk (← IO.FS.readFile "../examples/status.core.shikaku")
+  let status ← IO.FS.readFile "../examples/status.shk"
+  let core ← requireOk (← IO.FS.readFile "../examples/status.core.shk")
   let code ← requireOk status
   unless core == Status.program do
     throw <| IO.userError "core status bytes differ from the proved program"
@@ -145,7 +145,7 @@ private def vectors : String :=
 def main (args : List String) : IO Unit := do
   checkFrontend
   let code ← checkSurface
-  let grantCode ← requireOk (← IO.FS.readFile "../examples/grant.shikaku")
+  let grantCode ← requireOk (← IO.FS.readFile "../examples/grant.shk")
   unless grantCode == Shikaku.Grant.program do
     throw <| IO.userError "compiled grant bytes differ from the proved program"
   let path := "../rust/tests/fixtures/status.txt"

@@ -1,11 +1,17 @@
-# Shikaku v1
+# Shikaku v0.1
 
 This document specifies the text accepted by the reference compiler and
 the bytes accepted by the interpreter. The language is a quantifier-free,
 many-sorted fragment of first-order logic. Its only free variables are
-the indexed facts. Two input syntaxes share the same typed core and v1
+the indexed facts. Two input syntaxes share the same typed core and
 bytecode. The named syntax is experimental. See the [type system](TYPES.md)
 for a worked example of type checking and erasure.
+
+The language version follows the major and minor versions of the
+[`shikaku` crate](../rust/Cargo.toml). The 0.1.x series corresponds to
+Shikaku v0.1. The [bytecode format](#bytecode) has its own version.
+For example, `status.shk` is source and `status.shkc` contains SHK v1
+bytecode. The interpreter checks the header, not the filename.
 
 ## Text
 
@@ -35,7 +41,7 @@ entry active {
 ```
 
 This emits the bytes of `(lt word:0 word:1)`. The names never appear in
-the bytecode. See [ShellGuard](../examples/status.shikaku) for multiple
+the bytecode. See [ShellGuard](../examples/status.shk) for multiple
 records, nominal types, and predicate calls.
 
 ```ebnf
@@ -136,7 +142,7 @@ without overflow, first reject `now < start`, then test
 
 ## Bytecode
 
-The four bytes `53 48 4b 01` (hex) identify SHK version 1. Each instruction
+The four bytes `53 48 4b 01` (hex) identify SHK v1 bytecode. Each instruction
 is exactly two bytes: opcode, then operand. There are no variable-length
 fields, padding, terminators, or trailing data. The following opcode column
 is **decimal**. In a stack effect, the rightmost input is on top. Lower

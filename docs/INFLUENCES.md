@@ -15,11 +15,11 @@ without adopting it for access to jobs. If A `speaks for` B,
 then `A says s` lets us conclude `B says s`. Start with sections 2 and
 4.1, then read section 7.2 for the application to Binder.
 
-That distinction shapes the interface. The [ShellGuard example](../examples/status.shikaku)
+That distinction shapes the interface. The [ShellGuard example](../examples/status.shk)
 tests a host-supplied exchange binding, identity, job, and time. An
 authenticated exchange alone cannot establish any of the other conditions.
 A future credential could itself carry a predicate. Even then, the local
-policy would decide what to conclude from its result. Shikaku v1 has no
+policy would decide what to conclude from its result. Shikaku v0.1 has no
 modal operators, certificate imports, or dynamic policy evaluation.
 
 Three threads in Abadi's work are especially relevant:
@@ -116,7 +116,7 @@ supplies the clock sample and performs the operation being authorized.
 **Pact.** The [Pact 4 computational model](https://pact-language.readthedocs.io/en/latest/pact-reference.html#turing-incomplete)
 rejects recursion before execution and describes inlining resolved
 functions. It still permits `map`, `filter`, and `fold` over finite lists.
-Shikaku v1 has no list operations. It expands named predicates and
+Shikaku v0.1 has no list operations. It expands named predicates and
 charges for the expanded work: even without recursion, two calls per
 level can double the size at each step.
 
@@ -137,7 +137,7 @@ level can double the size at each step.
   schemas and policies. The [LangSec recognizer pattern](https://langsec.org/papers/curing-the-vulnerable-parser.pdf)
   puts full recognition before processing. [Serde](https://serde.rs/derive.html)
   illustrates generating codecs from declarations, and [nom](https://docs.rs/nom/latest/nom/)
-  illustrates composing small parsers. None is a v1 runtime dependency.
+  illustrates composing small parsers. None is a runtime dependency.
 - [ASN.1 parameterization](https://www.rfc-editor.org/rfc/rfc6025.html#section-2.3)
   gives a concrete precedent for a generic credential schema:
   `SIGNED{TBSCertificate}`. [Cap'n Proto](https://capnproto.org/language#generic-types)
@@ -152,7 +152,7 @@ level can double the size at each step.
   proposed issuer would emit ordinary credential bytes, not a SNARK.
 - [F*](https://fstar-lang.org/tutorial/book/structure.html) illustrates
   how refinements and effects can express stronger static guarantees.
-  In v1, nominal types alone say nothing about secrecy or provenance.
+  In v0.1, nominal types alone say nothing about secrecy or provenance.
 - [Lean](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/)
   lets the compiler represent typed expressions directly. The
   [audit guide](AUDIT.md) shows how to inspect the resulting statements,

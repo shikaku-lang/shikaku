@@ -50,19 +50,19 @@ jobs:
           nanoda_bin tools/nanoda.json
       - name: Compare compiler output to both proved programs
         run: |
-          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shikaku ../grant.shk
-          lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shk
-          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
-          lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
+          lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
       - name: Reproduce the Rust predicate from the checked bytecode
         run: |
-          lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shk .lake/status.rs
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
           cmp .lake/status.rs ../rust/tests/fixtures/status.rs
       - name: Run the emitted bytes in Rust
         working-directory: rust
         run: |
-          cargo +stable run --locked --example eval -- ../grant.shk --words 10,30,39 --budget 4
-          cargo +stable run --locked --example status -- ../status.shk
+          cargo +stable run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
+          cargo +stable run --locked --example status -- ../status.shkc
 
   rust:
     runs-on: ubuntu-24.04

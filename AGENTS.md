@@ -1,7 +1,7 @@
 # Working on Shikaku
 
 Start with [the grant proof](lean/Shikaku/Time.lean), [design](docs/DESIGN.md),
-[type system](docs/TYPES.md), and [v1 grammar](docs/GRAMMAR.md).
+[type system](docs/TYPES.md), and [Shikaku v0.1 grammar](docs/GRAMMAR.md).
 Keep the policy language first-order, deterministic, and free of I/O.
 The host owns trust decisions and effects.
 
@@ -29,6 +29,9 @@ The host owns trust decisions and effects.
 
 ## Writing language documentation
 
+- Use `.shk` for source and `.shkc` for compiled bytecode. Name the
+  language after the crate's major and minor versions (Shikaku v0.1).
+  Refer to the bytecode format separately (SHK v1).
 - Lead the README with a short example of Shikaku's named syntax.
   Show the code before installation instructions or compiler details.
 - Introduce each language feature with an example, then explain what
@@ -47,10 +50,10 @@ Run `typos` from the repository root. From `lean/`:
 lake build
 LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
 lake env lean -DwarningAsError=true Audit.lean
-lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shikaku ../grant.shk
-lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shikaku ../status.shk
-lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shk ../status.shk
-lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shk .lake/status.rs
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
+lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 ```
 
@@ -63,8 +66,8 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo test --locked --doc
-cargo run --locked --example eval -- ../grant.shk --words 10,30,39 --budget 4
-cargo run --locked --example status -- ../status.shk
+cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
+cargo run --locked --example status -- ../status.shkc
 ```
 
 For changes to specialization, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)

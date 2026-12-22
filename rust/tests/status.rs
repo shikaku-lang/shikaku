@@ -47,14 +47,14 @@ fn compiled_status_matches_shellguard() {
     assert_eq!(cases, 17);
 }
 
-// Compile and check status.shk first (docs/AUDIT.md). Fix only the program:
+// Compile and check status.shkc first (docs/AUDIT.md). Fix only the program:
 // all 2 + 9 * 64 + 4 * 128 bits of the three input tables remain symbolic.
 // Each VM pass consumes 34 instructions and then tests for loop exit.
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(35)]
 fn fixed_status_matches_specialization() {
-    let bytes: &[u8; 72] = include_bytes!("../../status.shk");
+    let bytes: &[u8; 72] = include_bytes!("../../status.shkc");
     let program = Program::validate(bytes).unwrap();
     let flags = kani::any();
     let words = kani::any();
