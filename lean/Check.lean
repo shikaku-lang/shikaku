@@ -46,6 +46,61 @@ private def checkFrontend : IO Unit := do
   discard <| requireOk (nested "(and true " 31)
   reject (nested "(and true " 32)
 
+private def checkSurface : IO (List UInt8) := do
+  -- Reuse one helper with different actual parameters. The inner 'a'
+  -- deliberately shadows the entry's 'a'. Neither declaration order nor
+  -- first use determines which input table slot the helper reads.
+  let source := "entry both { a.ok = flag:255; b.ok = flag:0; }
+    predicate both(a: F, b: F) { require live(b); require !live(a); }
+    predicate live(a: F) { require a.ok; }
+    struct F { ok: bool, } // end"
+  unless (← requireOk source) == (← requireOk "(and flag:0 (not flag:255))") do
+    throw <| IO.userError "predicate argument binding changed"
+
+  -- Mutate a known-good module, so an unrelated syntax error in a
+  -- shared wrapper cannot make a whole group of negative tests pass.
+  for (before, after) in [
+      ("a.ok = flag:255;", ""), ("flag:255", "flag:256"), ("flag:255", "flag:00"),
+      ("flag:255", "word:0"), ("flag:255", "flag:0"), ("b.ok =", "a.ok ="),
+      ("entry both", "entry missing"), ("b: F", "a: F"), ("ok: bool", "ok: Missing"),
+      ("ok: bool", "ok: bool, ok: bool"), ("live(b)", "live(a, b)"),
+      ("live(b)", "missing(b)"), ("live(b)", "live(c)"), ("a.ok;", "b.ok;"),
+      ("a.ok;", "a.typo;"), ("a.ok;", "a.ok"), ("require a.ok;", ""),
+      ("a.ok;", "live(a);"), ("a.ok;", "both(a, a);"),
+      ("struct F", "struct F { x: bool } struct F"),
+      ("// end", "entry both {}"), ("// end", "garbage"),
+      ("// end", "predicate unused(f: F) { require f.ok; }")] do
+    reject (source.replace before after)
+  reject (source.replace "live(a: F)" "live(a: Other)" ++ "\nstruct Other { ok: bool }")
+
+  -- Acyclic doubling can still expand exponentially. A nine-level tree
+  -- uses 512 loads and 511 ANDs. A tenth level exceeds the v1 limit.
+  let mut defs := "struct F { ok: bool } predicate p0(f: F) { require f.ok; }"
+  for i in [:10] do
+    let call := s!"require p{i}(f);"
+    defs := defs ++ s!" predicate p{i+1}(f: F)" ++ " { " ++ call ++ call ++ " }"
+    let moduleText := defs ++ s!" entry p{i+1}" ++ " { f.ok = flag:0; }"
+    if i == 8 then
+      unless (← requireOk moduleText).length == 4 + 2 * 1023 do
+        throw <| IO.userError "incorrect predicate expansion size"
+    if i == 9 then reject moduleText
+
+  -- The named file, old text representation, and proved literal are
+  -- independent inputs. Do not regenerate any of them from another.
+  let status ← IO.FS.readFile "../examples/status.shikaku"
+  let core ← requireOk (← IO.FS.readFile "../examples/status.core.shikaku")
+  let code ← requireOk status
+  unless core == Status.program do
+    throw <| IO.userError "core status bytes differ from the proved program"
+  unless code == core do
+    throw <| IO.userError "named status bytes differ from the core program"
+  reject (status.replace "q.job == g.job" "q.job == g.window")
+  reject (status.replace "q.job == g.job" "q.job < g.job")
+  reject (status.replace "facts.unix <" "facts.elapsed <")
+  reject (status.replace "grant.lifetime, facts.elapsed" "grant.lifetime, facts.unix")
+  reject (status.replace "grant.reader !=" "grant.reader ! =")
+  return code
+
 private def hex (bytes : List UInt8) : String :=
   String.ofList <| bytes.flatMap fun b => [Nat.digitChar (b.toNat / 16), Nat.digitChar (b.toNat % 16)]
 
@@ -89,12 +144,10 @@ private def vectors : String :=
 
 def main (args : List String) : IO Unit := do
   checkFrontend
+  let code ← checkSurface
   let grantCode ← requireOk (← IO.FS.readFile "../examples/grant.shikaku")
   unless grantCode == Shikaku.Grant.program do
     throw <| IO.userError "compiled grant bytes differ from the proved program"
-  let code ← requireOk (← IO.FS.readFile "../examples/status.shikaku")
-  unless code == Status.program do
-    throw <| IO.userError "compiled status bytes differ from the proved program"
   let path := "../rust/tests/fixtures/status.txt"
   match args with
   | ["--write-fixtures"] => IO.FS.writeFile path vectors
@@ -105,5 +158,5 @@ def main (args : List String) : IO Unit := do
           throw <| IO.userError s!"{file}: driver output differs from proved bytes"
     unless (← IO.FS.readFile path) == vectors do
       throw <| IO.userError "fixture mismatch: review policy, bindings, and bytecode"
-    IO.println "Parser limits, both programs, and ShellGuard vectors agree."
+    IO.println "Core and named policies, compiler output, and ShellGuard vectors agree."
   | _ => throw <| IO.userError "usage: lake env lean --run Check.lean [--binaries GRANT STATUS | --write-fixtures]"

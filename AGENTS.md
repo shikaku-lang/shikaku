@@ -1,8 +1,9 @@
 # Working on Shikaku
 
-Start with [the grant proof](lean/Shikaku/Time.lean), [design](DESIGN.md),
-and [v1 grammar](GRAMMAR.md). Keep the policy language first-order,
-deterministic, and free of I/O. The host owns trust decisions and effects.
+Start with [the grant proof](lean/Shikaku/Time.lean), [design](docs/DESIGN.md),
+[type system](docs/TYPES.md), and [v1 grammar](docs/GRAMMAR.md).
+Keep the policy language first-order, deterministic, and free of I/O.
+The host owns trust decisions and effects.
 
 ## Boundaries
 
@@ -17,6 +18,9 @@ deterministic, and free of I/O. The host owns trust decisions and effects.
   limits together. Version incompatible changes. Check both interpreters,
   examples, and fixtures. Explain the invariant above each nontrivial
   calculation, including units and overflow behavior.
+- Keep the named and core status examples in sync. Both must compile
+  to the independent byte literal in `lean/Shikaku/Status.lean`. Check
+  the `entry` bindings against `Status.facts` when reviewing field names.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.

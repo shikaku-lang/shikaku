@@ -28,24 +28,27 @@ secrets into a table exposed to a policy that can choose its own indices.
 
 ## From an expression to bytes
 
-1. [Parser](lean/Shikaku/Parser.lean) reduces each closed call against the
-   expected operand types. A successful parse yields an `Expr .flag`.
-   [Core](lean/Shikaku/Core.lean) defines the meaning of that typed tree.
-2. [Compiler](lean/Shikaku/Compiler.lean) emits left operand, right operand,
+For a worked example of the source and core types in the first step,
+see the [type system guide](TYPES.md).
+
+1. [Parser](../lean/Shikaku/Parser.lean) selects either the core grammar or
+   the [named frontend](../lean/Shikaku/Surface.lean). Both produce an `Expr .flag`.
+   [Core](../lean/Shikaku/Core.lean) defines the meaning of that typed tree.
+2. [Compiler](../lean/Shikaku/Compiler.lean) emits left operand, right operand,
    then operator. The continuation argument is the code that should
    follow the expression. Prepending to that list visits each node once.
-3. [Wire](lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
+3. [Wire](../lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
    versioned header and two bytes per instruction. It also defines a
    decoder and a separate execution function for proofs.
-4. [Rust](rust/src/lib.rs) validates the borrowed bytes before constructing
+4. [Rust](../rust/src/lib.rs) validates the borrowed bytes before constructing
    a `Program`. It runs the same instructions on representative values
    to check stack shape and types. This works because all v1 operations
    are total on their declared types, have fixed stack effects, and never
    change which instruction executes next. Evaluation reads real tables,
-   reporting missing slots as errors. Introducing data-dependent control flow or a partial opcode
-   would require revisiting this argument.
+   reporting missing slots as errors. Data-dependent control flow or
+   a partial opcode would require revisiting this argument.
 
-The [validator proof](lean/Shikaku/Validation.lean) makes this argument precise.
+The [validator proof](../lean/Shikaku/Validation.lean) makes this argument precise.
 Replace each value on the operand stack with a fixed representative of
 the same type. For each opcode, `step_erase` proves that changing the facts
 preserves the types and order of the output stack, or fails on both sides.
@@ -61,28 +64,55 @@ tell a host how much input is needed, not what it means. Validation never
 reads host inputs. Neither this Rust metadata nor the use of partial input
 tables is covered by the Lean proof over total facts.
 
-The compiler proof has a different job. `emit_correct` applies to any stack and continuation. In
-`(lt word:0 word:1)`, first the left subtree pushes a word without
-disturbing older values. The right subtree must preserve that word as
-well. The comparison pops the right value first and leaves one Boolean.
+The compiler proof has a different job. `emit_correct` applies to any
+stack and continuation. In `(lt word:0 word:1)`, first the left subtree
+pushes a word without disturbing older values. The right subtree must
+preserve that word as well. The comparison pops the right value first
+and leaves one Boolean.
 Quantifying over the stack and continuation lets the proof reuse the
 same induction hypothesis twice.
 
 The model uses natural numbers for unsigned words. The Rust embedding is
 exact for input values 0 through 2^64 - 1. No opcode creates a new word
-by arithmetic. For a window, [`validAt_iff`](lean/Shikaku/Time.lean) proves the mathematical upper
-endpoint test equivalent to subtracting the start after checking the
-lower bound. At `now = 2^64 - 1`, `start = now - 1`, and `width = 3`,
-the age is 1 and the result is true. Wrapping the endpoint would deny it.
+by arithmetic. For a window, [`validAt_iff`](../lean/Shikaku/Time.lean)
+proves the mathematical upper endpoint test equivalent to subtracting
+the start after checking the lower bound. At `now = 2^64 - 1`,
+`start = now - 1`, and `width = 3`, the age is 1 and the result is true.
+Wrapping the endpoint would deny it.
 `validAt64_eq` proves the corresponding `UInt64` guard and subtraction
 agree with the natural-number check. This establishes the arithmetic
 for a machine word independently of Rust code generation.
 
+## Named requirements
+
+The [surface parser](../lean/Shikaku/Surface/Parser.lean) collects declarations
+before resolving references. The entry block fixes the host layout.
+For example, the call `matches(grant, request, facts)` binds its second
+parameter `q` to `request`. The field `q.job` therefore reads `id:0`.
+Its declared type is `JobId`, so it can be compared to `g.job` but not
+to `g.window`, even though both occupy 16 bytes. Only the table and slot
+survive assembly. A host must still review the binding of each field.
+
+Calls expand in a fresh parameter scope. A call path cannot repeat a
+predicate, but two sibling calls can reuse the same declaration. Even an
+acyclic graph can double in size at each level. Before visiting children,
+the frontend charges one instruction for each conjunction and negation.
+It also charges at least one load per leaf. This lower bound stops
+oversized expansions early. The existing assembler checks the exact
+count and stack depth, including the second load of `facts.unix` in the
+chained certificate comparison.
+
+Each predicate contributes one subtree. With right-associated conjunctions,
+the three calls in `status` produce `eligible AND (matches AND valid)`.
+Flattening nested predicates would preserve the answer on total facts
+but change the positions of the AND instructions. The existing wire
+format and bytecode compiler need no new instructions.
+
 ## ShellGuard bindings
 
-The independent [reference](lean/Shikaku/Reference.lean) models a restricted
+The independent [reference](../lean/Shikaku/Reference.lean) models a restricted
 reader for one claimed job, after authentication. The [typed policy and
-proofs](lean/Shikaku/Status.lean) implement its `allowed` predicate. Slot
+proofs](../lean/Shikaku/Status.lean) implement its `allowed` predicate. Slot
 assignments are a host contract, not metadata in the bytecode.
 
 | Slots in order | Meaning |
@@ -116,12 +146,13 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | --- | --- |
 | Every accepted typed policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
 | A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
+| A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
 | Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
 | The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
 | The status policy emits the specified 72 bytes and costs 34 instructions | `Status.assembled` and `Status.cost` |
 | Those bytes implement the independent relation for every grant, query, and sample | `Status.check_exact` and `Status.decision_iff` |
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
-| Text and file compiler produce both expected byte strings | [Check.lean](lean/Check.lean) compares the actual compiled file to the literal bytes |
+| The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
 | Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |
 
@@ -139,5 +170,6 @@ that translation to trust.
 After that, a native primitive needs a typed signature, deterministic
 semantics, and an execution cost. A proposed issuer needs its own theorem:
 successful issuance implies acceptance under the specified facts and key
-relationship. Compiler correctness for this Boolean fragment does not
-establish that result.
+relationship. The [mode design sketch](MODES.md) works through the
+proof obligations for a macaroon with first-party caveats. Compiler
+correctness for this Boolean fragment does not establish that result.
