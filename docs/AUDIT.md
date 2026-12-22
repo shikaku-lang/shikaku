@@ -33,7 +33,13 @@ Next read `check`. It calls `execute` on a literal byte list with budget
 grants. The reverse implication rules out a machine that always denies.
 `check_exact` also rules out a crash on the modeled total inputs.
 `Status.assembled` connects the bytes to the compiler. Check both
-the binding table and [the actual policy](../examples/status.shikaku).
+the binding table and the `entry` block in the
+[named policy](../examples/status.shikaku). Compare the expanded
+requirements with the [core policy](../examples/status.core.shikaku).
+[`Surface.conjoin_iff`](../lean/Shikaku/Surface.lean) proves the meaning
+of a nonempty list of typed requirements. It assumes those requirements
+have already been resolved. The byte comparisons in `Check.lean` test
+that resolution for the example.
 
 ## Reproduce the checks
 
@@ -72,6 +78,7 @@ checks the exported terms without relying on Lean's kernel to judge them.
 ```sh
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+  Shikaku.Surface.conjoin_iff \
   Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \
   Shikaku.Status.history_noninterference > .lake/proofs.ndjson
@@ -102,7 +109,9 @@ conditions. The `cert-end` vector sets both to 500 and satisfies those
 conditions. The changed policy grants access, while the reference denies.
 The pinned-byte theorem also fails. Restore the original before rebuilding.
 
-For a different failure, change only `lt` to `le` in the text policy.
+For a different failure, change only `lt` to `le` in
+`../examples/status.core.shikaku`, or swap the `request.valid_from` and
+`request.valid_until` slots in the `entry` block of `../examples/status.shikaku`.
 The library still builds, but `lake env lean --run Check.lean` must fail:
 the compiler no longer emits the proved bytes. This is why CI checks
 both the proof and the file actually sent to Rust.

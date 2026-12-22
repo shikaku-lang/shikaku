@@ -1,0 +1,288 @@
+# Shikaku's type system
+
+Shikaku v1 is a statically typed, first-order predicate language with
+nominal types and nonrecursive definitions. A predicate takes named
+records of facts and tests a conjunction of requirements. Its successful
+execution produces a Boolean. A malformed program, a missing input, and
+an insufficient budget are errors, distinct from a false result.
+
+The [grammar](GRAMMAR.md) specifies what the compiler accepts. This
+guide follows one check from source to bytes. The final section on
+[generics](#proposal-parameterized-data-and-predicates) is a proposal.
+
+## Two identifiers, two jobs for the type checker
+
+In [ShellGuard](../examples/status.shikaku), jobs and time windows both
+have 16-byte identifiers. First, prevent comparing a job with a window.
+Second, ensure the VM compares two identifiers rather than interpreting
+either as an integer. Different parts of the compiler handle these jobs.
+
+Here is a complete policy that checks only the job. The window is present
+so we can try the wrong comparison.
+
+```text
+struct JobId(id);
+struct WindowId(id);
+
+struct Grant {
+    job: JobId,
+    window: WindowId,
+}
+
+struct Request {
+    job: JobId,
+}
+
+predicate matches(g: Grant, q: Request) {
+    require q.job == g.job;
+}
+
+entry matches {
+    q.job = id:0;
+    g.job = id:1;
+    g.window = id:2;
+}
+```
+
+Save the block as `job.shikaku` at the repository root. From `lean/`:
+
+```sh
+lake build
+lake env lean --run Main.lean compile ../job.shikaku ../job.shk
+lake env lean --run Main.lean inspect ../job.shk
+```
+
+The compiler checks the field types, then emits the three instructions
+of `(eq.id id:0 id:1)`. The header and instructions in hex are:
+
+```text
+53 48 4b 01 03 00 03 01 09 00
+```
+
+Change just `g.job` in the requirement to `g.window`. This *source*
+must fail with `cannot compare JobId and WindowId`. Changing the second
+load in the *bytecode* from `03 01` to `03 02` would still pass VM
+validation: both are identifier loads. A host that accepts arbitrary
+bytecode must decide which facts to expose. Validation cannot recover
+the author's names or establish the intended policy.
+
+## Source types and representations
+
+A **nominal** type is identified by its declaration. A **sort** is one
+of the three kinds of values that the core and the VM distinguish.
+Several different source types can erase to one sort.
+
+| Field type | Core sort | Host value in Rust | Lean model |
+| --- | --- | --- | --- |
+| `bool` | `flag` | `bool` | `Bool` |
+| `u64` or `struct T(u64);` | `word` | `u64` | `Nat` |
+| `id` or `struct T(id);` | `ident` (table `id`) | `[u8; 16]` | A list of exactly 16 bytes |
+
+`JobId` and `WindowId` are distinct types, not aliases of `id`.
+Neither converts implicitly to `id`. A named scalar wraps only `u64` or
+`id`, never another wrapper. It has no constructor at runtime and does
+not validate the origin or contents of the supplied bytes.
+
+A record is a named product of scalar fields. It describes an input
+shape, not a value the VM constructs. Two records with identical fields
+but different names are distinct argument types. Records cannot contain
+records in v1. There are no variants, type parameters, implicit casts,
+or user-defined subtyping rules.
+
+The Lean model uses natural numbers to state word properties without
+overflow. Every host word embeds in this model. In particular, the upper
+bound of `within` is a mathematical sum. See the [arithmetic argument](DESIGN.md#from-an-expression-to-bytes)
+for why the host can use a guarded subtraction instead.
+
+## How the frontend checks a predicate
+
+The [parser](../lean/Shikaku/Surface/Parser.lean) collects declarations
+before the [resolver](../lean/Shikaku/Surface.lean) checks the entry.
+Forward references are allowed. The resolver needs four kinds of
+information. For the example above:
+
+| Information | Example |
+| --- | --- |
+| Type declarations | `Grant.job : JobId`; `JobId` uses the `id` table |
+| Predicate signatures | `matches(Grant, Request)` is a proposition |
+| Current parameter scope | `q` names the entry's `Request` argument |
+| Entry layout | `q.job` reads `id:0` |
+
+To type `q.job`, look up `q` in the current scope, find its record
+declaration, and select the field named `job`. The result has type
+`JobId`. Repeat for `g.job`. Only after establishing that the two
+types agree can the compiler use their common representation to select
+the equality opcode.
+
+Every named requirement must yield a Boolean. In the following table,
+`x`, `y`, and `z` stand for field paths. The letters `a` and `b` in
+a call stand for whole record parameters.
+
+| Requirement | Condition for acceptance | Lowering |
+| --- | --- | --- |
+| `x` | Field has type `bool` | Flag load |
+| `p(a, b)` | Arity and each positional record type match | Expand the body in a fresh scope |
+| `!x` or `!p(a, b)` | Boolean field or predicate call | Negate that subtree |
+| `x == y`, `x != y` | Same source type, represented by words or identifiers | Equality, optionally followed by negation |
+| `x < y`, `x <= y` | Same source type, represented by words | Unsigned comparison |
+| `x <= y < z` | All three have the same word type | Conjoin the two comparisons, loading `y` twice |
+| `within(x, y, z)` | Same word type for `x` and `z`; any word type for `y` | Test `x <= z < x + y` |
+
+Here "word type" includes every nominal wrapper of `u64`. There is no
+special clock theory. Comparing a `Tick` to a `Timestamp` fails, but
+two `Principal` values can be ordered if both wrap `u64`. Even a
+`Principal` could be used as the width in `within`. The host and policy
+author still have to agree on units. A future unit system would need
+more than the names of the wrappers.
+
+The [core grammar](GRAMMAR.md#core-expressions) additionally exposes
+Boolean literals, `or`, and unsigned one-byte literals widened to words.
+It has no nominal field types. Neither syntax converts a number to a
+Boolean or supports equality on whole records.
+
+## Calls, layout, and erasure
+
+An entry assigns exactly one distinct slot to each field of every entry
+parameter. A slot is a table and an index from 0 through 255. The tables
+are disjoint, so `word:0` and `id:0` can coexist. The example binds
+`id:2` even though no instruction reads it. The resulting Rust program
+requires only the first two identifiers.
+
+In the full status policy, the call `matches(grant, request, facts)`
+binds the helper's `g`, `q`, and `t` to those arguments, respectively.
+A call can pass the same argument twice. It cannot capture another
+parameter by looking up its spelling in the caller. Each helper expands
+to one subtree, with the original entry bindings preserved.
+
+Every block is nonempty. Three requirements `a`, `b`, and `c` become
+`(and a (and b c))`. Their grouping affects stack depth and the emitted
+bytes. Both operands are evaluated, so a missing input can cause an
+error even when the other operand is false.
+
+A well-typed body is not enough for admission. All predicates must be
+reachable from the entry, the call graph must be acyclic, and expansion
+must fit the [machine limits](GRAMMAR.md#validation-and-budget). First-order
+syntax by itself gives no such bound.
+
+## What Lean and Rust can enforce
+
+In [Core.lean](../lean/Shikaku/Core.lean), the result sort is an index
+of the expression type. Here are the relevant constructor signatures,
+written without their argument names:
+
+```lean
+Expr.ident : UInt8 → Expr .ident
+Expr.eqId  : Expr .ident → Expr .ident → Expr .flag
+Expr.lt    : Expr .word → Expr .word → Expr .flag
+```
+
+A Lean term using `Expr.lt` cannot take an `Expr .ident` as its second
+operand. The two identifiers in `Expr.eqId`, however, have lost their
+source names. This is where the named frontend's job ends. Lean uses
+dependent types to represent this invariant; Shikaku policies do not
+themselves have dependent types.
+
+A future Rust frontend could use three expression enums. The Boolean
+enum's `LessThan` variant would take two word expressions, and its
+`EqualId` variant two identifier expressions. It would still need to
+check nominal types before constructing those nodes. The current
+[Rust interpreter](../rust/src/lib.rs) never builds a source tree.
+It checks stack sorts on borrowed bytecode and accepts only a final
+stack containing exactly one Boolean.
+
+[Surface.conjoin_iff](../lean/Shikaku/Surface.lean) proves the meaning of
+a block given its typed requirements. [compileSource_correct](../lean/Shikaku/Frontend.lean)
+connects successful compilation to execution of the parsed tree on
+total facts with enough budget. Neither proves that name resolution
+implements this guide. [Check.lean](../lean/Check.lean) tests binding,
+rejection, and agreement with the independently specified status bytes.
+See the [audit guide](AUDIT.md) for the exact proof boundaries.
+
+## Proposal: parameterized data and predicates
+
+**The following examples are not accepted by v1.** Two additions would
+let a schema language share declarations with an authorization language.
+They can be designed independently.
+
+### Parameterized data
+
+A generic record describes a family of types. A type parameter stands
+for a complete type. For example, given a type `Signature`:
+
+```text
+struct Signed<T> {
+    payload: T,
+    signature: Signature,
+}
+```
+
+`Signed` takes one type argument. In the language of kinds, its shape
+is `Type -> Type`, whereas `Signed<Grant>` has kind `Type`. A field
+could have type `Signed<Grant>` but not bare `Signed`. Even if two
+payload types have the same layout, their instantiations remain
+distinct. Parsing a `Signed<Grant>` would establish its structure,
+not authenticate it.
+
+A data-only subset for Proofbuf could use the same declarations. It
+would still need explicit wire rules for field numbers, bounds,
+critical fields, and the representation covered by a signature.
+Those rules belong to the schema, not the VM's input table indices.
+The reader must recognize the complete document before exposing a
+value to policy. The writer must preserve what the reader authenticates.
+
+For a first implementation, require acyclic declaration dependencies,
+fully applied constructors, and a bound on expanded size. Merely
+rejecting repeated concrete instances would miss this infinite family:
+
+```text
+struct Bad<T> { next: Bad<Signed<T>> }
+```
+
+Starting from `Bad<Grant>`, each expansion grows the argument. The
+declaration graph catches the edge from `Bad` back to itself immediately.
+This rule still allows finite uses such as `Signed<Signed<Grant>>`.
+
+### Rank-1 polymorphism
+
+A generic predicate can check a property for any payload type without
+inspecting the payload. Assume `Clock.now` has type `Timestamp`.
+
+```text
+struct Envelope<T> {
+    payload: T,
+    expires: Timestamp,
+}
+
+predicate unexpired<T>(e: Envelope<T>, clock: Clock) {
+    require clock.now < e.expires;
+}
+```
+
+Read the signature as "for every type T, a predicate on an Envelope
+of T and a Clock." The quantifier belongs to the outer declaration.
+Inside the body, `T` is fixed but arbitrary. Accessing `e.payload.job`
+would fail: there is no evidence that an arbitrary `T` has a job.
+The compiler could check the body once, then specialize each concrete
+use. Specialization is a compilation choice, not what makes the
+signature rank-1.
+
+### Where the Lambda Cube helps
+
+[Barendregt, Lambda Calculi with Types, section 5.1](https://people.mpi-sws.org/~dreyer/tor/papers/barendregt.pdf#page=78)
+classifies calculi by the abstractions they support. Shikaku is not a
+vertex of the cube. Its first-order predicates can be modeled by simply
+typed functions over records, but the language has no lambda abstraction,
+function-valued fields, or partial application.
+
+| Design choice | Relation to the cube |
+| --- | --- |
+| Declare and apply `Signed<T>` | A fixed-arity type constructor. No general type-level functions are needed. |
+| Check `unexpired<T>` for every `T` | Terms abstract over types, the direction of System F. Rank-1 signatures are a restriction. |
+| Abstract over a constructor `F` and form `F<T>` | Higher-kinded abstraction, going beyond parameters of kind `Type`. |
+| Let a type depend on an arbitrary term in scope | The dependent-type direction. The current Lean implementation uses it; the policy language does not. |
+
+The first two choices fit a first-order design. They do not require
+passing a predicate as a value or enumerating types at runtime. They
+also say nothing about whether an argument is supplied or produced.
+That is a separate question for [modes](MODES.md). For examples of
+other choices, see [logic programming, types, and modes](INFLUENCES.md#logic-programming-types-and-modes).

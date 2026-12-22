@@ -1,4 +1,4 @@
-import Shikaku.Core
+import Shikaku.Surface
 
 /-!
 # Reading a Shikaku policy
@@ -73,7 +73,7 @@ open Parser
 
 /-- Parse exactly one predicate. Byte offsets start at zero. Each atom
 and each operator contributes one instruction in the current compiler. -/
-def parse (source : String) : Except String (Expr .flag) := do
+def parseCore (source : String) : Except String (Expr .flag) := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
   let mut stack : List Item := []
   let mut terms := 0
@@ -125,5 +125,17 @@ def parse (source : String) : Except String (Expr .flag) := do
       | .opening pos | .operator _ pos => throw s!"byte {pos}: missing ')'"
       | _ => pure ()
     throw "expected exactly one policy"
+
+/-- A declaration or a line comment selects the named grammar. Dispatch
+once, before lexing: a semicolon ends a requirement in a named module
+but starts a comment in the core syntax. Never retry a failed parse. -/
+def parse (source : String) : Except String (Expr .flag) := do
+  if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
+  let start := source.trimAsciiStart
+  if start.startsWith "struct" || start.startsWith "predicate" ||
+      start.startsWith "entry" || start.startsWith "//" then
+    Surface.parse source
+  else
+    parseCore source
 
 end Shikaku

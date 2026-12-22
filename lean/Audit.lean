@@ -8,6 +8,7 @@ complete set of declarations emitted by the build. -/
 #check Shikaku.validAt64_eq
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
+#check Shikaku.Surface.conjoin_iff
 #check Shikaku.validation_iff
 #check Shikaku.Grant.decision_iff
 #check Shikaku.Status.decision_iff
@@ -17,6 +18,7 @@ complete set of declarations emitted by the build. -/
 #print axioms Shikaku.validAt64_eq
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
+#print axioms Shikaku.Surface.conjoin_iff
 #print axioms Shikaku.validation_iff
 #print axioms Shikaku.Grant.decision_iff
 #print axioms Shikaku.Status.decision_iff

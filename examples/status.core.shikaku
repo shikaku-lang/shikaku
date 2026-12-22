@@ -1,0 +1,12 @@
+; ShellGuard restricted status reader. Check at admission and every delivery.
+(and
+  ; An authenticated, unrevoked exchange and a distinct reader.
+  (and (and flag:0 (not flag:1))
+       (not (eq.word word:0 word:1)))
+  (and
+    ; The subject, job, and window must match the grant.
+    (and (eq.word word:2 word:0)
+         (and (eq.id id:0 id:1) (eq.id id:2 id:3)))
+    ; Certificate seconds and grant ticks use different clocks.
+    (and (and (le word:3 word:4) (lt word:4 word:5))
+         (within word:6 word:7 word:8))))

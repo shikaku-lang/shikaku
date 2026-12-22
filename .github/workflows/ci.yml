@@ -42,6 +42,7 @@ jobs:
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+            Shikaku.Surface.conjoin_iff \
             Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
