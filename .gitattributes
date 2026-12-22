@@ -1,2 +1,3 @@
 * text=auto eol=lf
-*.shk binary
+*.shk text eol=lf
+*.shkc binary

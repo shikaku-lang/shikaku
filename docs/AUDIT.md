@@ -34,8 +34,8 @@ grants. The reverse implication rules out a machine that always denies.
 `check_exact` also rules out a crash on the modeled total inputs.
 `Status.assembled` connects the bytes to the compiler. Check both
 the binding table and the `entry` block in the
-[named policy](../examples/status.shikaku). Compare the expanded
-requirements with the [core policy](../examples/status.core.shikaku).
+[named policy](../examples/status.shk). Compare the expanded
+requirements with the [core policy](../examples/status.core.shk).
 [`Surface.conjoin_iff`](../lean/Shikaku/Surface.lean) proves the meaning
 of a nonempty list of typed requirements. It assumes those requirements
 have already been resolved. The byte comparisons in `Check.lean` test
@@ -100,10 +100,10 @@ From `lean/` after the build, check the bytes against the Lean literals
 before comparing the emitted Rust with the fixture:
 
 ```sh
-lake env lean --run Main.lean compile ../examples/grant.shikaku ../grant.shk
-lake env lean --run Main.lean compile ../examples/status.shikaku ../status.shk
-lake env lean --run Check.lean --binaries ../grant.shk ../status.shk
-lake env lean --run Main.lean specialize ../status.shk .lake/status.rs
+lake env lean --run Main.lean compile ../examples/grant.shk ../grant.shkc
+lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean --run Check.lean --binaries ../grant.shkc ../status.shkc
+lake env lean --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 ```
 
@@ -116,7 +116,7 @@ cargo kani --tests --harness fixed_status_matches_specialization --output-format
 ```
 
 The [harness](../rust/tests/status.rs) fixes the 72 bytes from
-`../status.shk` and leaves every bit of the three input arrays symbolic.
+`../status.shkc` and leaves every bit of the three input arrays symbolic.
 It checks that the interpreter returns `Ok(generated::allowed(...))`
 with budget 34. Look for successful verification and all three covers:
 allow, deny, and an allowed grant whose endpoint exceeds `u64::MAX`.
@@ -125,7 +125,7 @@ The unwind bound includes the loop exit after instruction 34.
 This compares two Rust implementations for one program. It cannot
 exclude a shared mistake, prove the printer for other programs, or
 verify the host's mapping of real requests to slots. Review that mapping
-against [the entry block](../examples/status.shikaku) and `Status.facts`.
+against [the entry block](../examples/status.shk) and `Status.facts`.
 
 ## Make the proof fail
 
@@ -144,8 +144,8 @@ conditions. The changed policy grants access, while the reference denies.
 The pinned-byte theorem also fails. Restore the original before rebuilding.
 
 For a different failure, change only `lt` to `le` in
-`../examples/status.core.shikaku`, or swap the `request.valid_from` and
-`request.valid_until` slots in the `entry` block of `../examples/status.shikaku`.
+`../examples/status.core.shk`, or swap the `request.valid_from` and
+`request.valid_until` slots in the `entry` block of `../examples/status.shk`.
 The library still builds, but `lake env lean --run Check.lean` must fail:
 the compiler no longer emits the proved bytes. This is why CI checks
 both the proof and the file actually sent to Rust.

@@ -1,6 +1,6 @@
 # Shikaku's type system
 
-Shikaku v1 is a statically typed, first-order predicate language with
+Shikaku v0.1 is a statically typed, first-order predicate language with
 nominal types and nonrecursive definitions. A predicate takes named
 records of facts and tests a conjunction of requirements. Its successful
 execution produces a Boolean. A malformed program, a missing input, and
@@ -12,7 +12,7 @@ guide follows one check from source to bytes. The final section on
 
 ## Two identifiers, two jobs for the type checker
 
-In [ShellGuard](../examples/status.shikaku), jobs and time windows both
+In [ShellGuard](../examples/status.shk), jobs and time windows both
 have 16-byte identifiers. First, prevent comparing a job with a window.
 Second, ensure the VM compares two identifiers rather than interpreting
 either as an integer. Different parts of the compiler handle these jobs.
@@ -44,12 +44,12 @@ entry matches {
 }
 ```
 
-Save the block as `job.shikaku` at the repository root. From `lean/`:
+Save the block as `job.shk` at the repository root. From `lean/`:
 
 ```sh
 lake build
-lake env lean --run Main.lean compile ../job.shikaku ../job.shk
-lake env lean --run Main.lean inspect ../job.shk
+lake env lean --run Main.lean compile ../job.shk ../job.shkc
+lake env lean --run Main.lean inspect ../job.shkc
 ```
 
 The compiler checks the field types, then emits the three instructions
@@ -86,7 +86,7 @@ not validate the origin or contents of the supplied bytes.
 A record is a named product of scalar fields. It describes an input
 shape, not a value the VM constructs. Two records with identical fields
 but different names are distinct argument types. Records cannot contain
-records in v1. There are no variants, type parameters, implicit casts,
+records in v0.1. There are no variants, type parameters, implicit casts,
 or user-defined subtyping rules.
 
 The Lean model uses natural numbers to state word properties without
@@ -200,7 +200,7 @@ See the [audit guide](AUDIT.md) for the exact proof boundaries.
 
 ## Proposal: parameterized data and predicates
 
-**The following examples are not accepted by v1.** Two additions would
+**The following examples are not accepted by v0.1.** Two additions would
 let a schema language share declarations with an authorization language.
 They can be designed independently.
 

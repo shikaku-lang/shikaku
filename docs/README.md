@@ -1,6 +1,6 @@
 # Shikaku documentation
 
-Read the [ShellGuard policy](../examples/status.shikaku), then
+Read the [ShellGuard policy](../examples/status.shk), then
 [run it](../README.md#run-the-policy) to see how revocation and
 expiration affect access to a cached reply.
 
@@ -8,8 +8,8 @@ expiration affect access to a cached reply.
 
 - [Types](TYPES.md) follows a comparison from a field name to an opcode.
   Try changing a job ID to a window ID to see what the compiler catches.
-- [Grammar](GRAMMAR.md) specifies both source syntaxes, the v1 byte
-  format, and the limits on execution.
+- [Grammar](GRAMMAR.md) specifies both Shikaku v0.1 source syntaxes
+  (`.shk`), SHK v1 bytecode (`.shkc`), and the limits on execution.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies
   the theorem, test, or caller obligation behind each claim.
 - [Audit](AUDIT.md) shows how to inspect the Lean statements, replay

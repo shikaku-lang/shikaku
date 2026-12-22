@@ -22,7 +22,7 @@ A proof of the first ends with the second. □
 
 ## Example
 
-In the [ShellGuard example](examples/status.shikaku), an authorized reader
+In the [ShellGuard example](examples/status.shk), an authorized reader
 can lose access to a job between asking for its status and receiving the reply.
 The host checks `status` both when it accepts the request and before
 it delivers the reply.
@@ -52,13 +52,14 @@ Every `require` must hold. If `facts.revoked` is true at delivery,
 the cached reply.
 
 The host chooses the policy, supplies immutable facts for each check,
-and acts on the Boolean result. The [Lean compiler](lean/) turns the
-policy into bytecode. The [Rust interpreter](rust/) supports `no_std`
-and needs no allocator, JIT, or dependencies.
+and acts on the Boolean result. The [Lean compiler](lean/) compiles
+[Shikaku v0.1](docs/GRAMMAR.md) source (`.shk`) to SHK v1 bytecode
+(`.shkc`). The [Rust interpreter](rust/) supports `no_std` and needs
+no allocator, JIT, or dependencies.
 
 ## Run the policy
 
-The [full policy](examples/status.shikaku) also checks the reader's
+The [full policy](examples/status.shk) also checks the reader's
 identity, the job and window IDs, and two independent clocks. Its
 [`entry status` block](docs/GRAMMAR.md#named-policies) maps typed fields
 to the host's input tables.
@@ -71,9 +72,9 @@ with synthetic facts:
 (
   cd lean
   lake build
-  lake env lean --run Main.lean compile ../examples/status.shikaku ../status.shk
+  lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
 )
-cargo run -q --manifest-path rust/Cargo.toml --example status -- status.shk
+cargo run -q --manifest-path rust/Cargo.toml --example status -- status.shkc
 ```
 
 ```text

@@ -6,7 +6,7 @@
 use shikaku::{Facts, MAX_INSTRUCTIONS, Program};
 use std::{env, error::Error, fs::File, io::Read, process::ExitCode};
 
-const USAGE: &str = "usage: eval POLICY.shk [--flags true,false] [--words 10,30,39] \
+const USAGE: &str = "usage: eval POLICY.shkc [--flags true,false] [--words 10,30,39] \
                      [--ids HEX,HEX] [--budget N]";
 
 fn main() -> ExitCode {
