@@ -8,76 +8,12 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-An experimental language for authorization predicates. A program takes
-immutable facts and returns a Boolean. The host chooses the policy, supplies
-the facts, and decides what to do with the result.
+Shikaku is an experimental language for writing authorization predicates.
 
-The [compiler and reference machine](lean/) are written in Lean. The
-[Rust interpreter](rust/) runs the same bytes with no allocator, unsafe
-code, JIT, or dependencies. To run a compiled policy without installing
-Lean, see the [Rust quick start](rust/README.md#quick-start).
-
-In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
-A proof of the first ends with the second. □
-
-## Try the first proof
-
-A grant starting at tick 10 for 30 ticks is valid at 10 and 39, but expires
-at 40. The [first proof](lean/Shikaku/Time.lean) shows exactly why checking the
-grant's age works. Here's that rule in the compact
-[core syntax](examples/grant.shikaku):
-
-```text
-; claim tick, lifetime in ticks, current tick
-(within word:0 word:1 word:2)
-```
-
-Install [Elan](https://lean-lang.org/install/) and [Rust](https://rustup.rs/).
-Start each example from the repository root. Run Lake in `lean/` so Elan
-selects the pinned toolchain.
-
-```sh
-(
-  cd lean
-  lake build
-  lake env lean --run Main.lean compile ../examples/grant.shikaku ../grant.shk
-  lake env lean --run Main.lean inspect ../grant.shk
-)
-```
-
-The three columns are the instruction number, stack depth before and after,
-and operation. The instruction count is also the required execution budget.
-
-```text
-12 bytes, 4 instructions
-0  0 -> 1  word:0
-1  1 -> 2  word:1
-2  2 -> 3  word:2
-3  3 -> 1  within
-```
-
-Try a new sample without recompiling:
-
-```sh
-cargo run -q --manifest-path rust/Cargo.toml --example eval -- grant.shk --words 10,30,39
-cargo run -q --manifest-path rust/Cargo.toml --example eval -- grant.shk --words 10,30,40
-```
-
-The first invocation prints `allow` (exit 0), the second `deny` (exit 1).
-Try `--budget 3` or omit the current tick: these are errors (exit 2).
-The [runner](rust/examples/eval.rs) also takes `--flags true,false` and
-`--ids` with comma-separated 16-byte IDs in hex.
-
-## Writing a named policy
-
-[ShellGuard's status reader](examples/status.shikaku) checks an authenticated
-exchange, revocation, identities, and two independent clocks. The host
-rechecks access before delivering a cached answer. The demo uses synthetic
-facts and does not contact a running service.
-
-The experimental [named syntax](docs/GRAMMAR.md#named-policies) gives each
-input a field name. A predicate holds when all its requirements hold.
-Here are two predicates from the example:
+A reader can lose access to a job between asking for its status and
+receiving the reply. In the [ShellGuard example](examples/status.shikaku),
+the host checks `status` both when it accepts the request and before
+it delivers the reply. Here's part of the policy:
 
 ```rust
 predicate status(grant: Grant, request: Request, facts: Facts) {
@@ -86,16 +22,39 @@ predicate status(grant: Grant, request: Request, facts: Facts) {
     require valid(grant, request, facts);
 }
 
-predicate valid(grant: Grant, request: Request, facts: Facts) {
-    require request.valid_from <= facts.unix < request.valid_until;
-    require within(grant.claimed, grant.lifetime, facts.elapsed);
+predicate eligible(grant: Grant, facts: Facts) {
+    require live(facts);
+    require grant.reader != grant.owner;
+}
+
+predicate live(facts: Facts) {
+    require facts.bound;
+    require !facts.revoked;
 }
 ```
 
-The `entry status` block maps fields to the host's input tables.
-The Lean frontend expands calls and resolves those names before
-assembly. The result is byte-for-byte identical to the
-[original core policy](examples/status.core.shikaku).
+Every `require` must hold. If `facts.revoked` is true at delivery,
+`live`, `eligible`, and `status` all return false. The host withholds
+the cached reply.
+
+The host chooses the policy, supplies immutable facts for each check,
+and acts on the Boolean result. The [Lean compiler](lean/) turns the
+policy into bytecode. The [Rust interpreter](rust/) runs it without
+an allocator, unsafe code, a JIT, or dependencies.
+
+In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
+A proof of the first ends with the second. □
+
+## Run the policy
+
+The [full policy](examples/status.shikaku) also checks the reader's
+identity, the job and window IDs, and two independent clocks. Its
+[`entry status` block](docs/GRAMMAR.md#named-policies) maps typed fields
+to the host's input tables.
+
+Install [Elan](https://lean-lang.org/install/) and [Rust](https://rustup.rs/).
+From the repository root, compile the policy and run the [example host](rust/examples/status.rs)
+with synthetic facts:
 
 ```sh
 (
@@ -114,6 +73,10 @@ delivery (revoked): false
 delivery (lease expired): false
 delivery (certificate expired): false
 ```
+
+The four delivery cases are independent. Each reuses the same compiled
+policy and supplies fresh facts for the admitted request.
+To run bytecode without installing Lean, see the [Rust quick start](rust/README.md#quick-start).
 
 ## What Lean checks
 

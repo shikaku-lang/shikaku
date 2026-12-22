@@ -1,8 +1,8 @@
 # Shikaku documentation
 
-Start with the [grant example](../README.md#try-the-first-proof) to run
-one policy, or read the [ShellGuard policy](../examples/status.shikaku)
-to see how several predicates fit together.
+Read the [ShellGuard policy](../examples/status.shikaku), then
+[run it](../README.md#run-the-policy) to see how revocation and
+expiration affect access to a cached reply.
 
 ## The current language
 
