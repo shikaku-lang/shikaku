@@ -52,3 +52,6 @@ cargo run --locked --example status -- ../status.shk
 Only for an intentional change to the shared vectors, use
 `lake env lean --run Check.lean --write-fixtures` from `lean/` and review
 each changed byte and decision in `rust/tests/fixtures/status.txt`.
+
+See [Releasing the Rust interpreter](docs/RELEASING.md) for the package
+checks, tag format, and Trusted Publishing configuration.

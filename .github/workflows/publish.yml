@@ -1,0 +1,67 @@
+name: Publish shikaku to crates.io
+
+on:
+  push:
+    tags: ['rust/shikaku/v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'shikaku-lang/shikaku' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the release commit and tag
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || {
+            echo "::error::The tagged commit must be on main."
+            exit 1
+          }
+          version=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "shikaku") | .version')
+          if [[ "$GITHUB_REF_NAME" != "rust/shikaku/v$version" ]]; then
+            echo "::error::Expected rust/shikaku/v$version for rust/Cargo.toml."
+            exit 1
+          fi
+      - name: Verify the crate archive
+        run: cargo +stable publish --locked --dry-run --registry crates-io -p shikaku
+
+  ci:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate with crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # The dry run already built the crate. Avoid building with the token.
+      - name: Publish the Rust interpreter
+        working-directory: rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo +stable publish --locked --no-verify --registry crates-io -p shikaku
