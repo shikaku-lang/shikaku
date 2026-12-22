@@ -1,0 +1,143 @@
+# Design
+
+Shikaku v1 separates two questions: what does a policy say, and should
+this particular policy have authority? The interpreter answers the first.
+The caller answers the second. In the status example the caller chooses
+a local policy, binds facts from an authenticated exchange, and performs
+all effects outside the VM. A future credential could supply a predicate
+that further restricts the local decision.
+
+## Scope
+
+A program is a pure predicate over three finite tables. Every result is
+a Boolean or an error. The expression tree has no recursive definitions,
+quantifiers, dynamic evaluation, or loops. Its size bounds the work.
+General first-order logic alone would not guarantee decidability.
+
+The reference compiler is a Lean library plus a file driver. The Rust
+crate is an independently written `no_std` interpreter. A contiguous
+32-element stack needs neither persistent nodes nor reference counts.
+With no closures or parallel branches there is nothing to share. The
+implementation uses local mutation for scratch space; programs see only
+immutable values.
+
+This version has no credential format, cryptographic extensions, secret
+handling, issuer synthesis, effects system, or untrusted child evaluation.
+No opcode can ask the host for more facts. In particular, do not put
+secrets into a table exposed to a policy that can choose its own indices.
+
+## From an expression to bytes
+
+1. [Parser](lean/Shikaku/Parser.lean) reduces each closed call against the
+   expected operand types. A successful parse yields an `Expr .flag`.
+   [Core](lean/Shikaku/Core.lean) defines the meaning of that typed tree.
+2. [Compiler](lean/Shikaku/Compiler.lean) emits left operand, right operand,
+   then operator. The continuation argument is the code that should
+   follow the expression. Prepending to that list visits each node once.
+3. [Wire](lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
+   versioned header and two bytes per instruction. It also defines a
+   decoder and a separate execution function for proofs.
+4. [Rust](rust/src/lib.rs) validates the borrowed bytes before constructing
+   a `Program`. It runs the same instructions on representative values
+   to check stack shape and types. This works because all v1 operations
+   are total on their declared types, have fixed stack effects, and never
+   change which instruction executes next. Evaluation reads real tables,
+   reporting missing slots as errors. Introducing data-dependent control flow or a partial opcode
+   would require revisiting this argument.
+
+The [validator proof](lean/Shikaku/Validation.lean) makes this argument precise.
+Replace each value on the operand stack with a fixed representative of
+the same type. For each opcode, `step_erase` proves that changing the facts
+preserves the types and order of the output stack, or fails on both sides.
+`run_erase` extends this to every instruction stream, including streams
+that were never produced by the compiler. A valid encoding of N instructions
+is exactly `4 + 2*N` bytes. Therefore the remaining budget condition for B
+instructions is just `bytes.length <= 4 + 2*B`.
+
+Rust records the peak depth and minimum table lengths during validation.
+Every lookup of slot i needs at least i + 1 elements. Take the maximum
+within each table, or zero if the program has no such loads. These lengths
+tell a host how much input is needed, not what it means. Validation never
+reads host inputs. Neither this Rust metadata nor the use of partial input
+tables is covered by the Lean proof over total facts.
+
+The compiler proof has a different job. `emit_correct` applies to any stack and continuation. In
+`(lt word:0 word:1)`, first the left subtree pushes a word without
+disturbing older values. The right subtree must preserve that word as
+well. The comparison pops the right value first and leaves one Boolean.
+Quantifying over the stack and continuation lets the proof reuse the
+same induction hypothesis twice.
+
+The model uses natural numbers for unsigned words. The Rust embedding is
+exact for input values 0 through 2^64 - 1. No opcode creates a new word
+by arithmetic. For a window, [`validAt_iff`](lean/Shikaku/Time.lean) proves the mathematical upper
+endpoint test equivalent to subtracting the start after checking the
+lower bound. At `now = 2^64 - 1`, `start = now - 1`, and `width = 3`,
+the age is 1 and the result is true. Wrapping the endpoint would deny it.
+`validAt64_eq` proves the corresponding `UInt64` guard and subtraction
+agree with the natural-number check. This establishes the arithmetic
+for a machine word independently of Rust code generation.
+
+## ShellGuard bindings
+
+The independent [reference](lean/Shikaku/Reference.lean) models a restricted
+reader for one claimed job, after authentication. The [typed policy and
+proofs](lean/Shikaku/Status.lean) implement its `allowed` predicate. Slot
+assignments are a host contract, not metadata in the bytecode.
+
+| Slots in order | Meaning |
+| --- | --- |
+| `flag:0`, `flag:1` | Exchange still bound, revoked |
+| `word:0`, `word:1`, `word:2` | Granted reader, owner, requesting subject |
+| `word:3`, `word:4`, `word:5` | Certificate start, current Unix time, certificate end (seconds) |
+| `word:6`, `word:7`, `word:8` | Claim time, grant lifetime, current elapsed time (ticks) |
+| `id:0`, `id:1` | Requested job, granted job |
+| `id:2`, `id:3` | Sampled window, granted window |
+
+The grant, request, and table meanings stay fixed across retries. Only
+samples change. The host caches a summary at admission. Each delivery
+rechecks authorization and may disclose only that summary. A failed
+admission cannot be repaired by a later successful check. A retry after
+the command deadline can still return the earlier Pending summary if
+authorization remains live.
+
+The command plan, ready token, and arguments never enter the policy.
+The reference host distinguishes phases through a public summary.
+`Status.history_noninterference` permits different private uploads between
+queries. It fixes the public deadline, grant, and ordered public exchanges,
+including their clock samples. It compares the encoded replies before
+transport encryption, not timing, traffic patterns outside the model, or
+OS behavior. The reference includes a separate owner transition and a
+positive dispatch example. The Rust demo makes no real dispatch.
+
+## Which parts are checked?
+
+| Claim | Evidence |
+| --- | --- |
+| Every accepted typed policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
+| A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
+| Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
+| The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
+| The status policy emits the specified 72 bytes and costs 34 instructions | `Status.assembled` and `Status.cost` |
+| Those bytes implement the independent relation for every grant, query, and sample | `Status.check_exact` and `Status.decision_iff` |
+| The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
+| Text and file compiler produce both expected byte strings | [Check.lean](lean/Check.lean) compares the actual compiled file to the literal bytes |
+| Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
+| Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |
+
+## Next proof
+
+Prove a one-instruction simulation for the Rust interpreter first. Relate
+the initialized prefix of its stack array, in reverse order, to the Lean
+list. Relate a successful lookup to the corresponding total input, and
+model absent inputs separately. Then lift the step result to a whole
+validated byte slice by induction on the number of instructions left.
+This requires semantics for the actual Rust implementation, including
+its validator and limits. A second handwritten Lean VM would still leave
+that translation to trust.
+
+After that, a native primitive needs a typed signature, deterministic
+semantics, and an execution cost. A proposed issuer needs its own theorem:
+successful issuance implies acceptance under the specified facts and key
+relationship. Compiler correctness for this Boolean fragment does not
+establish that result.

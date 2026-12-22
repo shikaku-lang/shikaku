@@ -1,0 +1,117 @@
+# Auditing a Shikaku proof
+
+Start with [the grant rule](../lean/Shikaku/Time.lean). It states that the age
+check accepts the half-open interval. [Grant.lean](../lean/Shikaku/Grant.lean)
+connects that rule to the exact bytes you can run. Two more general
+theorems are worth reading before the ShellGuard example:
+
+- [`compileSource_correct`](../lean/Shikaku/Frontend.lean) starts with a successful
+  text compilation. The emitted program validates and, given total facts
+  and enough budget, computes the value of the tree returned by `parse`.
+  You still need to review whether the parser reads the syntax as intended.
+- [`validation_iff`](../lean/Shikaku/Validation.lean) starts with *any bytes*.
+  With total facts, a result exists exactly when validation passes and
+  the budget covers the instruction count. A result of `some false` counts
+  as successful execution. A missing result does not.
+
+## Review the status policy
+
+In [Status.lean](../lean/Shikaku/Status.lean), `decision_iff` says, for **every**
+grant `g`, request `q`, and sample `t`:
+
+```lean
+check g q t = some true ↔ allowed g q t
+```
+
+Read [`allowed`](../lean/Shikaku/Reference.lean) first. Do you agree that
+the required reader is distinct from the owner? Are both intervals
+half-open? Is the host really providing the original binding and fresh
+revocation state? The kernel cannot choose those requirements.
+
+Next read `check`. It calls `execute` on a literal byte list with budget
+34. It does not call `allowed`. The forward implication rules out false
+grants. The reverse implication rules out a machine that always denies.
+`check_exact` also rules out a crash on the modeled total inputs.
+`Status.assembled` connects the bytes to the compiler. Check both
+the binding table and [the actual policy](../examples/status.shikaku).
+
+## Reproduce the checks
+
+Run all commands below from [`lean/`](../lean/) with the pinned toolchain.
+Review the sources before building. The Linux release used by CI includes the
+checker and exporter binaries. If Elan does not provide their command
+names directly, `lake env` adds the toolchain's bin directory.
+
+```sh
+lake build
+LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
+lake env lean -DwarningAsError=true Audit.lean
+```
+
+Lean tactics construct proof terms. The kernel checks that each term
+has the claimed type. The replay checks the compiled project modules
+again with **the same kernel**. [Audit.lean](../lean/Audit.lean) prints the
+main statements and axiom dependencies. It checks the transitive axiom
+dependencies of declarations in the imported Shikaku modules, including
+private helpers. It permits only:
+
+- `propext`: logically equivalent propositions are equal.
+- `Classical.choice`: a nonempty type has a chosen inhabitant.
+- `Quot.sound`: related values map to equal elements of a quotient.
+
+A placeholder such as `sorry` introduces `sorryAx` and is not allowed.
+This audit does not inspect the executable behavior of the file driver,
+the test runner, or Rust.
+
+## A second implementation
+
+Export the selected theorems and their dependencies. Nanoda is a proof
+checker written in Rust. The configuration rejects other axioms. This
+checks the exported terms without relying on Lean's kernel to judge them.
+
+```sh
+LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
+  Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+  Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+  Shikaku.Status.refines Shikaku.Status.noninterference \
+  Shikaku.Status.history_noninterference > .lake/proofs.ndjson
+lake env nanoda_bin tools/nanoda.json
+```
+
+Check that Nanoda reports a nonempty set of declarations and no errors.
+It does not establish that the exported statement matches the requirement
+you had in mind. Both paths depend on what definitions were elaborated
+and exported. For a stronger review, state the expected proposition
+independently in a trusted environment and compare declarations. See
+Lean's [proof validation guide](https://lean-lang.org/doc/reference/4.37.0/ValidatingProofs/)
+for the distinction between replay, external checking, and comparison.
+
+## Make the proof fail
+
+In a disposable copy, change only the certificate test in the typed
+`policy` in `Shikaku/Status.lean`:
+
+```diff
+-      (.and (.and (.le (.word 3) (.word 4)) (.lt (.word 4) (.word 5)))
++      (.and (.and (.le (.word 3) (.word 4)) (.le (.word 4) (.word 5)))
+```
+
+Run `lake build` again. The `policy_iff` proof is left with an obligation
+equivalent to `unix <= validUntil ↔ unix < validUntil` under the other
+conditions. The `cert-end` vector sets both to 500 and satisfies those
+conditions. The changed policy grants access, while the reference denies.
+The pinned-byte theorem also fails. Restore the original before rebuilding.
+
+For a different failure, change only `lt` to `le` in the text policy.
+The library still builds, but `lake env lean --run Check.lean` must fail:
+the compiler no longer emits the proved bytes. This is why CI checks
+both the proof and the file actually sent to Rust.
+
+## Follow the information-flow claim
+
+Inspect `Status.history_noninterference` and the definitions of
+`publicQueries`, `summary`, and `encode`. Private plans can differ in
+contents and update count. Public exchanges and the staging deadline must
+agree. This is a two-run statement about packet bytes. A model that
+declared the entire private command public could prove a useless version
+of noninterference. Deciding what counts as public is a review task.

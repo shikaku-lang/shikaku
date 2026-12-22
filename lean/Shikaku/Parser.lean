@@ -1,0 +1,129 @@
+import Shikaku.Core
+
+/-!
+# Reading a Shikaku policy
+
+Fold the source left to right. An open call lives on an explicit stack,
+so even a long run of unmatched parentheses cannot nest parser calls.
+The local mutation below is confined to the parser, not the language.
+-/
+
+set_option autoImplicit false
+
+namespace Shikaku
+namespace Parser
+
+private inductive Item where
+  | opening (offset : Nat)
+  | operator (name : String) (offset : Nat)
+  | flag (e : Expr .flag)
+  | word (e : Expr .word)
+  | ident (e : Expr .ident)
+
+/-- Check the spelling before narrowing: conversion to UInt8 alone
+would silently interpret 256 as slot zero. -/
+private def index (s : String) (offset : Nat) : Except String UInt8 := do
+  if s.utf8ByteSize ≤ 3 then
+    if let some n := s.toNat? then
+      if n ≤ 255 && toString n == s then return n.toUInt8
+  throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
+
+private def atom (s : String) (offset : Nat) : Except String Item := do
+  match s.splitOn ":" with
+  | ["true"] => return .flag (.bool true)
+  | ["false"] => return .flag (.bool false)
+  | ["flag", i] => return .flag (.flag (← index i (offset + 5)))
+  | ["word", i] => return .word (.word (← index i (offset + 5)))
+  | ["id", i] => return .ident (.ident (← index i (offset + 3)))
+  | ["const", n] => return .word (.lit (← index n (offset + 6)))
+  | _ => throw s!"byte {offset}: expected a literal, fact, or '('"
+
+/-- A closing parenthesis reduces exactly one call. The last argument
+is on top. Requiring the operator immediately below the arguments
+checks arity and prevents consuming an enclosing call's operands. -/
+private def close (stack : List Item) (offset : Nat) : Except String (List Item) := do
+  match stack with
+  | .flag a :: .operator "not" _ :: s => return .flag (.not a) :: s
+  | .flag b :: .flag a :: .operator "and" _ :: s => return .flag (.and a b) :: s
+  | .flag b :: .flag a :: .operator "or" _ :: s => return .flag (.or a b) :: s
+  | .word b :: .word a :: .operator "eq.word" _ :: s => return .flag (.eqWord a b) :: s
+  | .ident b :: .ident a :: .operator "eq.id" _ :: s => return .flag (.eqId a b) :: s
+  | .word b :: .word a :: .operator "lt" _ :: s => return .flag (.lt a b) :: s
+  | .word b :: .word a :: .operator "le" _ :: s => return .flag (.le a b) :: s
+  | .word now :: .word width :: .word start :: .operator "within" _ :: s =>
+    return .flag (.within start width now) :: s
+  | .opening _ :: _ => throw s!"byte {offset}: expected an operator"
+  | _ =>
+    -- Only scan back to the operator on failure. No part of an invalid
+    -- token is included in a diagnostic.
+    for item in stack do
+      if let .operator name pos := item then
+        let args ← match name with
+          | "not" => pure "flag"
+          | "and" | "or" => pure "flag flag"
+          | "eq.word" | "le" | "lt" => pure "word word"
+          | "eq.id" => pure "id id"
+          | "within" => pure "word word word"
+          | _ => throw s!"byte {pos}: unknown operator"
+        throw s!"byte {pos}: expected ({name} {args})"
+    throw s!"byte {offset}: unexpected ')'"
+
+end Parser
+open Parser
+
+/-- Parse exactly one predicate. Byte offsets start at zero. Each atom
+and each operator contributes one instruction in the current compiler. -/
+def parse (source : String) : Except String (Expr .flag) := do
+  if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
+  let mut stack : List Item := []
+  let mut terms := 0
+  let mut offset := 0
+  let mut token := ""
+  let mut comment := false
+
+  -- A final newline terminates the last token even when the file ends
+  -- immediately after an atom. Comments stop at either kind of line end.
+  for c in source.push '\n' do
+    let pos := offset
+    offset := offset + c.utf8Size
+    let newline := c == '\n' || c == '\r'
+    if newline then comment := false
+    if comment then continue
+    unless newline || c == ' ' || c == '\t' || c == ';' || c == '(' || c == ')' do
+      token := token.push c
+      -- The longest valid token is const:255. Bound work on malformed numbers.
+      if token.utf8ByteSize > 9 then throw s!"byte {pos}: token too long"
+      continue
+
+    -- Flush a token before consuming its delimiter, including an adjacent
+    -- parenthesis or the start of a comment.
+    if !token.isEmpty then
+      let start := pos - token.utf8ByteSize
+      terms := terms + 1
+      if terms > 1024 then throw s!"byte {start}: policy exceeds 1024 instructions"
+      match stack with
+      | .opening left :: s => stack := .operator token left :: s
+      | _ => stack := (← atom token start) :: stack
+      token := ""
+
+    -- An opening parenthesis must be followed by an operator.
+    -- Reject consecutive openings before allocating more stack space.
+    match c with
+    | ';' => comment := true
+    | '(' =>
+      if let .opening _ :: _ := stack then throw s!"byte {pos}: expected an operator"
+      stack := .opening pos :: stack
+    | ')' => stack ← close stack pos
+    | _ => pure ()
+
+  match stack with
+  | [.flag e] => return e
+  | [.word _] | [.ident _] => throw "expected a Boolean policy"
+  | _ =>
+    for item in stack do
+      match item with
+      | .opening pos | .operator _ pos => throw s!"byte {pos}: missing ')'"
+      | _ => pure ()
+    throw "expected exactly one policy"
+
+end Shikaku
