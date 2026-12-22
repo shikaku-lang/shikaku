@@ -8,10 +8,10 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-Shikaku is an experimental language for writing authorization predicates.
-
-The implementation consists of a compiler written in Lean and a VM written
-in safe Rust, designed for `no_std` and requiring no allocator.
+Shikaku is an experimental first-order language for specifying
+authorization policies. Its safe Rust interpreter is small enough to
+run inside [Kani](https://model-checking.github.io/kani/), so you can
+model check Rust code against an independent, executable specification.
 
 In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
 A proof of the first ends with the second. □
@@ -19,7 +19,7 @@ A proof of the first ends with the second. □
 ## Example
 
 In the [ShellGuard example](examples/status.shikaku), an authorized reader
-can lose access to a job between asking for its status and receiving the reply. 
+can lose access to a job between asking for its status and receiving the reply.
 The host checks `status` both when it accepts the request and before
 it delivers the reply.
 
@@ -49,8 +49,8 @@ the cached reply.
 
 The host chooses the policy, supplies immutable facts for each check,
 and acts on the Boolean result. The [Lean compiler](lean/) turns the
-policy into bytecode. The [Rust interpreter](rust/) runs it without
-an allocator, unsafe code, a JIT, or dependencies.
+policy into bytecode. The [Rust interpreter](rust/) supports `no_std`
+and needs no allocator, JIT, or dependencies.
 
 ## Run the policy
 
@@ -84,6 +84,20 @@ delivery (certificate expired): false
 The four delivery cases are independent. Each reuses the same compiled
 policy and supplies fresh facts for the admitted request.
 To run bytecode without installing Lean, see the [Rust quick start](rust/README.md#quick-start).
+
+## Model checking Rust with Kani
+
+[ShellGuard #34](https://github.com/iqlusioninc/shellguard/pull/34)
+uses this policy to check the server's Rust code. If a reply is lost,
+an authorized retry can recover only the original snapshot. It cannot
+reveal a later change in job status or restore access after revocation.
+
+Kani holds the 72-byte program fixed and treats all 1,090 input bits
+as symbolic. It proves that the interpreter agrees with a Rust
+transcription of [`ShellGuard.allowed`](lean/Shikaku/Reference.lean#L62)
+for every input to that program. Separate proofs check the job window
+and login cache against the same predicate. ShellGuard uses Shikaku
+only for verification.
 
 ## What Lean checks
 
