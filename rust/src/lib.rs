@@ -51,6 +51,10 @@
 //! also [generate a Rust function or check it with Kani]. The [proof guide]
 //! distinguishes the Lean model, Rust tests, and fixed-program comparison.
 //!
+//! Enable `ffi` for the [C interface]. Add `std` only when the final
+//! library should link the standard runtime, for example on a desktop.
+//!
+//! [C interface]: https://github.com/shikaku-lang/shikaku/blob/main/rust/FFI.md
 //! [Lean compiler]: https://github.com/shikaku-lang/shikaku/blob/main/lean/Main.lean
 //! [The grant policy]: https://github.com/shikaku-lang/shikaku/blob/main/examples/grant.shk
 //! [slot assignments]: https://github.com/shikaku-lang/shikaku/blob/main/docs/DESIGN.md#shellguard-bindings
@@ -59,8 +63,17 @@
 //! [proof guide]: https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md
 
 #![no_std]
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "ffi"), forbid(unsafe_code))]
+#![cfg_attr(feature = "ffi", deny(unsafe_code))]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
+
+#[cfg(feature = "std")]
+extern crate std;
+
+#[cfg(feature = "ffi")]
+#[allow(unsafe_code)]
+pub mod ffi;
 
 use core::fmt;
 

@@ -18,7 +18,9 @@ before deploying a new policy?
 Today the [Lean compiler](DESIGN.md#specializing-a-fixed-program)
 specializes Shikaku v0.1 bytecode to a typed expression and generates
 Rust or [WebAssembly](WASM.md). The other targets, packages, and
-checkers below are proposals.
+checkers below are proposals. To use the existing Rust interpreter
+through a language's foreign function interface, see the
+[C ABI](../rust/FFI.md). This requires no new backend.
 
 ## Where to split the repositories
 
