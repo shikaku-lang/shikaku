@@ -144,6 +144,58 @@ exclude a shared mistake, prove the printer for other programs, or
 verify the host's mapping of real requests to slots. Review that mapping
 against [the entry block](../examples/status.shk) and `Status.facts`.
 
+## Check one Rust instruction
+
+Can a malformed instruction panic the interpreter? For example,
+`within` needs three words. With only two, it should return an error
+even if both are `u64::MAX`. A literal at depth 32 must also fail
+without writing past the stack. Both cases are possible in the
+[Kani harnesses](../rust/src/proofs.rs). These call the same
+[`step`](../rust/src/lib.rs#L381) as validation and evaluation.
+
+From `rust/`, use Kani 0.68.0 on x86-64 with optimized MIR:
+
+```sh
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --output-format terse
+```
+
+Expect 33 depth checks, `step_00` through `step_32`, and one
+`final_result` check. To lower peak memory, run the command separately
+with each of `--harness step_0`, `--harness step_1`, `--harness step_2`,
+`--harness step_3`, and `--harness final_result`. Check for no failures
+and both covers at each depth: a successful step and a missing input.
+The last harness must reach allow, deny, and error. These witnesses
+help detect an overconstrained model. They are separate from the
+universal checks for panics and the stack bound.
+
+Review the following argument when changing the VM:
+
+1. [`run`](../rust/src/lib.rs#L365) starts at depth zero. The invariant
+   is just `len <= MAX_STACK_DEPTH`. No well-typed prefix is assumed.
+2. At each possible depth, Kani varies both instruction bytes, including
+   unknown opcodes and invalid operands. The top three live values can
+   have any tags and payloads. This suffices because the [opcode
+   table](GRAMMAR.md) has no operation that reads below those values.
+   Once exposed, a deeper value is arbitrary in the next step's model.
+3. Validation starts with arbitrary requirement counters. Evaluation
+   varies all three table lengths from 0 through 256 and the contents at
+   the addressed slot. A load reads only that slot. No byte operand can
+   observe a longer table or distinguish it from its first 256 entries.
+4. A step must return without panicking and preserve the depth bound,
+   even on error. An error ends the run. On success the loop consumes
+   two bytes, so the argument repeats on a strictly shorter slice.
+   [`finish`](../rust/src/lib.rs#L452) checks the final result for an
+   arbitrary bounded depth, including an empty stack and a lone ID.
+
+Kani checks the transition and final result. The argument that these
+cases cover the loop is by inspection. In particular, review the
+header, length, and budget checks in `Program` separately. This is
+neither a machine-checked proof of the whole crate nor a proof that
+the decision is correct. It excludes the C wrapper, foreign pointer
+contracts, formatting, host resource exhaustion, and future extensions.
+An extension that reads more operands or calls external code needs
+its own argument before relying on this one.
+
 ## Make the proof fail
 
 In a disposable copy, change only the certificate test in the typed

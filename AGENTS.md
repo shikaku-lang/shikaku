@@ -26,8 +26,8 @@ The host owns trust decisions and effects.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
-- State the scope of each claim. Separate Lean theorems, comparisons by
-  Kani for a fixed program, concrete test cases, and host obligations.
+- State the scope of each claim. Separate Lean theorems, Kani checks of
+  one Rust step or a fixed program, concrete tests, and host obligations.
   General equivalence of the Rust and Lean VMs remains open.
 
 ## Mathematical Prose Comments
@@ -142,7 +142,11 @@ For C interface changes, follow [the ABI checks](rust/FFI.md#check-the-interface
 Regenerate the header with pinned cbindgen, review its diff, and test
 the linked C callers. Keep pointer preconditions in the generated header.
 
-For changes to specialization, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)
+For changes to the interpreter, review the [step model](docs/AUDIT.md#check-one-rust-instruction)
+and rerun it. Check the maximum number of pops, the table reads, and
+the depth range against every opcode before relying on the result.
+
+For changes to specialization or the VM, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)
 against the checked status bytes. Regenerate the Rust fixture with
 `specialize` and review the diff instead of editing it by hand.
 

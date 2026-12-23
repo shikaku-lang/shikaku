@@ -176,7 +176,7 @@ true. Reversing the loads changes the comparison.
 
 Read the table alongside [`Op.encode` and `Op.decode`](../lean/Shikaku/Wire.lean),
 then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) with
-[`run` in Rust](../rust/src/lib.rs#L361). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
+[`step` in Rust](../rust/src/lib.rs#L381). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
 uses opcodes 2 and 12.
 
 ## Validation and budget

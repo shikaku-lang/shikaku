@@ -63,7 +63,8 @@ Pick one question and follow it across that boundary.
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L87) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L188) | [`Program::validate`](../rust/src/lib.rs#L144) and [VM tests](../rust/tests/vm.rs) |
-| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`run` in Rust](../rust/src/lib.rs#L361) |
+| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`step` in Rust](../rust/src/lib.rs#L381) |
+| Can an instruction panic? | [Argument and scope](AUDIT.md#check-one-rust-instruction) | [Kani harnesses](../rust/src/proofs.rs) |
 | Can I use this VM from C? | [C interface](../rust/FFI.md) and [header](../rust/include/shikaku.h) | [Grant example](../rust/examples/grant.c) and [Rust wrapper](../rust/src/ffi.rs) |
 | Who generates Rust? | [`specialize`](../lean/Shikaku/Specialize.lean#L132) and [`render`](../lean/Shikaku/Rust.lean#L85) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
 | How does Wasm receive the same facts? | [Input lengths](../lean/Shikaku/Codegen.lean) and [module generator](../lean/Shikaku/Wasm.lean) | [Calling convention](WASM.md#calling-convention) and [Wasmi comparison](../tests/wasm/src/main.rs) |

@@ -204,6 +204,7 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
+| One Rust VM step preserves the stack bound and neither stepping nor finishing panics in the model | [Kani harnesses](../rust/src/proofs.rs) and [scope of the induction](AUDIT.md#check-one-rust-instruction) |
 | Wasm's eager age check agrees with the exact interval | [`Wasm.within_eq`](../lean/Shikaku/Wasm.lean) for machine words; [execution tests](WASM.md#check-the-binaries) cover actual modules |
 | The generated Rust predicate agrees with the Rust VM on every input to the fixed status program | [Kani harness](../rust/tests/status.rs) and [instructions](AUDIT.md#check-the-generated-rust) |
 | The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
