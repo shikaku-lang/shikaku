@@ -9,6 +9,10 @@ correct? `checkSurface` compiles [status.shk](../examples/status.shk) and
 with the literal in [Status.lean](Shikaku/Status.lean). `--binaries` also
 reads back the files written by the [command line driver](Main.lean).
 
+`checkCaveat` compares [caveat.shk](../examples/caveat.shk) with
+[`CaveatExample.bytes`](Shikaku/Caveat.lean). The [Rust host test](../rust/tests/caveat.rs)
+reads the emitted caveat file in CI and tests recognition and execution.
+
 What should those bytes do on a real input? Find `cert-end` in
 [status.txt](../rust/tests/fixtures/status.txt). The clock reads 500 Unix
 seconds, exactly the exclusive end of the certificate. The expected
@@ -135,6 +139,134 @@ private def checkSurface : IO (List UInt8) := do
   reject (status.replace "grant.reader !=" "grant.reader ! =")
   return code
 
+/-- A change to the declaration or arm order cannot silently change
+the host interface. Compare both independently against a fixed program. -/
+private def checkCaveat : IO Unit := do
+  let source ← IO.FS.readFile "../examples/caveat.shk"
+  let read := "Caveat::ReadOnly => r.is_read,"
+  let expires := "Caveat::ExpiresAt(deadline) => r.now < deadline,"
+  let cases := "ReadOnly,\n    ExpiresAt(Timestamp),"
+  let core := "(or (and flag:0 flag:1) (and (not flag:0) (lt word:0 word:1)))"
+  for program in [source, core, source.replace cases "ExpiresAt(Timestamp), ReadOnly,",
+      source.replace (read ++ "\n        " ++ expires) (expires ++ read)] do
+    unless (← requireOk program) == CaveatExample.bytes do
+      throw <| IO.userError "caveat layout differs from the proved program"
+
+  -- Reversing the binding list, in contrast, changes the host contract.
+  -- True must now select the deadline, even with the original arm order.
+  let swapped := source.replace "[ReadOnly, ExpiresAt]" "[ExpiresAt, ReadOnly]"
+  unless (← requireOk swapped) == (← requireOk
+      "(or (and flag:0 (lt word:0 word:1)) (and (not flag:0) flag:1))") do
+    throw <| IO.userError "selector followed declaration instead of entry"
+
+  -- A declaration change needs a new layout AND a new arm. Once the
+  -- host has assigned ForJob a position, point to the missing case.
+  let more := (source.replace cases (cases ++ " ForJob(id),")).replace
+    "flag:0 [ReadOnly, ExpiresAt];" "word:2 [ReadOnly, ExpiresAt, ForJob]; c.ForJob = id:0;"
+  match compileSource more with
+  | .ok _ => throw <| IO.userError "accepted a new variant with no arm"
+  | .error err =>
+    unless err.contains "missing variants: ForJob" do throw <| IO.userError err
+
+  -- Mutate one part at a time. A payload is a local scalar, never a
+  -- public field, a constructor, or an implicit conversion to its base.
+  for (before, after) in [
+      (cases, ""), (cases, "ReadOnly, ReadOnly"), (cases, cases ++ " More,"),
+      ("ExpiresAt(Timestamp)", "ExpiresAt(u64)"), ("match c", "match r"),
+      (read, ""), (read, read ++ read), (read, "_ => r.is_read,"),
+      ("Caveat::ReadOnly", "Other::ReadOnly"), ("Caveat::ReadOnly", "Caveat::Other"),
+      ("ReadOnly =>", "ReadOnly(x) =>"), ("ReadOnly =>", "ReadOnly if r.is_read =>"),
+      ("(deadline)", ""), ("(deadline)", "(_)"), ("(deadline)", "(r)"),
+      (read, "Caveat::ReadOnly => r.now < deadline,"),
+      (read, "Caveat::ReadOnly => match c {},"),
+      ("r.now < deadline", "r.now < c.ExpiresAt"), ("r.now < deadline", "!r.now < deadline"),
+      ("require match", "require r.now < deadline; require match"),
+      ("require match", "require Caveat::ReadOnly; require match"),
+      ("::ReadOnly", ": :ReadOnly"), ("=>", "= >"),
+      ("c = flag:0 [ReadOnly, ExpiresAt];", ""), ("c = flag:0", "c = flag:1"),
+      ("flag:0 [", "id:0 ["), ("[ReadOnly, ExpiresAt]", "[ReadOnly, ReadOnly]"),
+      ("[ReadOnly, ExpiresAt]", "[ReadOnly]"), ("[ReadOnly, ExpiresAt]", "[ReadOnly, Bad]"),
+      ("c.ExpiresAt = word:1;", ""), ("word:1", "word:0"), ("word:1", "flag:2"),
+      ("c.ExpiresAt =", "c.ReadOnly = word:2; c.ExpiresAt =")] do
+    reject (source.replace before after)
+  reject (source ++ "enum Unused { Bad(Request) }")
+  reject (source ++ "enum Unused { Bad(Caveat) }")
+  reject (source ++ "enum Unused { Bad(Missing) }")
+  reject (source.replace expires "Caveat::ExpiresAt(r) => r.is_read,")
+  reject (source.replace expires "Caveat::ExpiresAt(Request) => r.is_read,")
+  reject (source.replace expires "Caveat::ExpiresAt(t) => r.now < deadline,")
+  reject (source.replace "c = flag:0" "c = flag:2 [ReadOnly, ExpiresAt]; c = flag:0")
+
+/-- Use a word for three alternatives. The helper renames the enum
+and the caller negates the result, but not the selector's range test. -/
+private def checkSelectors : IO Unit := do
+  let source := "enum Kind { Ok(bool), For(id), Off }
+    struct R { ok: bool, job: id }
+    predicate choose(c: Kind, r: R) {
+      require match c {
+        Kind::Off => !r.ok,
+        Kind::For(job) => job == r.job,
+        Kind::Ok(value) => value,
+      };
+    }
+    predicate policy(d: Kind, r: R) { require !choose(d, r); }
+    entry policy {
+      d = word:0 [Ok, For, Off];
+      d.Ok = flag:1; d.For = id:1; r.ok = flag:0; r.job = id:0;
+    }"
+  let bytes ← requireOk source
+  let core := "(and (le word:0 const:2)
+    (not (or (or (and (eq.word word:0 const:0) flag:1)
+                 (and (eq.word word:0 const:1) (eq.id id:1 id:0)))
+             (and (eq.word word:0 const:2) (not flag:0)))))"
+  unless bytes == (← requireOk core) do throw <| IO.userError "incorrect ordinal lowering"
+
+  -- Both flags are true and the IDs differ. Negation admits the last
+  -- two cases, but cannot admit an invalid selector, even one whose
+  -- low byte looks valid. Inputs are complete, so denial is a result.
+  for n in [0, 1, 2, 3, 255, 256, 257, 2^64 - 1] do
+    let facts : Facts := ⟨fun _ => true, fun _ => n, fun i => ⟨List.replicate 16 i, by simp⟩⟩
+    unless execute facts bytes 1024 == some (n == 1 || n == 2) do
+      throw <| IO.userError s!"wrong answer for selector {n}"
+  reject (source.replace "word:0" "flag:2")
+  reject (source.replace "=> value," "=> choose(c, r),")
+  reject (source.replace "=> value," "=> choose(value, r),")
+  reject ((source.replace "c: Kind" "c: Other") ++ "enum Other { Ok(bool), For(id), Off }")
+
+  -- A single case still requires position zero. A call in its arm
+  -- passes a record; the contextual keywords remain legal names.
+  let one := "enum E { A } struct enum { match: bool }
+    predicate match(match: enum) { require match.match; }
+    predicate p(e: E, x: enum) { require !match e { E::A => match(x) }; }
+    entry p { e = word:0 [A]; x.match = flag:0; }"
+  unless (← requireOk one) == (← requireOk
+      "(and (le word:0 const:0) (not (and (eq.word word:0 const:0) flag:0)))") do
+    throw <| IO.userError "incorrect singleton lowering"
+  reject (one.replace "word:0" "flag:1")
+
+  -- Even an unused word selector must be recognized. The inclusive
+  -- upper bound is 255 for 256 cases; encoding 256 would wrap to zero.
+  let names := fun n => (List.range n).map (fun i => s!"V{i}")
+  let wide := fun n test =>
+    let order := String.intercalate "," (names n)
+    "enum E {" ++ order ++ "} struct R { ok: bool }
+     predicate p(e: E, r: R) { require " ++ test ++ "; }
+     entry p { e = word:0 [" ++ order ++ "]; r.ok = flag:0; }"
+  unless (← requireOk (wide 256 "r.ok")) == (← requireOk "(and (le word:0 const:255) flag:0)") do
+    throw <| IO.userError "incorrect full-width selector bound"
+  reject (wide 257 "r.ok")
+
+  -- A word arm takes three instructions for equality, one load, and
+  -- one AND. Add n - 1 ORs and four instructions for the entry guard:
+  -- 6*n + 3. Folding OR left lets 170 arms fit in 1,023 instructions
+  -- without keeping 170 values on the stack. One more arm cannot fit.
+  let dispatch := fun n =>
+    let arms := (names n).map fun key => "E::" ++ key ++ " => r.ok,"
+    wide n ("match e {" ++ String.join arms ++ "}")
+  unless (← requireOk (dispatch 170)).length == 4 + 2 * 1023 do
+    throw <| IO.userError "incorrect wide match size"
+  reject (dispatch 171)
+
 /-- Keep two hex digits per byte, including leading zeros. Division by
 16 selects the high digit and the remainder gives the low one. -/
 private def hex (bytes : List UInt8) : String :=
@@ -192,9 +324,11 @@ private def vectors : String :=
 /-- The default mode checks the committed fixture. Only an explicit
 `--write-fixtures` replaces it. Review any change to bytes or decisions. -/
 def main (args : List String) : IO Unit := do
-  -- Check both policies against their pinned bytes before comparing
+  -- Check the policies against their pinned bytes before comparing
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
+  checkCaveat
+  checkSelectors
   let code ← checkSurface
   let grantCode ← requireOk (← IO.FS.readFile "../examples/grant.shk")
   unless grantCode == Shikaku.Grant.program do

@@ -19,8 +19,8 @@ writes `status.shkc`. The interpreter checks the header, not the filename.
 
 A source is at most 65,536 bytes of UTF-8, including comments. ASCII space,
 tab, CR, and LF separate tokens. Names are case-sensitive. After leading
-whitespace, `struct`, `predicate`, `entry`, or `//` selects the named parser.
-Other files use the core parser. A parse error never switches grammars.
+whitespace, `struct`, `enum`, `predicate`, `entry`, or `//` selects the named
+parser. Other files use the core parser. A parse error never switches grammars.
 In the EBNF below, square brackets indicate optional text and braces
 indicate repetition.
 
@@ -44,58 +44,132 @@ entry active {
 
 This emits the bytes of `(lt word:0 word:1)`. The names never appear in
 the bytecode. See [ShellGuard](../examples/status.shk) for multiple
-records, nominal types, and predicate calls.
+records, nominal types, and predicate calls. The
+[caveat policy](../examples/caveat.shk) checks one of two restrictions:
+
+```rust
+predicate satisfied(c: Caveat, r: Request) {
+    require match c {
+        Caveat::ReadOnly => r.is_read,
+        Caveat::ExpiresAt(deadline) => r.now < deadline,
+    };
+}
+```
+
+`ReadOnly` carries no data. The other arm binds `deadline` to the timestamp
+inside `ExpiresAt`. The [entry](#enum-bindings) tells the compiler which
+slots to read.
 
 ```ebnf
-module      = { record | scalar | predicate | entry }, EOF ;
+module      = { record | scalar | enumeration | predicate | entry }, EOF ;
 record      = "struct", name, "{", namedList, "}" ;
 scalar      = "struct", name, "(", ("u64" | "id"), ")", ";" ;
+enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
+variant     = name, [ "(", name, ")" ] ;
 namedList   = named, { ",", named }, [ "," ] ;
 named       = name, ":", name ;
 predicate   = "predicate", name, "(", namedList, ")", "{",
               requirement, { requirement }, "}" ;
-requirement = "require", condition, ";" ;
-condition   = [ "!" ], (field | call)
-            | field, ("==" | "!=" | "<" | "<="), field
-            | field, "<=", field, "<", field
-            | "within", "(", field, ",", field, ",", field, ")" ;
+requirement = "require", (condition | [ "!" ], matchExpr), ";" ;
+matchExpr   = "match", name, "{", arm, { ",", arm }, [ "," ], "}" ;
+arm         = name, "::", name, [ "(", name, ")" ], "=>", condition ;
+condition   = [ "!" ], (operand | call)
+            | operand, ("==" | "!=" | "<" | "<="), operand
+            | operand, "<=", operand, "<", operand
+            | "within", "(", operand, ",", operand, ",", operand, ")" ;
+operand     = field | name ;
 call        = name, "(", name, { ",", name }, [ "," ], ")" ;
 field       = name, ".", name ;
 entry       = "entry", name, "{", binding, { binding }, "}" ;
-binding     = field, "=", ("flag" | "word" | "id"), ":", byte, ";" ;
+binding     = field, "=", ("flag" | "word" | "id"), ":", byte, ";"
+            | name, "=", ("flag" | "word"), ":", byte,
+              "[", name, { ",", name }, [ "," ], "]", ";" ;
 ```
 
 `//` comments run to CR, LF, or EOF. Semicolons terminate statements.
 Read ASCII names maximally: a letter or underscore, then letters, digits,
 or underscores, up to 64 bytes total. Reserve `struct`, `predicate`,
-`require`, `entry`, and `within`. Punctuation separates tokens. Both
-characters of a two-character operator must be adjacent. The decimal
-rule for `byte` is given below.
+`require`, `entry`, and `within`. The words `enum` and `match` are contextual:
+`enum` introduces a declaration and `match` followed by a parameter name
+introduces a match. A field `enum.match` and a call `match(r)` remain
+valid. Punctuation separates tokens. Both characters of a two-character
+operator, including `::` and `=>`, must be adjacent. The decimal rule
+for `byte` is given below.
 
-- Declarations may appear in any order. Record, scalar, and predicate
+- Declarations may appear in any order. Record, scalar, enum, and predicate
   names share a namespace with the built-in types. Field names are
   unique in a record, as are parameter names in a predicate.
 - Fields have type `bool`, `u64`, `id`, or a named scalar. A declaration
   like `struct JobId(id);` gives the representation a distinct type.
   Equality and inequality require two words or two identifiers of the
   same nominal type. Ordering requires words of the same type.
-- A bare field must be Boolean. The chain `a <= b < c` means
-  `(a <= b) and (b < c)`. All three operands have the same word type.
+- An operand is a record field or a scalar bound by the current arm.
+  Used alone or with `!`, the operand must be Boolean. The chain
+  `a <= b < c` means `(a <= b) and (b < c)`. All three operands have
+  the same word type.
   In `within(start, width, now)`, the endpoints must have the same word
   type. The width may be any word type. The host must supply the
   correct units; the compiler does not infer units from type names.
-- Parameters have record types. Calls pass whole parameters by position,
-  with matching record types. Predicates cannot capture caller names.
+- Parameters have record or enum types. Calls pass whole parameters by
+  position, with matching nominal types. Predicates cannot capture caller names.
   A module has at most 32 predicates, all reachable from the single
   entry predicate, and no direct or indirect recursion.
-- Bind every field of every entry parameter exactly once. Each slot
-  must be distinct within its table. Use `flag` for Booleans, `word` for
+- Bind every record field, enum selector, and payload exactly once at
+  the entry. Use distinct slots within each table: `flag` for Booleans, `word` for
   unsigned words, and `id` for identifiers. Bindings are explicit even
-  for unused fields; only loads affect the VM's input requirements.
+  for unused inputs; only loads affect the VM's input requirements.
 - A nonempty block means all its requirements must hold. For three
   requirements the tree is `(and a (and b c))`. A call expands to one
   subtree. Declaration order does not affect the result; changing
   clause order or grouping can change the bytes and peak stack depth.
+
+### Enum bindings
+
+In the [caveat policy](../examples/caveat.shk), the first binding selects
+the variant and the second supplies its only possible payload:
+
+```rust
+entry satisfied {
+    c = flag:0 [ReadOnly, ExpiresAt];
+    c.ExpiresAt = word:1;
+    r.is_read = flag:1;
+    r.now = word:0;
+}
+```
+
+An enum declares 1 to 256 distinct variant names. Each carries nothing
+or one scalar of a permitted field type. Match only a whole enum
+parameter. Qualify every arm with its enum name and cover every variant
+exactly once. Supply a binder if and only if the variant carries data.
+It must differ from `_`, every parameter in scope, all top-level declaration
+names, and built-in type names. The binder exists only in that arm.
+Each arm tests one Boolean condition. An arm can call a predicate that
+contains a match, but cannot contain another match directly. There are
+no wildcard patterns, pattern guards, or constructor expressions.
+
+List every variant exactly once in the selector binding. This list fixes
+both the host's representation and the order of the generated tests.
+Reordering declarations or arms cannot change the mapping. The list
+does not assign wire tags. Only the entry can refer to a payload by a
+path like `c.ExpiresAt`. A payload-free variant has no such binding.
+
+| Selector | Variants | Interpretation |
+| --- | --- | --- |
+| `flag` | Exactly two | True selects the first name, false the second. |
+| `word` | One to 256 | The unsigned word selects a zero-based position in the list. |
+
+The host must recognize a complete value before filling slots. In particular,
+an unknown wire tag cannot map to the second case by default. For each
+word selector, the compiler additionally requires the index to be at most
+the last position. This check applies outside the whole predicate, including
+negated calls and matches, even if the predicate ignores the enum. On
+complete inputs, an out-of-range index therefore denies the request.
+
+The VM evaluates **all** arms. Supply every loaded slot, using public
+padding for inactive payloads. The combined tests, arm bodies, and range
+checks must fit the [machine limits](#validation-and-budget), even when
+each arm would fit by itself. See [enum typing](TYPES.md#matching-an-enum)
+for the lowering and the distinction between missing and inactive inputs.
 
 ### Core expressions
 

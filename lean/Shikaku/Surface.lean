@@ -1,4 +1,5 @@
-import Shikaku.Core
+import Shikaku.Surface.Coverage
+import Shikaku.Surface.Selector
 import Shikaku.Surface.Parser
 
 /-!
@@ -68,44 +69,89 @@ private structure Field where
   table : String
   index : UInt8
 
-private abbrev Layout := List (Path × Field)
+/-- The order in an entry binding determines VM selector values. This
+is independent of declaration order, arm order, and any wire format. -/
+private structure Choice where
+  selector : Selector
+  order : List String
 
-/-- Build a bijection between declared entry fields and the supplied
-slots. Equal indices in *different* tables are independent. Never
-renumber a field because a caller reordered two requirements. -/
+private structure Layout where
+  fields : List (Path × Field) := []
+  choices : List (String × Choice) := []
+  checks : List (Expr .flag) := []
+
+/-- A single address space per table covers record fields, selectors,
+and payloads, including those that are mutually exclusive at runtime.
+The empty field name is reserved for the selector of a whole parameter. -/
+private def insertSlot (slots : Layout) (path : Path) (field : Field) : Result Layout := do
+  if (slots.fields.lookup path).isSome then
+    throw s!"duplicate binding for {path.1}.{path.2}"
+  if slots.fields.any (fun (_, s) => s.table == field.table && s.index == field.index) then
+    throw s!"duplicate slot {field.table}:{field.index}"
+  return { slots with fields := (path, field) :: slots.fields }
+
+/-- Only a declared payload has storage. Unit variants are identified
+by the selector alone. These paths are for entry bindings, not reads. -/
+private def fieldsFor (m : Module) (ty : String) : Result (List Named) := do
+  if let some variants := m.enums.lookup ty then
+    return variants.filterMap fun (key, payload) => payload.map fun t => (key, t)
+  lookup m.records ty "record or enum"
+
+/-- Build a bijection between declared entry inputs and slots. For a
+two-case flag, true selects the first name. For a word, count from zero
+and require the index to be in range outside the entire predicate. -/
 private def layout (m : Module) (entry : Predicate) : Result Layout := do
-  -- Check even records absent from the entry. Every field must have a
-  -- scalar representation, so a record nested in another record fails.
+  -- Check unused declarations too. Neither a field nor a payload may
+  -- itself contain a record or enum. The largest ordinal literal is 255.
   for (_, fields) in m.records do
     for (_, ty) in fields do discard <| tableFor m ty
+  for (key, variants) in m.enums do
+    if variants.length > 256 then throw s!"enum '{key}' exceeds 256 variants"
+    for (_, payload) in variants do
+      if let some ty := payload then discard <| tableFor m ty
 
-  -- Work from each binding back to its declaration. For example,
-  -- request.job passes through Request and JobId to get the table id.
-  let mut slots : Layout := []
+  -- Check the explicit selector order against the original declaration.
+  -- A new variant must be assigned a position before this can succeed.
+  let mut slots : Layout := {}
+  for (root, table, index, order) in m.selectors do
+    let ty ← lookup entry.params root "entry parameter"
+    let variants ← lookup m.enums ty "enum"
+    checkCoverage (variants.map Prod.fst) order
+    let selector ← match table with
+      | "flag" => do
+        unless order.length == 2 do throw s!"{root}: a flag selects exactly two variants"
+        pure (Selector.bit index)
+      | "word" => pure (Selector.ordinal index)
+      | _ => throw s!"{root}: expected a flag or word selector"
+    slots ← insertSlot slots (root, "") ⟨ty, table, index⟩
+    slots := { slots with choices := (root, ⟨selector, order⟩) :: slots.choices }
+
+    -- Use <= last rather than < count: 256 would wrap to zero.
+    -- Even a negated call or an unused enum must not admit a bad ordinal.
+    if table == "word" then
+      let valid := ordinalGuard index order.length
+      slots := { slots with checks := valid :: slots.checks }
+
+  -- Each payload gets the table of its declared scalar type, exactly
+  -- as for a record field. A unit variant cannot occur in fieldsFor.
   for ((root, field), (table, index)) in m.bindings do
-    let record ← lookup entry.params root "entry parameter"
-    let fields ← lookup m.records record "record"
-    let ty ← lookup fields field "field"
+    let param ← lookup entry.params root "entry parameter"
+    let ty ← lookup (← fieldsFor m param) field "field or payload"
     let expected ← tableFor m ty
     unless table == expected do throw s!"{root}.{field}: expected a {expected} slot"
+    slots ← insertSlot slots (root, field) ⟨ty, table, index⟩
 
-    -- Reject both ways to lose the one-to-one correspondence. A path
-    -- cannot have two bindings, and two paths cannot share one address.
-    if (slots.lookup (root, field)).isSome then throw s!"duplicate binding for {root}.{field}"
-    if slots.any (fun (_, s) => s.table == table && s.index == index) then
-      throw s!"duplicate slot {table}:{index}"
-    slots := ((root, field), ⟨ty, table, index⟩) :: slots
-
-  -- Reverse the search to catch omissions. Even unused entry fields
-  -- need bindings. Only fields read by a test will generate loads.
-  for (root, record) in entry.params do
-    for (field, _) in ← lookup m.records record "record" do
-      if (slots.lookup (root, field)).isNone then throw s!"unbound field {root}.{field}"
+  -- Reverse the search to catch omissions. Require all bindings, even
+  -- though only actual loads contribute to the VM's requirements.
+  for (root, ty) in entry.params do
+    if (m.enums.lookup ty).isSome && (slots.choices.lookup root).isNone then
+      throw s!"unbound selector {root}"
+    for (field, _) in ← fieldsFor m ty do
+      if (slots.fields.lookup (root, field)).isNone then throw s!"unbound field {root}.{field}"
   return slots
 
-/-- Map each local parameter name to its entry name and record type.
-Inside `matches` the row for `q` is `("q", "request", "Request")`.
-Even a deeply nested call needs just one lookup to find the entry name. -/
+/-- Map each parameter to its entry name and nominal record or enum
+type. Passing a value to a helper never assigns it new slots. -/
 private abbrev Scope := List (String × (String × String))
 
 private def bind (caller : Scope) (params : List Named) (args : List String) : Result Scope := do
@@ -114,7 +160,7 @@ private def bind (caller : Scope) (params : List Named) (args : List String) : R
   unless args.length == params.length do throw "wrong number of predicate arguments"
 
   -- Look up arguments only in the caller and build a fresh local scope.
-  -- A helper can see exactly the records passed by position, even when
+  -- A helper can see exactly the parameters passed by position, even when
   -- its parameter names happen to coincide with other caller names.
   let mut scope := []
   for (formal, expected) in params, arg in args do
@@ -123,11 +169,20 @@ private def bind (caller : Scope) (params : List Named) (args : List String) : R
     scope := (formal, root, actual) :: scope
   return scope
 
-/-- Translate the root of a path through the current call, then look up
-the unchanged field name in the layout shared by every call. -/
-private def resolve (slots : Layout) (scope : Scope) (p : Path) : Result Field := do
+/-- A bare scalar can only be the payload bound in this particular
+arm. Entry paths like c.ExpiresAt are never valid scalar expressions:
+otherwise a rule could read a different variant's padding. -/
+private abbrev LocalPayload := Option (String × Field)
+
+private def resolve (slots : Layout) (scope : Scope) (payload : LocalPayload)
+    (p : Path) : Result Field := do
+  if p.2.isEmpty then
+    if let some (key, field) := payload then
+      if key == p.1 then return field
+    throw s!"unknown payload binder '{p.1}'"
   let (root, _) ← lookup scope p.1 "parameter"
-  let some field := slots.lookup (root, p.2) | throw s!"unknown field {p.1}.{p.2}"
+  if (slots.choices.lookup root).isSome then throw s!"match enum parameter '{p.1}' first"
+  let some field := slots.fields.lookup (root, p.2) | throw s!"unknown field {p.1}.{p.2}"
   return field
 
 private def word (f : Field) : Result (Expr .word) := do
@@ -209,6 +264,48 @@ private def reserve (n : Nat) : Build Unit := do
   if n > s.remaining then throw "expanded policy exceeds 1024 instructions"
   set { s with remaining := s.remaining - n }
 
+/-- Bind a payload only after the pattern agrees with the variant.
+Resolve the entry root through the current call, so a renamed parameter
+still reads the same payload. No binding escapes into sibling arms. -/
+private def bindPayload (m : Module) (slots : Layout) (scope : Scope)
+    (root : String) (arm : Arm) : Result LocalPayload := do
+  let field := slots.fields.lookup (root, arm.variant)
+  match field, arm.binder with
+  | none, none => return none
+  | none, some _ => throw s!"{arm.variant} takes no payload"
+  | some _, none => throw s!"{arm.variant} requires a payload binder"
+  | some value, some key =>
+    if (scope.lookup key).isSome || (m.predicates.lookup key).isSome ||
+        (m.scalars.lookup key).isSome || (m.records.lookup key).isSome ||
+        (m.enums.lookup key).isSome || ["bool", "u64", "id"].contains key then
+      throw s!"payload binder '{key}' shadows an existing name"
+    return some (key, value)
+
+/-- Resolve patterns before expanding any arm. Coverage uses the original
+list, not a lookup table where two arms could overwrite one another.
+The entry order then fixes both selector values and instruction order. -/
+private def lowerCases (m : Module) (slots : Layout) (scope : Scope)
+    (param : String) (arms : List Arm)
+    (lower : LocalPayload → Condition → Build (Expr .flag)) : Build (Expr .flag) := do
+  let (root, ty) ← lookup scope param "parameter"
+  let choice ← lookup slots.choices root "enum parameter"
+  for arm in arms do
+    unless arm.owner == ty do throw s!"expected {ty} variant, got {arm.owner}"
+  checkCoverage choice.order (arms.map Arm.variant)
+
+  -- Each arm needs at least one selector load and an AND, and each
+  -- adjacent pair needs an OR. Charge these before expanding helpers.
+  reserve (2 * arms.length + (arms.length - 1))
+  let mut bodies := []
+  for key in choice.order do
+    let some arm := arms.find? (·.variant == key) | throw s!"missing variant '{key}'"
+    let payload ← bindPayload m slots scope root arm
+    if arm.negated then reserve 1
+    let body ← lower payload arm.test
+    bodies := (if arm.negated then Expr.not body else body) :: bodies
+  let first :: rest := bodies.reverse | throw "empty match"
+  return select choice.selector first rest
+
 /-- The active path rejects cycles but allows a helper to be used twice.
 Passing a smaller depth to every call also makes termination explicit to
 Lean. A simple path visits at most the number of declared predicates. -/
@@ -224,6 +321,19 @@ private def expand (m : Module) (slots : Layout) (active : List String)
     unless (← get).visited.contains key do
       modify fun s => { s with visited := key :: s.visited }
 
+    -- A call in an arm obeys the same depth, reachability, and size
+    -- limits as any other call. Pass whole parameters only: a scalar
+    -- binder is visible to the arm's test, never to the callee.
+    let lower := fun (payload : LocalPayload) (test : Condition) => do
+      match test with
+      | .call callee args =>
+        let target ← lookup m.predicates callee "predicate"
+        let nested ← bind scope target.params args
+        expand m slots (key :: active) callee nested depth
+      | _ =>
+        reserve 1
+        liftM (lowerTest (resolve slots scope payload) test)
+
     -- Joining n nonempty subtrees uses n - 1 ANDs. Charge them before
     -- descending, then charge each leading '!' and each leaf as we go.
     reserve (pred.body.length - 1)
@@ -232,15 +342,8 @@ private def expand (m : Module) (slots : Layout) (active : List String)
       try
         if clause.negated then reserve 1
         let term ← match clause.test with
-          | .call callee args => do
-            -- Only a call extends the path. Its whole expansion takes
-            -- the place of one condition, with no VM call instruction.
-            let target ← lookup m.predicates callee "predicate"
-            let nested ← bind scope target.params args
-            expand m slots (key :: active) callee nested depth
-          | test => do
-            reserve 1
-            liftM (lowerTest (resolve slots scope) test)
+          | .test test => lower none test
+          | .cases param arms => lowerCases m slots scope param arms lower
         clauses := (if clause.negated then Expr.not term else term) :: clauses
       catch msg =>
         throw s!"byte {clause.offset} in '{key}': {msg}"
@@ -267,6 +370,8 @@ def parse (source : String) : Except String (Expr .flag) := do
 
   for (key, _) in m.predicates do
     unless state.visited.contains key do throw s!"unreachable predicate '{key}'"
-  return policy
+  -- Hoist all word range checks outside calls and negations. A failed
+  -- check must deny even when the caller negates the entire match.
+  return guardPolicy slots.checks policy
 
 end Shikaku.Surface

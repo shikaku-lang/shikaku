@@ -45,6 +45,15 @@ of a nonempty list of typed requirements. It assumes those requirements
 have already been resolved. The byte comparisons in `Check.lean` test
 that resolution for the example.
 
+For [the caveat](ENUMS.md), inspect `Surface.checkCoverage_iff` on the
+original lists of names and `Surface.select_correct` on the ordered
+list of typed bodies. Check the gap between those statements in
+[`lowerCases`](../lean/Shikaku/Surface.lean): resolving the right
+name to the right body and slot is still a compiler obligation.
+`CaveatExample.checked` proves the decision for a fixed byte sequence.
+CI compares the compiler's output to that sequence and checks the host's
+handling of unknown wire tags [in Rust](../rust/tests/caveat.rs).
+
 ## Reproduce the checks
 
 Run all commands below from [`lean/`](../lean/) with the pinned toolchain.
@@ -83,6 +92,9 @@ checks the exported terms without relying on Lean's kernel to judge them.
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
+  Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
+  Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
+  Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
   Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
   Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \

@@ -111,6 +111,15 @@ Flattening nested predicates would preserve the answer on total facts
 but change the positions of the AND instructions. The existing wire
 format and bytecode compiler need no new instructions.
 
+In [the caveat policy](../examples/caveat.shk), `entry` assigns a flag
+to the choice and a word to the deadline. [`lowerCases`](../lean/Shikaku/Surface.lean)
+checks the original arms for duplicates and omissions, then visits them
+in selector order. It exposes the word only while checking the
+`ExpiresAt` arm. Each arm contributes a Boolean expression guarded by
+its selector test. [The enum guide](ENUMS.md) shows why the VM can
+combine these expressions with OR, and why word selectors need a
+separate range check outside any negation.
+
 ## Specializing a fixed program
 
 From `lean/`, after `lake build`:
@@ -195,6 +204,10 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Every accepted typed policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
 | A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
 | A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
+| Coverage accepts exactly permutations of the variant list | `Surface.checkCoverage_iff` in Lean |
+| A valid selector chooses one typed body; inactive arm answers do not affect execution | `Surface.select_correct` and `Surface.select_padding` in Lean |
+| A required out-of-range selector guard denies even a negated policy | `Surface.guardPolicy_rejects` in Lean |
+| The 24 caveat bytes implement the case distinction with any padding | `CaveatExample.checked` in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/caveat.rs) checks against those bytes |
 | Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
 | Specializing any byte stream preserves the Lean VM result, including rejection | `specialize_correct` in Lean |
 | Specializing the status bytes recovers the typed policy and agrees with the reference | `Status.specialized` and `Status.specialized_iff` |

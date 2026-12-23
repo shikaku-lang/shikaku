@@ -1,3 +1,4 @@
+import Shikaku.Caveat
 import Shikaku.Frontend
 import Shikaku.Grant
 import Shikaku.Rust
@@ -22,6 +23,9 @@ The names below give three ways to explore the same program.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
+* Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
+  [selector proof](Shikaku/Surface/Selector.lean) to show why the
+  inactive payload cannot change a decision.
 * Start with a requirement. [Reference](Shikaku/Reference.lean) defines
   `ShellGuard.allowed` without mentioning a VM. [Status](Shikaku/Status.lean)
   connects one fixed program to that decision and then to what a reader

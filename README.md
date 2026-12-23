@@ -47,6 +47,20 @@ Every `require` must hold. If `facts.revoked` is true at delivery,
 `live`, `eligible`, and `status` all return false. The host withholds
 the cached reply.
 
+For a rule with alternatives, [match a caveat](examples/caveat.shk):
+
+```text
+predicate satisfied(c: Caveat, r: Request) {
+    require match c {
+        Caveat::ReadOnly => r.is_read,
+        Caveat::ExpiresAt(deadline) => r.now < deadline,
+    };
+}
+```
+
+The compiler checks that each [enum variant](docs/ENUMS.md) appears
+exactly once. Only the `ExpiresAt` arm can use `deadline`.
+
 **New to logic languages?** [Follow one lost reply](docs/TUTORIAL.md)
 from a Rust truth table to the four instructions that check a grant's
 lifetime. You'll also see why a retry can get a different answer from
@@ -133,6 +147,8 @@ finish with complete inputs and a sufficient budget. The [ShellGuard proof](lean
 also compares reader-visible reply bytes across different private histories.
 
 Lean proves that combining the typed requirements gives their conjunction.
+For a valid selector, the [lowered match](lean/Shikaku/Surface/Selector.lean)
+returns the selected arm's answer even though the VM evaluates all arms.
 Parsing, name resolution, and the Rust implementation are tested against
 the model. They have no general equivalence proof. This prototype has no
 cryptographic operations, credential issuer, or policy I/O.

@@ -43,16 +43,20 @@ jobs:
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
             Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
+            Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
+            Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
+            Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
             Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
             Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
-      - name: Compare compiler output to both proved programs
+      - name: Compare compiler output to the proved programs
         run: |
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
           lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shkc
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
           lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
       - name: Reproduce the Rust predicate from the checked bytecode
         run: |
@@ -71,6 +75,7 @@ jobs:
         run: |
           cargo +stable run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
           cargo +stable run --locked --example status -- ../status.shkc
+          SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo +stable test --locked --test caveat
 
   rust:
     runs-on: ubuntu-24.04

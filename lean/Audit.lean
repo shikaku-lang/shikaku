@@ -27,6 +27,12 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
+#check Shikaku.Surface.checkCoverage_iff
+#check Shikaku.Surface.select_correct
+#check Shikaku.Surface.select_padding
+#check Shikaku.Surface.guardPolicy_rejects
+#check Shikaku.CaveatExample.checked
+#check Shikaku.CaveatExample.assembled
 #check Shikaku.validation_iff
 #check Shikaku.specialize_correct
 #check Shikaku.Wasm.within_eq
@@ -47,6 +53,12 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
+#print axioms Shikaku.Surface.checkCoverage_iff
+#print axioms Shikaku.Surface.select_correct
+#print axioms Shikaku.Surface.select_padding
+#print axioms Shikaku.Surface.guardPolicy_rejects
+#print axioms Shikaku.CaveatExample.checked
+#print axioms Shikaku.CaveatExample.assembled
 #print axioms Shikaku.validation_iff
 #print axioms Shikaku.specialize_correct
 #print axioms Shikaku.Wasm.within_eq

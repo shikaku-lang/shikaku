@@ -59,6 +59,8 @@ Pick one question and follow it across that boundary.
 | Question | Start here | Follow it to |
 | --- | --- | --- |
 | How does `q.job` become `id:0`? | [Named syntax](../lean/Shikaku/Surface/Parser.lean) | [`layout`, `bind`, and `lowerTest`](../lean/Shikaku/Surface.lean) |
+| Does a match cover each variant exactly once? | [`checkCoverage_iff`](../lean/Shikaku/Surface/Coverage.lean) | [`lowerCases`](../lean/Shikaku/Surface.lean) |
+| Why can the VM evaluate both arms? | [`select_correct` and `select_padding`](../lean/Shikaku/Surface/Selector.lean) | [`CaveatExample.checked`](../lean/Shikaku/Caveat.lean) and [Rust inputs](../rust/tests/caveat.rs) |
 | Why do two spellings give one program? | [`parse`](../lean/Shikaku/Parser.lean#L164) and [`Expr`](../lean/Shikaku/Core.lean) | [`compileSource`](../lean/Shikaku/Frontend.lean#L28) and [file comparisons](../lean/Check.lean) |
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L87) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
@@ -75,6 +77,8 @@ Pick one question and follow it across that boundary.
 
 - [Types](TYPES.md) follows a comparison from a field name to an opcode.
   Try changing a job ID to a window ID to see what the compiler catches.
+- [Sum types and exhaustive matching](ENUMS.md) checks a first-party
+  macaroon caveat and shows why inactive payloads cannot change the answer.
 - [Grammar](GRAMMAR.md) specifies Shikaku v0.1 source (`.shk`), bytecode
   (`.shkc`), and execution limits.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies
@@ -89,8 +93,6 @@ a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
-- [Sum types and exhaustive matching](ENUMS.md) shows how to check a
-  macaroon caveat and prove that its bytecode ignores unused inputs.
 - [Parameterized data and predicates](TYPES.md#proposal-parameterized-data-and-predicates)
   considers a shared schema language for Proofbuf and Shikaku.
 - [Modes](MODES.md) works through two ways to run one credential rule:

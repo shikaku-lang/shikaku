@@ -19,22 +19,24 @@ call and comparison as data. Once `readModule` has seen the whole file,
 [`bind` and `resolve`](../Surface.lean) can put the two lines together.
 
 Follow the [named grammar](../../../docs/GRAMMAR.md#named-policies) from
-`declarations` down to `condition`. A call takes only parameter names, and
-each comparison operand is a field path. Neither needs another condition
-parser, even when one predicate calls many others.
+`declarations` down to `condition`. A call takes only parameter names.
+An arm such as `Caveat::ExpiresAt(t) => r.now < t` compares a field
+with a local scalar. Arms contain ordinary conditions, so reading a
+match never requires recursively parsing another match.
 -/
 
 set_option autoImplicit false
 
 namespace Shikaku.Surface
 
-/-- A parameter and a single field of its record, e.g. `("q", "job")`. -/
+/-- A field path such as `("q", "job")`. An empty field marks a bare
+payload binder such as `("t", "")`: a declared field name is never empty. -/
 abbrev Path := String × String
 
 /-- A field or parameter name and its declared type. -/
 abbrev Named := String × String
 
-/-- The alternatives after `require`, like variants of a Rust enum.
+/-- The alternatives in a simple requirement or a match arm.
 `compare` still carries the spelling `"=="`. Only the type checker
 can tell whether to compare two words or two identifiers. -/
 inductive Condition where
@@ -44,13 +46,27 @@ inductive Condition where
   | within (start width now : Path)
   | call (name : String) (args : List String)
 
+/-- Keep every pattern, even duplicates, until the checker knows the
+scrutinee's type. Only the arm's condition can use its optional binder. -/
+structure Arm where
+  owner : String
+  variant : String
+  binder : Option String
+  negated : Bool
+  test : Condition
+
+/-- A match can be a requirement but cannot occur inside an arm. -/
+inductive Requirement where
+  | test (value : Condition)
+  | cases (param : String) (arms : List Arm)
+
 /-- Keep a leading `!` separate from the test so expansion can negate
 an entire call. `offset` is the zero-based byte position of `require`,
 retained for errors discovered much later while expanding the body. -/
 structure Clause where
   offset : Nat
   negated : Bool
-  test : Condition
+  test : Requirement
 
 /-- Parameter order determines argument binding. Requirement order
 determines the order in which the compiler will emit the checks. -/
@@ -64,9 +80,11 @@ Names can still be unresolved, and two paths might claim the same slot. -/
 structure Module where
   scalars : List Named := []
   records : List (String × List Named) := []
+  enums : List (String × List (String × Option String)) := []
   predicates : List (String × Predicate) := []
   entry : String := ""
   bindings : List (Path × (String × UInt8)) := []
+  selectors : List (String × (String × UInt8 × List String)) := []
 
 private structure Token where
   text : String
@@ -111,10 +129,11 @@ private def lex (source : String) : Except String (List Token) := do
           out := out.pop
           comment := true
           continue
-        if c == '=' && ["!", "<", "="].contains prev.text then
-          out := out.pop.push ⟨prev.text ++ "=", prev.offset⟩
+        if (c == '=' && ["!", "<", "="].contains prev.text) ||
+            (c == '>' && prev.text == "=") || (c == ':' && prev.text == ":") then
+          out := out.pop.push ⟨prev.text.push c, prev.offset⟩
           continue
-    unless "{}(),.;:!=</".toList.contains c do
+    unless "{}[](),.;:!=</".toList.contains c do
       throw s!"byte {pos}: unexpected character"
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
@@ -150,10 +169,11 @@ private def name : P String := do
     throw s!"byte {t.offset}: expected a name"
   return t.text
 
-private def path : P Path := do
-  let root ← name
-  expect "."
-  return (root, ← name)
+private def afterRoot (root : String) : P Path := do
+  if ← accept "." then return (root, ← name)
+  return (root, "")
+
+private def path : P Path := do afterRoot (← name)
 
 /-- Comma-separated lists allow one trailing comma. The delimiter belongs
 to this parser so no caller can accidentally accept a prefix of a list. -/
@@ -183,9 +203,27 @@ private def names (stop : String) : P (List Named) := do
     seen := seen.insert key
   return xs
 
+/-- A declaration names a payload type and a pattern names its binder.
+Both permit either one parenthesized name or no parentheses at all. -/
+private def payload : P (Option String) := do
+  unless ← accept "(" do return none
+  let key ← name
+  expect ")"
+  return some key
+
+private def variants : P (List (String × Option String)) := do
+  expect "{"
+  let xs ← separated "}" do return (← name, ← payload)
+  if xs.isEmpty then throw "enum needs at least one variant"
+  let mut seen : Std.HashSet String := {}
+  for (key, _) in xs do
+    if seen.contains key then throw s!"duplicate variant '{key}'"
+    seen := seen.insert key
+  return xs
+
 private def condition : P Condition := do
-  -- The built-in window test takes three fields. An ordinary predicate
-  -- call takes whole records, so recognize the reserved word first.
+  -- The built-in window test takes three scalars. An ordinary predicate
+  -- call takes whole parameters, so recognize the reserved word first.
   if ← accept "within" then
     expect "("
     let start ← path
@@ -196,12 +234,11 @@ private def condition : P Condition := do
     expect ")"
     return .within start width now
 
-  -- After a name, '(' selects a call. A dot starts a field, which
-  -- already forms a complete condition if no comparison follows it.
+  -- After a name, '(' selects a call. A bare name or field path
+  -- forms a complete Boolean test if no comparison follows it.
   let root ← name
   if ← accept "(" then return .call root (← separated ")" name)
-  expect "."
-  let lhs := (root, ← name)
+  let lhs ← afterRoot root
   let op := (← peek).text
   unless ["==", "!=", "<", "<="].contains op do return .flag lhs
 
@@ -212,6 +249,38 @@ private def condition : P Condition := do
   if op == "<=" then
     if ← accept "<" then return .chain lhs rhs (← path)
   return .compare op lhs rhs
+
+/-- Check the shape after parsing the whole condition. This keeps
+leading '!' unambiguous without a precedence rule for comparisons. -/
+private def simple (negated : Bool) : P Condition := do
+  let start ← peek
+  let test ← condition
+  if negated then
+    match test with
+    | .flag _ | .call .. => pure ()
+    | _ => throw s!"byte {start.offset}: '!' expects a flag or predicate call"
+  return test
+
+private def arm : P Arm := do
+  let owner ← name
+  expect "::"
+  let variant ← name
+  let binder ← payload
+  if binder == some "_" then throw "wildcard payload patterns are not supported"
+  expect "=>"
+  let negated ← accept "!"
+  return ⟨owner, variant, binder, negated, ← simple negated⟩
+
+private def requirement (negated : Bool) : P Requirement := do
+  -- Only a name immediately following the token 'match' starts a
+  -- scrutinee. Preserve calls to match(r) and fields like match.ok.
+  if let first :: arg :: _ ← get then
+    if first.text == "match" && arg.text.toList.head?.any initial then
+      discard takeToken
+      let param ← name
+      expect "{"
+      return .cases param (← separated "}" arm)
+  return .test (← simple negated)
 
 private def predicate : P Predicate := do
   expect "("
@@ -225,23 +294,18 @@ private def predicate : P Predicate := do
     let pos := (← peek).offset
     expect "require"
     let negated ← accept "!"
-    let test ← condition
-
-    -- Check the shape after parsing the whole condition. This keeps
-    -- leading '!' unambiguous without a precedence rule for comparisons.
-    if negated then
-      match test with
-      | .flag _ | .call .. => pure ()
-      | _ => throw s!"byte {pos}: '!' expects a flag or predicate call"
+    let test ← requirement negated
     expect ";"
     body := (Clause.mk pos negated test) :: body
   throw "unterminated predicate"
 
-private def entryBindings : P (List (Path × (String × UInt8))) := do
+private def entryBindings (m : Module) : P Module := do
   expect "{"
   let mut slots := []
+  let mut selectors := []
   for _ in ← get do
-    if ← accept "}" then return slots.reverse
+    if ← accept "}" then
+      return { m with bindings := slots.reverse, selectors := selectors.reverse }
     let field ← path
     expect "="
     let table ← name
@@ -253,8 +317,18 @@ private def entryBindings : P (List (Path × (String × UInt8))) := do
     let some n := t.text.toNat? | throw s!"byte {t.offset}: expected a slot"
     unless n ≤ 255 && toString n == t.text do
       throw s!"byte {t.offset}: expected decimal 0..255 without leading zeros"
+
+    -- A whole enum binding fixes the order of the selector values,
+    -- independently of declaration order. Its payloads are individual
+    -- bindings like c.ExpiresAt = word:1, just like record fields.
+    if field.2.isEmpty then
+      expect "["
+      let order ← separated "]" name
+      if order.isEmpty then throw "empty selector order"
+      selectors := (field.1, table, n.toUInt8, order) :: selectors
+    else
+      slots := (field, table, n.toUInt8) :: slots
     expect ";"
-    slots := (field, table, n.toUInt8) :: slots
   throw "unterminated entry"
 
 private def declarations : P Module := do
@@ -269,7 +343,7 @@ private def declarations : P Module := do
     let key ← name
     if t.text == "entry" then
       unless m.entry.isEmpty do throw s!"byte {t.offset}: duplicate entry"
-      m := { m with entry := key, bindings := ← entryBindings }
+      m ← entryBindings { m with entry := key }
       continue
     if used.contains key then throw s!"byte {t.offset}: duplicate declaration '{key}'"
     used := used.insert key
@@ -285,10 +359,11 @@ private def declarations : P Module := do
       else
         expect "{"
         m := { m with records := (key, ← names "}") :: m.records }
+    | "enum" => m := { m with enums := (key, ← variants) :: m.enums }
     | "predicate" =>
       if m.predicates.length ≥ 32 then throw "at most 32 predicates"
       m := { m with predicates := (key, ← predicate) :: m.predicates }
-    | _ => throw s!"byte {t.offset}: expected struct, predicate, or entry"
+    | _ => throw s!"byte {t.offset}: expected struct, enum, predicate, or entry"
   if m.entry.isEmpty then throw "missing entry"
   return m
 
