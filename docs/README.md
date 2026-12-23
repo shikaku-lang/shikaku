@@ -59,6 +59,8 @@ Pick one question and follow it across that boundary.
 | Question | Start here | Follow it to |
 | --- | --- | --- |
 | How does `q.job` become `id:0`? | [Named syntax](../lean/Shikaku/Surface/Parser.lean) | [`layout`, `bind`, and `lowerTest`](../lean/Shikaku/Surface.lean) |
+| Why must two leases agree on a resource type? | [`expires_no_later`](../examples/lease.shk) and [`infer_sound`](../lean/Shikaku/Surface/Infer.lean) | [Schema checks](../lean/Shikaku/Surface/Schema.lean) and [`Lease.checked`](../lean/Shikaku/Lease.lean) |
+| Does substituting before field lookup change its type? | [`TypeExpr.subst_comp`](../lean/Shikaku/Surface/TypeExpr.lean) | [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) |
 | Does a match cover each variant exactly once? | [`checkCoverage_iff`](../lean/Shikaku/Surface/Coverage.lean) | [`lowerCases`](../lean/Shikaku/Surface.lean) |
 | Why can the VM evaluate both arms? | [`select_correct` and `select_padding`](../lean/Shikaku/Surface/Selector.lean) | [`CaveatExample.checked`](../lean/Shikaku/Caveat.lean) and [Rust inputs](../rust/tests/caveat.rs) |
 | Why do two spellings give one program? | [`parse`](../lean/Shikaku/Parser.lean#L164) and [`Expr`](../lean/Shikaku/Core.lean) | [`compileSource`](../lean/Shikaku/Frontend.lean#L28) and [file comparisons](../lean/Check.lean) |
@@ -77,6 +79,8 @@ Pick one question and follow it across that boundary.
 
 - [Types](TYPES.md) follows a comparison from a field name to an opcode.
   Try changing a job ID to a window ID to see what the compiler catches.
+- [Generics](GENERICS.md) shows how [one predicate](TYPES.md#parameterized-data-and-predicates)
+  can check two leases even when their resource type disappears from the bytecode.
 - [Sum types and exhaustive matching](ENUMS.md) checks a first-party
   macaroon caveat and shows why inactive payloads cannot change the answer.
 - [Grammar](GRAMMAR.md) specifies Shikaku v0.1 source (`.shk`), bytecode
@@ -93,10 +97,8 @@ a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
-- [Parameterized data and predicates](TYPES.md#proposal-parameterized-data-and-predicates)
-  considers a shared schema language for Proofbuf and Shikaku.
-  The [generics proposal](GENERICS.md) shows why a lease on a job
-  and a lease on a window can have identical bytes but different types.
+- [Shared data declarations](GENERICS.md) could let Proofbuf and Shikaku
+  use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:
   checking a macaroon and issuing one.
 

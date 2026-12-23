@@ -287,8 +287,9 @@ and `After(Timestamp)`.
 cases. Its [unions][cap-union] share storage within a struct, with a
 [16-bit discriminant][disc] and the lowest-numbered member selected by
 default. Sharing fields around the choice is useful. Shikaku currently
-takes separate parameters. A future version with
-nested types could allow `struct Rule { caveat: Caveat, issuer: IssuerId }`.
+takes separate parameters. [Records can nest](GENERICS.md), but an enum
+field such as `caveat` in `struct Rule { caveat: Caveat, issuer: IssuerId }`
+is still future work.
 
 Adopt the distinction between an unknown discriminant and a known
 case, illustrated in the Cap'n Proto [C++ guide][cap-cpp] and

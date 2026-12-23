@@ -13,6 +13,9 @@ reads back the files written by the [command line driver](Main.lean).
 [`CaveatExample.bytes`](Shikaku/Caveat.lean). The [Rust host test](../rust/tests/caveat.rs)
 reads the emitted caveat file in CI and tests recognition and execution.
 
+`checkGenerics` checks [lease.shk](../examples/lease.shk) against ten
+handwritten bytes and rejects ill-typed variants with the same layout.
+
 What should those bytes do on a real input? Find `cert-end` in
 [status.txt](../rust/tests/fixtures/status.txt). The clock reads 500 Unix
 seconds, exactly the exclusive end of the certificate. The expected
@@ -138,6 +141,144 @@ private def checkSurface : IO (List UInt8) := do
   reject (status.replace "grant.lifetime, facts.elapsed" "grant.lifetime, facts.unix")
   reject (status.replace "grant.reader !=" "grant.reader ! =")
   return code
+
+/-- Check [generic leases](../docs/GENERICS.md) before erasure. The
+resource type affects acceptance even though the VM only reads deadlines. -/
+private def checkGenerics : IO Unit := do
+  let lease ← IO.FS.readFile "../examples/lease.shk"
+  let bytes ← requireOk lease
+  unless bytes == Lease.program do
+    throw <| IO.userError "lease must compare words 0 and 1"
+
+  -- The current caller supplies two JobIds. It cannot justify equality
+  -- for an arbitrary T, or unify two independent caller parameters A, B.
+  let test := "a.until <= b.until"
+  for (before, after) in [
+      ("y: Lease<JobId>", "y: Lease<WindowId>"), ("Lease<JobId>", "Lease"),
+      ("Lease<JobId>", "Lease<>"), ("Lease<JobId>", "Lease<JobId, JobId>"),
+      ("Lease<T> {", "Lease<T,T> {"),
+      ("expires_no_later<T>", "expires_no_later<T,U>"), ("resource: T", "resource: T<JobId>"),
+      (test, "a.resource == b.resource"), ("x.resource = id:3;", "")] do
+    reject (lease.replace before after)
+  reject ((lease.replace "predicate check(" "predicate check<T>(").replace "Lease<JobId>" "Lease<T>")
+  reject ((lease.replace "expires_no_later(x, y)" "relay(x, y)") ++
+    "predicate relay<A,B>(x: Lease<A>, y: Lease<B>) { require expires_no_later(x, y); }")
+
+  -- A concrete field of a nested record may be read at the entry, but
+  -- the generic helper cannot assume that every resource has this field.
+  let jobs := ((lease.replace "Lease<JobId>" "Lease<Job>").replace
+    ".resource =" ".resource.id =") ++ "struct Job { id: JobId }"
+  let inspect := jobs.replace "require expires_no_later" "require x.resource.id == y.resource.id;
+    require expires_no_later"
+  unless (← requireOk inspect) == (← requireOk "(and (eq.id id:3 id:4) (le word:0 word:1))") do
+    throw <| IO.userError "wrong nested lease slots"
+  reject (jobs.replace test "a.resource.id == b.resource.id")
+  reject (jobs.replace "y.resource.id" "x.resource.id")
+  reject (jobs.replace "id:4" "id:3")
+
+  -- Compare the concrete schema leaves of all three Proofbuf examples
+  -- before unused resources disappear. Unlike the ID itself, a Job
+  -- has a nested field, even though both end in the same scalar.
+  let principals := (((lease.replace "Lease<JobId>" "Lease<Principal>").replace
+    "id:3" "word:3").replace "id:4" "word:4") ++ "struct Principal(u64);"
+  for (policy, field, ty) in [(lease, "resource", "JobId"), (jobs, "resource.id", "JobId"),
+                             (principals, "resource", "Principal")] do
+    let .ok m := Surface.readModule policy | throw <| IO.userError "invalid lease source"
+    let some entry := m.predicates.lookup m.entry | throw <| IO.userError "missing lease entry"
+    let .ok leaves := Surface.Schema.check m entry | throw <| IO.userError "invalid lease schema"
+    let expected := ["x", "y"].flatMap fun root =>
+      [((root, field), ty), ((root, "until"), "Timestamp")]
+    unless leaves == expected && (← requireOk policy) == Lease.program do
+      throw <| IO.userError s!"unexpected lease layout for {ty}"
+
+  -- Tag's parameter is phantom. The callee's T is Tag<T> in the
+  -- caller's scope. The two expansions must keep different flag slots,
+  -- and the enum payload binder must still read the caller's override.
+  let tagged := "struct Tag<T> { ok: bool }
+    enum Mode { Check, Override(bool) }
+    predicate use<T>(x: Tag<T>, y: Tag<T>, m: Mode) {
+      require match m { Mode::Check => x.ok, Mode::Override(v) => v };
+    }
+    predicate relay<T>(x: Tag<Tag<T>>, m: Mode) { require use(x, x, m); }
+    predicate p(a: Tag<Tag<id>>, b: Tag<Tag<u64>>, m: Mode) {
+      require relay(a, m);
+      require relay(b, m);
+    }
+    entry p { a.ok = flag:0; b.ok = flag:1; m = flag:2 [Check, Override]; m.Override = flag:3; }"
+  let core := "(and (or (and flag:2 flag:0) (and (not flag:2) flag:3))
+                    (or (and flag:2 flag:1) (and (not flag:2) flag:3)))"
+  unless (← requireOk tagged) == (← requireOk core) do
+    throw <| IO.userError "generic call reused another instance's slots"
+  reject (tagged.replace "relay(b, m)" "use(a, b, m)")
+  reject (tagged.replace "Tag<Tag<u64>>" "Tag<Tag<Mode>>")
+  reject (tagged.replace "Override(v) => v" "Override(T) => T")
+
+  -- Check unused declarations too. A growing cycle never repeats a
+  -- concrete type, so waiting for an exact instance to recur is unsound.
+  for bad in ["struct Bad<T> { next: Bad<Lease<T>> }",
+      "struct A { b: B } struct B { a: A }", "struct Bad<T> { x: Unknown<T> }",
+      "struct Bad<JobId> { x: JobId }", "struct Bad<T>(id);", "enum Bad<T> { A(T) }"] do
+    reject (lease ++ bad)
+
+  -- Each Duo doubles the leaf count, even when only one leaf is read.
+  -- Eight levels use all 256 flag slots. At greater depths, give the
+  -- leftmost leaf in each subtree a slot, including the one the policy reads.
+  -- A 31-level product must fail without enumerating 2^31 leaves.
+  let mut paths := ["x"]
+  let mut ty := "bool"
+  for _ in [:8] do
+    paths := paths.flatMap fun p => [p ++ ".l", p ++ ".r"]
+    ty := "Duo<" ++ ty ++ ">"
+  let tree := fun extra =>
+    let t := String.join (List.replicate extra "Duo<") ++ ty ++
+      String.join (List.replicate extra ">")
+    let branch := String.join (List.replicate extra ".l")
+    let slots := String.join (paths.zipIdx.map fun (p, i) => s!"{p}{branch} = flag:{i};")
+    let leaf := "x.r.r.r.r.r.r.r.r" ++ branch
+    "struct Duo<T> { l: T, r: T } predicate p(x: " ++ t ++
+      ") { require " ++ leaf ++ "; } entry p {" ++ slots ++ "}"
+  unless (← requireOk (tree 0)) == (← requireOk "flag:255") do
+    throw <| IO.userError "wrong last leaf of a full flag table"
+  reject (tree 1)
+  reject (tree 23)
+
+/-- Stress compiler work independently of the size of the VM program.
+Make sure rejection is due to the intended limit, not a syntax error. -/
+private def checkExpansion : IO Unit := do
+  -- Each projection doubles the number of copies of T in the next
+  -- type. All those copies are phantom: only one flag reaches the VM.
+  let mut records := "struct Pair<A,B> { ok: bool } struct R0<T> { ok: bool }"
+  let mut path := "x"
+  for i in [:16] do
+    records := records ++ s!" struct R{i+1}<T>" ++ " { f: R" ++ toString i ++ "<Pair<T,T>> }"
+    path := path ++ ".f"
+    let source := records ++ s!" predicate p(x: R{i+1}<id>)" ++ " { require " ++
+      path ++ ".ok; } entry p { " ++ path ++ ".ok = flag:0; }"
+    if i == 11 then discard <| requireOk source
+    if i == 15 then
+      let .error e := compileSource source | throw <| IO.userError "unbounded type expansion"
+      unless e.contains "type expansion budget" do throw <| IO.userError e
+
+  -- 512 calls with 128 arguments cost 512 * 129 units, even though
+  -- 512 loads and 511 ANDs still fit the instruction budget.
+  let names := String.intercalate "," ((List.range 128).map fun i => s!"r{i}: F<T>")
+  let args := String.intercalate "," (List.replicate 128 "x")
+  let mut defs := "struct F<T> { ok: bool } predicate wide<T>(" ++ names ++
+    ") { require r0.ok; } predicate p0(x: F<id>) { require wide(" ++ args ++ "); }"
+  for i in [:9] do
+    let call := s!"require p{i}(x);"
+    defs := defs ++ s!" predicate p{i+1}(x: F<id>)" ++ " { " ++ call ++ call ++ " }"
+    let source := defs ++ s!" entry p{i+1}" ++ " { x.ok = flag:0; }"
+    if i == 7 then discard <| requireOk source
+    if i == 8 then
+      let .error e := compileSource source | throw <| IO.userError "unbounded call expansion"
+      unless e.contains "call expansion budget" do throw <| IO.userError e
+
+      -- The original first-order language already accepted this wide
+      -- signature without type parameters. Only generic bindings are new.
+      let plain := (source.replace "<T>" "").replace "<id>" ""
+      unless (← requireOk plain).length == 4 + 2 * 1023 do
+        throw <| IO.userError "ordinary call expansion changed"
 
 /-- A change to the declaration or arm order cannot silently change
 the host interface. Compare both independently against a fixed program. -/
@@ -327,6 +468,8 @@ def main (args : List String) : IO Unit := do
   -- Check the policies against their pinned bytes before comparing
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
+  checkGenerics
+  checkExpansion
   checkCaveat
   checkSelectors
   let code ← checkSurface

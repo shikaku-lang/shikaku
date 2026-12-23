@@ -1,7 +1,8 @@
 # Generics and parametric polymorphism
 
-**Design proposal for Shikaku and Proofbuf.** The generic declarations
-below are sketches, not syntax accepted by [Shikaku v0.1](GRAMMAR.md).
+[Shikaku v0.1](GRAMMAR.md#generic-declarations) can check that two
+[leases](../examples/lease.shk) cover the same kind of resource without
+generating a single instruction to read that resource.
 
 ```rust
 struct JobId(id);
@@ -19,47 +20,46 @@ predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
 ```
 
 A job lease and a window lease can have identical bytes. Passing one of
-each to `expires_no_later` should still be a type error. Both occurrences
+each to `expires_no_later` is still a type error. Both occurrences
 of `T` must agree, even though the predicate reads only the deadlines.
 Two different jobs are fine: same type does not mean same value.
 To permit cross-type comparisons, the author could instead write
 `expires_no_later<A, B>(a: Lease<A>, b: Lease<B>)`. Reusing `T` is
 what imposes the constraint.
 
-There are two proposals here. `Lease` is a **type constructor**:
+There are two separate features here. `Lease` is a **type constructor**:
 applying it to `JobId` gives the type `Lease<JobId>`.
 `expires_no_later<T>` is a **polymorphic predicate**. A schema compiler
 only needs the former. Shikaku can use both. Neither requires a
 sum type: the entire example uses records and scalars.
 
-Share the data declarations, type checker, and substitution rules. For
-each concrete root, both compilers should see the same tree of named
-fields and types. Proofbuf adds wire annotations to recognize and
-encode the whole tree. Shikaku checks the policy before reducing the
-fields it reads to VM loads. Neither layout dictates the other.
+The proposed Proofbuf integration would share the data declarations,
+type checker, and substitution rules. For each concrete root, both
+compilers should see the same tree of named fields and types. Proofbuf
+would add wire annotations to recognize and encode that tree. Shikaku
+checks the policy before reducing the fields it reads to VM loads.
+Neither layout dictates the other.
 
 ## Questions for the MVP
 
-| Question | Proposed answer |
+| Question | Shikaku and the proposed Proofbuf mapping |
 | --- | --- |
-| What do the projects share? | A data-only subset: named scalars, nested records, and fixed-arity type constructors. |
-| What can replace `T`? | Any complete data type supported by the target, including a scalar. No bare constructors or default type arguments. |
+| What could the projects share? | Named scalars, nested records, and fixed-arity type constructors. |
+| What can replace `T`? | A scalar, a fully applied record, or an enclosing type parameter. No bare constructors or defaults. |
 | When are types equal? | Same declaration and recursively equal arguments. Matching layouts are insufficient. |
 | How much inference? | Check generic predicates once for arbitrary types. Infer substitutions only at calls. Require concrete entry points. |
 | What survives on the wire? | Proofbuf field numbers, criticality, and concrete wire types. Neither type arguments nor Shikaku slot numbers are serialized as metadata. |
-| Are sum types a prerequisite? | No. The lease needs only records and scalars. Using an [enum](ENUMS.md) as a field after substitution also requires nested data. |
+| Are sum types a prerequisite? | No. The lease needs only records and scalars. Using an [enum](ENUMS.md) as a field is still future work. |
 | Who interprets a caveat? | A concrete predicate chosen by local policy. Defer implicit instance search and module parameters. |
 | What bounds compilation? | Reject declaration cycles. Budget expansion separately from VM execution. |
 
-**First milestone:** compile one generic predicate to existing bytecode
-and compare two or more concrete schema instances with hand-written
-Proofbuf types. Use the [acceptance criteria](#acceptance-criteria) below.
-The open implementation question is how much expansion to allow before
-rejecting a program. The lease example needs no new opcodes.
+The [acceptance criteria](#acceptance-criteria) cover the compiler,
+the existing VM, and an independent Proofbuf experiment. Shikaku does
+not yet generate codecs or accept wire annotations.
 
 ## One example, two consumers
 
-Complete the opening example with this proposed policy:
+Complete the opening example with this entry predicate and its bindings:
 
 ```rust
 predicate check(x: Lease<JobId>, y: Lease<JobId>) {
@@ -81,10 +81,16 @@ Match the first formal type `Lease<T>` against `Lease<JobId>`. This fixes
 substitution. Changing only `y` to `Lease<WindowId>` must fail here.
 A **separate call** on two window leases is fine.
 
-For a Shikaku v0.1 baseline, declare `struct JobLease { resource: JobId, until: Timestamp }`
-in place of the generic record, use `JobLease` in both signatures, and drop
-the predicate's type parameter. The existing compiler emits
-`(le word:0 word:1)`, three instructions with peak stack depth two:
+From `lean/`, compile and inspect the complete example:
+
+```sh
+lake build
+lake env lean --run Main.lean compile ../examples/lease.shk ../lease.shkc
+lake env lean --run Main.lean inspect ../lease.shkc
+```
+
+The result is identical to `(le word:0 word:1)`, three instructions
+with peak stack depth two:
 
 ```text
 53 48 4b 01 02 00 02 01 0b 00
@@ -94,6 +100,14 @@ Both resource bindings are mandatory at the entry, but neither produces
 a load. The [Rust backend](DESIGN.md#specializing-a-fixed-program)
 therefore needs two words and **zero** identifiers. Losing a type error
 because a field is unused would be a compiler bug.
+
+From `rust/`, compare the emitted bytes to the literal in the
+[VM test](../rust/tests/lease.rs) and try equal deadlines:
+
+```sh
+SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
+cargo run --locked --example eval -- ../lease.shkc --words 42,42 --budget 3
+```
 
 ### Proofbuf: substitute before choosing a wire type
 
@@ -119,12 +133,24 @@ hence the three different first bytes. The nested record has an 18-byte
 body, so its length byte is `25` hex. The common suffix is field 1
 followed by 42.
 
-These vectors come from hand-expanded Rust structs using [Proofbuf's
-`Message` derive][derive]. They give the schema compiler a target.
+The [compiler tests](../lean/Check.lean) check the nominal leaves of
+all three instances. A [separate Rust test](../tests/proofbuf/src/lib.rs)
+compares a generic encoder and decoder with concrete [Proofbuf
+derives][derive]. It checks exact bytes, round trips, structured digests,
+and rejection of a message in a scalar slot and vice versa. Proofbuf
+0.0.1 supports fixed byte arrays in enum variants. For the direct ID,
+the test reads two derived fields through one decoder so no additional
+message boundary changes the digest.
+
+Run this experiment from the repository root:
+
+```sh
+cargo test --locked --manifest-path tests/proofbuf/Cargo.toml
+```
+
 The two layout rules differ deliberately:
 
-- With nested records, Shikaku would flatten `x.resource.id` into one
-  explicitly bound leaf.
+- Shikaku binds `x.resource.id` to one slot for `Lease<Job>`.
 - Proofbuf retains the nested message boundary, even for a one-field
   record. Only a scalar wrapper inherits its underlying representation.
 
@@ -186,23 +212,18 @@ to use a suitable type.
    applications, or runtime predicates as arguments.
 3. **Instantiate from a concrete root.** Proofbuf starts from a named
    schema instance; Shikaku starts from a nongeneric entry predicate.
-   Represent types as trees and replace the [parser's two-part paths][parser]
-   with sequences of names for nested fields. For Shikaku, assign every
-   leaf a unique slot in its own table, including unused leaves. Preserve
+   The [parser][parser] separates the parameter name from its field
+   path so a call can rename `a` to `x` without losing `resource.id`.
+   Assign each leaf a unique slot in its table, even if unused. Preserve
    [explicit enum selectors](GRAMMAR.md#enum-bindings) and keep payload
-   binders local to their match arms. Cache types or
-   unbound bodies, never a previous call's slots. Preserve requirement
-   order and grouping.
+   binders local to their match arms. A fresh scope per call preserves
+   the caller's slots, requirement order, and grouping.
 4. **Bound the work.** Acyclic `Duo<T> { left: T, right: T }` nested
-   ten times already has 1,024 leaves. Check depth and charge for
-   substituted type nodes, field paths, and expanded calls before growing
-   the output, even on cache hits. Reject on exhaustion. Keep the
-   [v0.1 limits](GRAMMAR.md#validation-and-budget) including at most 256 slots per
-   table, 1,024 instructions, and 32 stack values. Proofbuf needs separate
-   byte, nesting, and element budgets. A small VM result need not imply a
-   small schema. The exact expansion limits are open. Calibrate them
-   on the lease, ShellGuard, and a doubling product; require the same
-   acceptance decision with or without caching.
+   ten times already has 1,024 leaves. The [compiler budgets](DESIGN.md#named-requirements)
+   bound type expansion and call expansion independently of the
+   [VM limits](GRAMMAR.md#validation-and-budget). The entry walk stops
+   at the 257th scalar of any one sort, including unread fields.
+   Proofbuf needs separate byte, nesting, and element budgets.
 
 ## What Lean can do for us
 
@@ -266,11 +287,25 @@ compiler selected the right symbols or substitutions. The proof is
 independent of how fields are laid out. Compare Mathlib's [substitution
 operation][subst] and [interpretation of substitution][realize].
 
-For the first executable checker, keep the [pinned toolchain](../lean/lean-toolchain)
-and standard library. Use a finite collection of arguments with checked
-length, or an indexed list, so equality of two applications can be decided
-structurally. The function `Fin a → Ty K n` in the model is convenient
-for proofs but requires extra work for executable equality.
+The [executable type trees](../lean/Shikaku/Surface/TypeExpr.lean)
+use names and ordered lists so equality is decidable by structural
+comparison. [Schema checking](../lean/Shikaku/Surface/Schema.lean)
+checks arity and scope separately. All proofs use the [pinned Lean
+toolchain](../lean/lean-toolchain) and its standard library.
+
+- `TypeExpr.subst_comp` proves the composition rule above for the actual
+  implementation. `substWeight_eq` and `substDepth_eq` prove its size
+  and depth predictions exact before expansion.
+- [`infer_sound` and `infer_determined`](../lean/Shikaku/Surface/Infer.lean)
+  prove that successful inference reconstructs the actual signature and
+  assigns every declared parameter.
+- [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) proves,
+  given scope and arity, that projecting one field and then specializing
+  the caller agrees with specializing the arguments first.
+- [`Lease.checked`](../lean/Shikaku/Lease.lean) proves the deadline
+  comparison for the ten bytes above at budget three, for arbitrary
+  resources of the same type. Compilation of the file to those bytes
+  is tested separately. See [the audit guide](AUDIT.md).
 
 | Lean resource | Design consequence |
 | --- | --- |
@@ -369,9 +404,10 @@ produce a missing discharge.
 - Keep [ShellGuard](../examples/status.shk) at 72 bytes and 34
   instructions. Compare the [generated Rust](../rust/tests/fixtures/status.rs)
   byte for byte and retain the [independent oracle](AUDIT.md).
-- For Proofbuf, compare a future schema expansion against each concrete
-  encoding above. Round-trip the value and compare digests. Reject a
+- For Proofbuf, compare all three concrete encodings against the generic
+  Rust example. Round-trip the values and compare digests. Reject a
   nested message in a scalar slot and a scalar in a message slot.
+  Repeat these checks against generated codecs once those exist.
 - Keep the [caveat policy](../examples/caveat.shk) at 24 bytes and
   10 instructions. Once nested enums are supported, substitute
   `Caveat` into a generic container, preserve both [example encodings](ENUMS.md#proofbuf-one-field-selects-one-variant),

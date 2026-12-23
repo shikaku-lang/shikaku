@@ -60,15 +60,35 @@ predicate satisfied(c: Caveat, r: Request) {
 inside `ExpiresAt`. The [entry](#enum-bindings) tells the compiler which
 slots to read.
 
+The [lease policy](../examples/lease.shk) requires the resources of two
+leases to have the same type:
+
+```rust
+struct Lease<T> {
+    resource: T,
+    until: Timestamp,
+}
+
+predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
+    require a.until <= b.until;
+}
+```
+
+The two declarations introduce separate type parameters. The predicate
+uses its own `T` twice. [Call checking](#generic-declarations) enforces
+that agreement before the compiler discards the unused resources.
+
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
-record      = "struct", name, "{", namedList, "}" ;
+record      = "struct", name, [ typeParams ], "{", namedList, "}" ;
 scalar      = "struct", name, "(", ("u64" | "id"), ")", ";" ;
 enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant     = name, [ "(", name, ")" ] ;
+typeParams  = "<", name, { ",", name }, [ "," ], ">" ;
+typeExpr    = name, [ "<", typeExpr, { ",", typeExpr }, [ "," ], ">" ] ;
 namedList   = named, { ",", named }, [ "," ] ;
-named       = name, ":", name ;
-predicate   = "predicate", name, "(", namedList, ")", "{",
+named       = name, ":", typeExpr ;
+predicate   = "predicate", name, [ typeParams ], "(", namedList, ")", "{",
               requirement, { requirement }, "}" ;
 requirement = "require", (condition | [ "!" ], matchExpr), ";" ;
 matchExpr   = "match", name, "{", arm, { ",", arm }, [ "," ], "}" ;
@@ -79,7 +99,7 @@ condition   = [ "!" ], (operand | call)
             | "within", "(", operand, ",", operand, ",", operand, ")" ;
 operand     = field | name ;
 call        = name, "(", name, { ",", name }, [ "," ], ")" ;
-field       = name, ".", name ;
+field       = name, ".", name, { ".", name } ;
 entry       = "entry", name, "{", binding, { binding }, "}" ;
 binding     = field, "=", ("flag" | "word" | "id"), ":", byte, ";"
             | name, "=", ("flag" | "word"), ":", byte,
@@ -93,17 +113,20 @@ or underscores, up to 64 bytes total. Reserve `struct`, `predicate`,
 `enum` introduces a declaration and `match` followed by a parameter name
 introduces a match. A field `enum.match` and a call `match(r)` remain
 valid. Punctuation separates tokens. Both characters of a two-character
-operator, including `::` and `=>`, must be adjacent. The decimal rule
-for `byte` is given below.
+operator, including `::` and `=>`, must be adjacent. In a type expression,
+`>>` closes two nested applications. In a requirement, `<` still means
+strict ordering. The decimal rule for `byte` is given below.
 
 - Declarations may appear in any order. Record, scalar, enum, and predicate
   names share a namespace with the built-in types. Field names are
   unique in a record, as are parameter names in a predicate.
-- Fields have type `bool`, `u64`, `id`, or a named scalar. A declaration
-  like `struct JobId(id);` gives the representation a distinct type.
+- Fields may contain scalars, records, or type parameters. Record declarations
+  cannot depend on themselves, even indirectly or with changed type arguments.
+  Scalars are `bool`, `u64`, `id`, and named wrappers. A declaration like
+  `struct JobId(id);` gives the representation a distinct type.
   Equality and inequality require two words or two identifiers of the
   same nominal type. Ordering requires words of the same type.
-- An operand is a record field or a scalar bound by the current arm.
+- An operand is a path to a scalar field or a scalar bound by the current arm.
   Used alone or with `!`, the operand must be Boolean. The chain
   `a <= b < c` means `(a <= b) and (b < c)`. All three operands have
   the same word type.
@@ -114,7 +137,7 @@ for `byte` is given below.
   position, with matching nominal types. Predicates cannot capture caller names.
   A module has at most 32 predicates, all reachable from the single
   entry predicate, and no direct or indirect recursion.
-- Bind every record field, enum selector, and payload exactly once at
+- Bind every scalar leaf, enum selector, and payload exactly once at
   the entry. Use distinct slots within each table: `flag` for Booleans, `word` for
   unsigned words, and `id` for identifiers. Bindings are explicit even
   for unused inputs; only loads affect the VM's input requirements.
@@ -122,6 +145,53 @@ for `byte` is given below.
   requirements the tree is `(and a (and b c))`. A call expands to one
   subtree. Declaration order does not affect the result; changing
   clause order or grouping can change the bytes and peak stack depth.
+
+### Generic declarations
+
+In the [lease policy](../examples/lease.shk), the entry predicate
+supplies concrete types. Its call supplies only value arguments:
+
+```rust
+predicate check(x: Lease<JobId>, y: Lease<JobId>) {
+    require expires_no_later(x, y);
+}
+```
+
+Matching `Lease<T>` against `Lease<JobId>` fixes `T` to `JobId`. The
+second argument must agree. Replacing only `y`'s type with
+`Lease<WindowId>` is an error even though both ID types use the same
+table. Another call may infer a different type independently.
+
+- Only records and predicates can declare type parameters. Names in
+  one list must be distinct and cannot shadow built-in types or top-level
+  declarations. Value parameters and arm binders cannot shadow the
+  predicate's type parameters. A type parameter stands for one complete type, never a
+  constructor. Type arguments may be scalars, records, or enclosing
+  type parameters. Enums remain whole predicate parameters only.
+- Apply each record to exactly its declared number of type arguments.
+  Equality requires the same declaration and equal arguments in order,
+  even when a parameter does not occur in any field. For arity zero,
+  omit the brackets. There are no defaults or partial applications.
+- Predicate value parameters must have a known outer record or enum
+  type. The entry predicate cannot be generic. At each call, infer
+  every callee type parameter from the positional arguments, keeping
+  the caller's parameters fixed. Explicit type arguments at calls
+  are not allowed.
+- A generic body must work for every permitted substitution. In
+  `expires_no_later`, both deadlines have type `Timestamp`, but
+  comparing `a.resource == b.resource` would be an error: nothing
+  guarantees that an arbitrary `T` supports equality.
+- If `resource` is a record with a scalar field `id`, bind
+  `x.resource.id` at the entry, not `x.resource`. A path can contain
+  at most 32 field names after its root. A type expression can have
+  at most 32 nodes on any path, counting the outermost name and the
+  leaf. Lists of type parameters and type arguments have at most 32
+  items each.
+  The compiler also [bounds expansion](DESIGN.md#named-requirements)
+  independently of the bytecode limits.
+
+See the [generics guide](GENERICS.md) for the substitution rule and
+the distinction between VM slots and serialized fields.
 
 ### Enum bindings
 
@@ -138,9 +208,9 @@ entry satisfied {
 ```
 
 An enum declares 1 to 256 distinct variant names. Each carries nothing
-or one scalar of a permitted field type. Match only a whole enum
-parameter. Qualify every arm with its enum name and cover every variant
-exactly once. Supply a binder if and only if the variant carries data.
+or one scalar. Match only a whole enum parameter. Qualify every arm
+with its enum name and cover every variant exactly once.
+Supply a binder if and only if the variant carries data.
 It must differ from `_`, every parameter in scope, all top-level declaration
 names, and built-in type names. The binder exists only in that arm.
 Each arm tests one Boolean condition. An arm can call a predicate that

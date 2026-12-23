@@ -96,6 +96,34 @@ Its declared type is `JobId`, so it can be compared to `g.job` but not
 to `g.window`, even though both occupy 16 bytes. Only the table and slot
 survive assembly. A host must still review the binding of each field.
 
+In [the lease policy](../examples/lease.shk), both arguments must
+match `Lease<T>` even though the resource fields disappear. The
+[schema checker](../lean/Shikaku/Surface/Schema.lean) checks the
+declaration graph and visits each predicate in its own scope. It
+matches whole argument types, holding the caller's variables fixed.
+Every field used as an operand must already have a known scalar type.
+The checker then walks the entry's concrete records one field at a
+time. Only the scalar leaves need slots. Lowering checks the operators,
+nominal scalar names, and arm binders against this layout.
+
+Two independent compiler budgets bound the work that can disappear
+before assembly. Each starts at 65,536 units, the same numerical limit
+as the source byte count. These are policy limits, not time estimates:
+
+- **Type expansion.** During body checking and entry traversal, charge
+  one unit per field projection plus one per node in the resulting type.
+  Count repeated arguments each time they occur. At each source call,
+  charge the total node count of the actual argument types. The
+  [size and depth calculations](../lean/Shikaku/Surface/TypeExpr.lean)
+  run before substitution. A field path has at most 32 projections,
+  and a type tree has at most 32 levels, including the root.
+- **Call expansion.** Charge one unit per expanded call and one more
+  per value argument of a generic callee, before allocating its scope.
+  Calling a generic helper with 128 arguments 512 times costs at least
+  66,048 units even if each invocation emits only one load. A policy
+  with only ordinary calls and at most 1,024 leaves costs at most
+  32 x 1,024 units because a path visits at most 32 predicates.
+
 Calls expand in a fresh parameter scope. A call path cannot repeat a
 predicate, but two sibling calls can reuse the same declaration. Even an
 acyclic graph can double in size at each level. Before visiting children,
@@ -204,6 +232,9 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Every accepted typed policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
 | A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
 | A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
+| Successful inference binds every parameter and reconstructs the full argument types | [`infer_determined` and `infer_sound`](../lean/Shikaku/Surface/Infer.lean) in Lean |
+| Substitution composes, and specializing before or after projecting one well-scoped field agrees given correct arity | [`TypeExpr.subst_comp`](../lean/Shikaku/Surface/TypeExpr.lean) and [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) in Lean |
+| The ten lease bytes compare deadlines for any resource type | [`Lease.checked`](../lean/Shikaku/Lease.lean) in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/lease.rs) checks against those bytes |
 | Coverage accepts exactly permutations of the variant list | `Surface.checkCoverage_iff` in Lean |
 | A valid selector chooses one typed body; inactive arm answers do not affect execution | `Surface.select_correct` and `Surface.select_padding` in Lean |
 | A required out-of-range selector guard denies even a negated policy | `Surface.guardPolicy_rejects` in Lean |

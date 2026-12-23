@@ -54,6 +54,17 @@ name to the right body and slot is still a compiler obligation.
 CI compares the compiler's output to that sequence and checks the host's
 handling of unknown wire tags [in Rust](../rust/tests/caveat.rs).
 
+For [the lease](GENERICS.md), inspect [the inference theorems](../lean/Shikaku/Surface/Infer.lean).
+They start from two lists of type trees, before layout. After a successful
+match, every parameter is bound and substitution reconstructs the entire
+argument list. [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean)
+requires correct arity and a well-scoped field. It covers one projection,
+not all of name resolution. [`Lease.checked`](../lean/Shikaku/Lease.lean)
+starts at the other end, with ten fixed bytes and two word slots.
+[The frontend tests](../lean/Check.lean) and [the Rust host](../rust/tests/lease.rs)
+check the connection to the file. Try changing only the second resource
+type to `WindowId`: the error must occur before the IDs disappear.
+
 ## Reproduce the checks
 
 Run all commands below from [`lean/`](../lean/) with the pinned toolchain.
@@ -92,6 +103,10 @@ checks the exported terms without relying on Lean's kernel to judge them.
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
+  Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
+  Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
+  Shikaku.Surface.infer_sound Shikaku.Surface.infer_determined \
+  Shikaku.Lease.assembled Shikaku.Lease.checked \
   Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
   Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
   Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
