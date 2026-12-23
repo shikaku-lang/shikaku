@@ -8,7 +8,9 @@
 A `no_std` interpreter for Shikaku v0.1 authorization predicates. It
 borrows the caller's bytecode and input tables, uses a fixed stack,
 and has no dependencies. Rust 1.85 or later is sufficient. Building and
-testing this crate does not require Lean.
+testing this crate does not require Lean. See the
+[changelog](https://github.com/shikaku-lang/shikaku/blob/main/rust/CHANGELOG.md)
+for release notes.
 
 Use this crate when your application needs to load a reviewed policy as
 data. For a fixed rule you can also [generate a standalone Rust function](https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md#generate-a-rust-function).

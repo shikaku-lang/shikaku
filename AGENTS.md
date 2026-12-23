@@ -154,5 +154,11 @@ Only for an intentional change to the shared vectors, use
 `lake env lean --run Check.lean --write-fixtures` from `lean/` and review
 each changed byte and decision in `rust/tests/fixtures/status.txt`.
 
+Record notable crate changes under `Unreleased` in the crate's
+[changelog](rust/CHANGELOG.md) in the same PR. Follow Keep a Changelog:
+group entries by Added, Changed, Deprecated, Removed, Fixed, or Security.
+Describe the impact on callers and any migration steps. Omit empty
+categories, routine internal edits, and compiler-only changes.
+
 See [Releasing the Rust interpreter](docs/RELEASING.md) for the package
 checks, tag format, and Trusted Publishing configuration.
