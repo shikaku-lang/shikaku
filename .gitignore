@@ -1,3 +1,5 @@
 .lake/
 /rust/target/
+/tests/wasm/target/
 *.shkc
+*.wasm

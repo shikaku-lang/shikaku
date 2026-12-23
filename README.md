@@ -9,8 +9,9 @@
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
 Shikaku is an experimental language for writing authorization rules.
-You can use a rule to model check Rust code with Kani, generate a
-standalone Rust function, or run bytecode in an embedded Rust VM.
+You can use a rule to model check Rust code with Kani, run bytecode in
+an embedded Rust VM, or generate a standalone Rust function or
+[WebAssembly module](docs/WASM.md).
 
 In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
 A proof of the first ends with the second. □
@@ -51,20 +52,25 @@ from a Rust truth table to the four instructions that check a grant's
 lifetime. You'll also see why a retry can get a different answer from
 a new request at the same instant in [the Lean model](docs/LEAN.md#from-an-answer-to-a-reply).
 
-## Choose a Rust workflow
+## Choose a workflow
 
 The [Lean compiler](lean/Main.lean) turns [Shikaku v0.1](docs/GRAMMAR.md)
 source (`.shk`) into bytecode (`.shkc`). [Build the example once](docs/THREE-WAYS.md#build-the-common-input)
-and use the same bytes in three workflows.
+and use the same bytes in each workflow.
 
 | I want to... | Start here |
 | --- | --- |
 | Check existing Rust code against an executable rule | [Model checking with Kani](docs/THREE-WAYS.md#model-check-rust) |
 | Build a fixed policy into an application | [Generate and call a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) |
+| Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
 
 The host chooses a policy, supplies fresh facts, and acts on the result.
-Neither Rust execution path needs Lean at runtime.
+None of these execution paths needs Lean at runtime.
+
+For future work, see [one policy across several services](docs/DEPLOYMENT.md),
+[language-specific backends](docs/BACKENDS.md), and
+[proving a decision in a zkVM](docs/PROVING.md).
 
 ## Run the policy
 

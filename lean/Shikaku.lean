@@ -3,6 +3,7 @@ import Shikaku.Grant
 import Shikaku.Rust
 import Shikaku.Status
 import Shikaku.Validation
+import Shikaku.Wasm
 
 /-!
 # Shikaku for a Rust reader
@@ -20,6 +21,7 @@ The names below give three ways to explore the same program.
   explains how to check even bytes that never went through this compiler.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
+  [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
 * Start with a requirement. [Reference](Shikaku/Reference.lean) defines
   `ShellGuard.allowed` without mentioning a VM. [Status](Shikaku/Status.lean)
   connects one fixed program to that decision and then to what a reader

@@ -16,8 +16,8 @@ For the full demo, [compile and run the status policy](../README.md#run-the-poli
 
 Both [named](../examples/status.shk) and [core](../examples/status.core.shk)
 syntax describe the same status rule. The top half of this diagram runs
-in Lean. At the bottom are two ways to compute the answer in Rust and
-one way to check that they agree.
+in Lean. At the bottom, Kani compares the two Rust paths. The separate
+[WebAssembly path](WASM.md) has execution tests, not a Kani proof.
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,9 @@ flowchart TD
     Core["Core policy (.shk)"] -->|check slots| Tree
     Tree -->|compile and encode| Bytes["Bytecode (.shkc)"]
     Bytes -->|validate| VM["Rust VM"]
-    Bytes -->|specialize and print| Native["Generated Rust function"]
+    Bytes -->|specialize| Fixed["Typed expression with fixed input layout"]
+    Fixed -->|print| Native["Generated Rust function"]
+    Fixed -->|encode| Wasm["WebAssembly module"]
     VM -->|evaluate| Check["Kani compares answers"]
     Native -->|call| Check
 ```
@@ -35,6 +37,17 @@ paths. A separate [Lean proof](LEAN.md#read-a-policy-as-a-proposition)
 compares the status program with an independent statement of the rule.
 In a running application the host supplies real facts to whichever
 path it uses and decides what to do with the answer.
+
+## Future directions
+
+These guides describe proposals, not implemented features.
+
+- [One policy across services](DEPLOYMENT.md): publish a rule centrally,
+  update local evaluators, and enforce it in a Rack application.
+- [Downstream backends](BACKENDS.md): write a generator in the target
+  language and use Lean to check each translation.
+- [Proof targets](PROVING.md): run generated Rust as a RISC Zero guest,
+  check arithmetic with SAW, or compile to algebraic constraints.
 
 ## Follow the code
 
@@ -51,7 +64,8 @@ Pick one question and follow it across that boundary.
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L87) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L188) | [`Program::validate`](../rust/src/lib.rs#L131) and [VM tests](../rust/tests/vm.rs) |
 | Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`run` in Rust](../rust/src/lib.rs#L348) |
-| Who generates `allowed`? | [`specialize`](../lean/Shikaku/Specialize.lean#L132) and [`render`](../lean/Shikaku/Rust.lean#L96) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
+| Who generates Rust? | [`specialize`](../lean/Shikaku/Specialize.lean#L132) and [`render`](../lean/Shikaku/Rust.lean#L85) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
+| How does Wasm receive the same facts? | [Input lengths](../lean/Shikaku/Codegen.lean) and [module generator](../lean/Shikaku/Wasm.lean) | [Calling convention](WASM.md#calling-convention) and [Wasmi comparison](../tests/wasm/src/main.rs) |
 | Which fields may the policy see? | [`entry status`](../examples/status.shk) | [`Status.facts`](../lean/Shikaku/Status.lean#L62) and [the Rust host](../rust/examples/status.rs) |
 | Can a retry reveal a private update? | [Independent reference](../lean/Shikaku/Reference.lean) | [`Status.history_noninterference`](../lean/Shikaku/Status.lean#L222) and [axiom audit](../lean/Audit.lean) |
 
