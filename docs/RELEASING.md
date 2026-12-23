@@ -32,10 +32,13 @@ API token needs to be stored in GitHub.
 
 ## Cut a release
 
-Update `rust/Cargo.toml` and `rust/Cargo.lock` together. From `rust/`,
-review the archive contents and check that Cargo can build the package:
+Update `rust/Cargo.toml` and the `shikaku` entry in both `rust/Cargo.lock`
+and `tests/wasm/Cargo.lock`. The Wasm test driver depends on the local
+crate, and CI builds it with `--locked`. From `rust/`, check the driver,
+review the archive contents, and verify that Cargo can build the package:
 
 ```sh
+cargo check --locked --manifest-path ../tests/wasm/Cargo.toml
 cargo package --locked --list
 cargo publish --locked --dry-run --registry crates-io
 ```
