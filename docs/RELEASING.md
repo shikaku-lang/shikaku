@@ -43,6 +43,13 @@ cargo package --locked --list
 cargo publish --locked --dry-run --registry crates-io
 ```
 
+In the release PR, move the entries under `Unreleased` in the
+[crate changelog](../rust/CHANGELOG.md) to a new `## [VERSION] - YYYY-MM-DD`
+heading. Use the full Cargo version and the UTC release date. Leave an
+empty `Unreleased` heading at the top. Link the release to the comparison
+between the previous and new tags, and update the `Unreleased` link to
+compare the new tag with `main`.
+
 After merging, tag the reviewed commit on `main`. For example, if the
 manifest version is `0.1.1` and the checkout is at that commit:
 
