@@ -13,6 +13,8 @@ an insufficient budget are errors, distinct from a false result.
 The [grammar](GRAMMAR.md) specifies what the compiler accepts. This
 guide follows one check from source to bytes. The final section on
 [generics](#proposal-parameterized-data-and-predicates) is a proposal.
+The separate [enums proposal](ENUMS.md) explores how a value can carry
+one of several alternatives, each with its own data.
 
 ## Two identifiers, two jobs for the type checker
 
