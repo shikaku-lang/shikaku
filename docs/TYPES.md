@@ -264,6 +264,10 @@ See the [audit guide](AUDIT.md) for the exact proof boundaries.
 
 ## Proposal: parameterized data and predicates
 
+For a worked example, see [Generics and parametric polymorphism](GENERICS.md).
+It follows a lease through type checking, Shikaku bytecode generation,
+and Proofbuf encoding, and proves a substitution rule in Lean.
+
 **The following examples are not accepted by v0.1.** Two additions would
 let a schema language share declarations with an authorization language.
 They can be designed independently.
