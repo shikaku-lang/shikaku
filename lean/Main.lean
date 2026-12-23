@@ -1,5 +1,6 @@
 import Shikaku.Frontend
 import Shikaku.Rust
+import Shikaku.Wasm
 
 /-!
 # Follow a policy through the command line
@@ -10,6 +11,7 @@ After `lake build`, run these commands from `lean/`.
 lake env lean --run Main.lean compile ../examples/grant.shk .lake/grant.shkc
 lake env lean --run Main.lean inspect .lake/grant.shkc
 lake env lean --run Main.lean specialize .lake/grant.shkc .lake/grant.rs
+lake env lean --run Main.lean wasm .lake/grant.shkc .lake/grant.wasm
 ```
 
 Look for `3  3 -> 1  within` in the trace. Instruction 3 consumes the
@@ -31,7 +33,8 @@ The evaluator prints `deny` and exits with status 1.
 The driver chooses files and reports errors. The [compiler](Shikaku/Frontend.lean)
 and [specializer](Shikaku/Specialize.lean) operate on values in memory.
 See the [format limits](../docs/GRAMMAR.md#validation-and-budget) and
-[how to check the output](../docs/AUDIT.md#check-the-generated-rust).
+[Rust checks](../docs/AUDIT.md#check-the-generated-rust). The [Wasm
+guide](../docs/WASM.md) explains how to call the binary module.
 -/
 
 open Shikaku
@@ -92,7 +95,7 @@ private def inspectProgram (path : String) : IO Unit := do
     IO.println s!"{pc}  {stack.length} -> {next.length}  {mnemonic op}"
     stack := next
 
-/-- `compile` reads Shikaku v0.1 source (`.shk`). Both other commands
+/-- `compile` reads Shikaku v0.1 source (`.shk`). The other commands
 start from v0.1 bytecode (`.shkc`), so they can inspect or specialize
 a file without its original source. -/
 def main (args : List String) : IO Unit := do
@@ -108,16 +111,23 @@ def main (args : List String) : IO Unit := do
 
   | ["inspect", path] => inspectProgram path
 
-  | ["specialize", input, output] =>
+  | [target, input, output] =>
+    unless target == "specialize" || target == "wasm" do
+      throw <| IO.userError s!"unknown command: {target}"
     let bytes := (← readBounded input 2052).toList
 
     -- The v0.1 limit covers every valid program. A failed specialization
     -- therefore means the bytes are invalid. Only a complete typed predicate
-    -- reaches the Rust printer.
+    -- reaches either backend.
     let some p := specialize bytes 1024
       | throw <| IO.userError s!"{input}: invalid Shikaku v0.1 bytecode"
-    IO.FS.writeFile output (Rust.render p)
+    if target == "wasm" then
+      IO.FS.writeBinFile output (Wasm.render p)
+      let s := inputs p
+      IO.println s!"allowed: {s.flags} flags ({Wasm.flagParams s} i32), {s.words} words, {s.ids} IDs"
+    else
+      IO.FS.writeFile output (Rust.render p)
 
   | _ =>
     throw <| IO.userError
-      "usage: lake env lean --run Main.lean (compile INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT)"
+      "usage: lake env lean --run Main.lean (compile INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"

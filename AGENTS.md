@@ -120,6 +120,9 @@ cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 ```
 
 Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
+For code generation changes, run the [Wasm comparison](docs/WASM.md#check-the-binaries)
+and check formatting and Clippy in `tests/wasm/` on stable Rust. Keep Wasm
+engine dependencies confined to the test driver.
 Keep the CI release checksum aligned with `lean/lean-toolchain`. From `rust/`:
 
 ```sh

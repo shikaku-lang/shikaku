@@ -133,8 +133,8 @@ They do not all make the same choices about recursion or polymorphism.
 
 ## Compiling predicates for a small machine
 
-**Ivy.** In [his talk on Ivy](https://www.kouloumos.com/bitcointranscripts.github.io/blockchain-protocol-analysis-security-engineering/2017/2017-01-26-dan-robinson-ivy/),
-Dan Robinson of Chain describes contracts as predicates. Compare the
+**Ivy.** This [introduction to Ivy](https://www.kouloumos.com/bitcointranscripts.github.io/blockchain-protocol-analysis-security-engineering/2017/2017-01-26-dan-robinson-ivy/)
+describes contracts as predicates. Compare the
 [LockUntil example](https://docs.ivylang.org/bitcoin/language/ExampleContracts.html#lockuntil):
 a clause checks a signature and a time constraint. The contract fixes a
 key and a time; the caller later supplies a signature. The compiler
@@ -209,6 +209,7 @@ the extra loop check and the separate questions asked by `cover!`.
 - [Snarky](https://github.com/o1-labs/snarky) suggests distinguishing
   constraints from the computations that produce witnesses. Shikaku's
   proposed issuer would emit ordinary credential bytes, not a SNARK.
+  See [how the same distinction applies to a grant](PROVING.md#two-witnesses-for-a-grant).
 - [F*](https://fstar-lang.org/tutorial/book/structure.html) illustrates
   how refinements and effects can express stronger static guarantees.
   In v0.1, nominal types alone say nothing about secrecy or provenance.

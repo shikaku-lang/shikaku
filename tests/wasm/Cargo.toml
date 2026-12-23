@@ -1,0 +1,9 @@
+[package]
+name = "shikaku-wasm-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+shikaku = { path = "../../rust" }
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }

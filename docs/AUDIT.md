@@ -82,7 +82,7 @@ checks the exported terms without relying on Lean's kernel to judge them.
 ```sh
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
-  Shikaku.Surface.conjoin_iff \
+  Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
   Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
   Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \

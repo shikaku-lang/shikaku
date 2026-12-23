@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.shk text eol=lf
 *.shkc binary
+*.wasm binary

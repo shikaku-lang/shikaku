@@ -1,0 +1,133 @@
+# Future work: distribute rules and decide locally
+
+A web service accepts a request to read a job's status. A worker
+delivers the reply later. How can both use the same rule when their
+implementations and release schedules differ?
+
+The [status policy](../examples/status.shk) already describes what to
+check. In particular:
+
+```text
+predicate live(facts: Facts) {
+    require facts.bound;
+    require !facts.revoked;
+}
+```
+
+The two services should agree on what `revoked` means. They should
+**not** necessarily get the same answer. The grant might be revoked
+between admission and delivery. Each decision needs a fresh snapshot.
+
+Shikaku currently provides a compiler and local evaluation. Everything
+below is a proposed integration. It requires no networking, clock,
+key management, or mutable global state in the policy language.
+
+## What travels with a policy?
+
+A security team could review one named policy, compile it once, and
+distribute the same bytes to services using different [backends](BACKENDS.md).
+[OPA bundles](https://www.openpolicyagent.org/docs/management-bundles)
+are a precedent for separating centralized publication from local
+evaluation. For Shikaku the smallest useful unit would include:
+
+| Item | What the receiving service checks |
+| --- | --- |
+| Exact `.shkc` bytes | The format is supported, the whole program validates, and it fits the service's budget. |
+| Input contract | The service understands each slot's meaning, type, source, representation, and unit. |
+| Audience and operation | An authorized publisher selected this policy for this service and operation. |
+| Revision and validity | The revision is eligible to replace the active one and is still fresh under the service's update rules. |
+
+Authenticate those items together. Choose authorized publishers and
+acceptable operations locally. A publisher allowed to update status
+reads need not be allowed to change command execution. That distinction
+is the [access-control question](INFLUENCES.md#martín-abadi-who-speaks-and-with-what-authority)
+behind the design.
+
+For example, both `word:4` and `word:8` are unsigned 64-bit values in
+[`entry status`](../examples/status.shk). One is Unix time in seconds,
+the other a monotonic tick sample. Swapping them passes the VM type
+checker. A useful contract says which clock and epoch to use, how to
+compare samples across processes, and when to reject an unavailable
+sample. Two unrelated machine uptime counters are not a shared clock.
+A future schema generator could produce the bindings, but the service
+still has to obtain the right facts.
+
+## Replace a policy between requests
+
+Imagine revision 7 permits a reader and revision 8 withdraws that
+permission. A host should never combine the old slot mapping with the
+new code. Treat one installed revision as an immutable value containing
+the policy, bindings, and chosen evaluator.
+
+1. Verify the candidate and its scope off the request path. Validate the
+   bytecode and contract. If specializing locally, [check the result](BACKENDS.md#validate-each-translation)
+   before preparing it for use. The service can construct a callable
+   from validated operations locally. Authority to publish a policy
+   should not grant authority to run arbitrary Ruby or JavaScript.
+2. Publish the complete revision in one step. Each decision takes one
+   snapshot. Record the revision alongside the decision so that the
+   result can be attributed to the rule that ran.
+3. If activation fails, keep the previous revision only while local
+   freshness rules still permit it. Never authorize using a missing,
+   expired, or rejected policy. Persist enough revision information to
+   prevent a restart from silently accepting obsolete rules.
+4. On delivery, get the currently applicable revision and fresh facts
+   again. A cached response is not a cached authorization. Compare
+   [the retry example](TUTORIAL.md) and the [independent rule](../lean/Shikaku/Reference.lean).
+
+Local replacement cannot give every service simultaneous revocation.
+Define the acceptable delay. An operation requiring immediate revocation
+may need an authoritative check coordinated with the effect. A proof
+of the predicate cannot close the gap between a check and a later use.
+
+## A Ruby integration through Rack
+
+Suppose a router resolves `GET /jobs/42/status` to the operation
+`jobs.status.read`. A proposed `shikaku-ruby` package could offer
+[Rack middleware](https://rack.github.io/rack/main/SPEC_rdoc.html)
+that wraps the protected endpoint. It would obtain the authenticated
+subject, resolve the job and grant, sample the current facts, and call
+the installed policy. Call the endpoint only on an explicit allow.
+Report ordinary denial separately from missing facts or evaluator
+failure, even when all three withhold the response.
+
+The integration point matters:
+
+- **Before routing**, middleware can check facts already established by
+  earlier components. Do not assume the raw path names the operation
+  that the application will perform. Even [Rack::URLMap](https://rack.github.io/rack/main/Rack/URLMap.html)
+  can split a path between `SCRIPT_NAME` and `PATH_INFO`.
+- **After routing**, a Rails adapter can use
+  [controller middleware](https://api.rubyonrails.org/classes/ActionController/Metal.html#method-c-middleware)
+  on selected actions, or a
+  [controller callback](https://guides.rubyonrails.org/action_controller_overview.html#before-action)
+  if authentication happens there. Read the
+  [router's path parameters](https://guides.rubyonrails.org/action_controller_overview.html#query-parameters-request-parameters-and-path-parameters)
+  separately from query and body fields. Bind the operation to the
+  selected endpoint and use the same resolved resource for the effect.
+
+The name `jobs.status.read` selects the policy in this example. It is
+not a string operation inside Shikaku v0.1. The host maps the resource
+to an exact 16-byte job identifier under the agreed contract. If two
+routes reach the same protected action, both must go through the check.
+A worker that bypasses the web framework needs the same enforcement at
+its own point of use.
+
+## A first integration test
+
+Run the same policy in two services. Let one use the Rust VM and the
+other a downstream evaluator. Start with the [status vectors](../rust/tests/fixtures/status.txt).
+Then test facts and revisions as they change:
+
+| Event | Expected behavior |
+| --- | --- |
+| Two services use the same revision and snapshot | Both compute the same decision. |
+| Only the URL query names a different job | The router-selected job is still the one checked and used. |
+| A new policy requires a slot the worker cannot supply | Reject activation of that revision. |
+| A grant is revoked after admission | A fresh delivery check withholds the reply. |
+| The current revision expires during a publication outage | A stale allow cannot authorize another delivery. |
+
+The first row tests a backend. The other rows test the application
+around it. [Proofs of execution](PROVING.md) can carry evidence of a
+decision, but the recipient still has to decide whether the policy,
+inputs, and time are the ones it accepts.

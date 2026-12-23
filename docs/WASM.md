@@ -1,0 +1,196 @@
+# Generate a WebAssembly module
+
+From `lean/`, compile [the grant](../examples/grant.shk) once and
+specialize the resulting bytecode:
+
+```sh
+lake build
+lake env lean --run Main.lean compile ../examples/grant.shk ../grant.shkc
+lake env lean --run Main.lean wasm ../grant.shkc .lake/grant.wasm
+```
+
+The last command prints `allowed: 0 flags (0 i32), 3 words, 0 IDs`.
+The output file is a complete WebAssembly binary. Load it in a Wasm
+engine with no imports and call its only export, `allowed`. Its type
+in Wasm text notation is:
+
+```wat
+(type (func (param i64 i64 i64) (result i32)))
+```
+
+Pass start tick 10, lifetime 30 ticks, and current tick 39. Expect
+`1` (allow). At tick 40, expect `0` (deny). No Shikaku interpreter,
+Lean runtime, WASI, or linear memory is needed. The
+[Wasmi driver](../tests/wasm/src/main.rs) shows a running Rust host.
+
+The [file driver](../lean/Main.lean) accepts the same `.shkc` as
+`specialize`. Both commands check the full bytecode and the 1,024
+instruction budget before writing anything. An invalid program is
+an error, not a constant-deny module. Check the command's exit status:
+a failed conversion can leave an old file at the destination.
+
+## Calling convention
+
+Use the [input lengths](../lean/Shikaku/Codegen.lean) for the exact
+program being compiled. The CLI reports these lengths. Rust hosts
+with the same bytecode can read them from
+[`Program::requirements`](../rust/src/lib.rs). A table needs one past its largest loaded
+index, or zero if unused. For example, a load from `word:4` requires
+five arguments even without any loads from words 0 through 3.
+Unused gaps can be zero. Never substitute zero for a missing fact.
+
+Let F, W, and I be the required numbers of flags, words, and IDs.
+Pass these three groups in order, with the lowest index first in each:
+
+| Input | Wasm parameters | Mapping |
+| --- | --- | --- |
+| F flags | G = ceil(F / 32) values of type i32 | Flag i is bit i % 32 of parameter floor(i / 32), counting from the least significant bit. |
+| W words | W values of type i64 | Word i is parameter G + i. Preserve all 64 bits, including bit 63. |
+| I identifiers | 2 x I values of type i64 | ID i starts at parameter G + W + 2 x i. Read bytes 0 through 7, then 8 through 15, each as a little-endian integer. |
+
+[ShellGuard](../examples/status.shk) uses two flags, nine words, and
+four IDs. Bits 0 and 1 of the first parameter mean bound and revoked.
+The nine words occupy parameters 1 through 9. The job comparison reads
+parameters 10 through 13 and the window comparison reads 14 through 17.
+The caller must know this layout: the signature alone cannot distinguish
+the last word from the first half of an ID.
+
+Packing gives at most 8 + 256 + 512 = 776 parameters for any v0.1
+policy. One parameter per flag could require 1,024, exceeding the
+[WebAssembly JS API limit](https://webassembly.github.io/spec/js-api/#implementation-defined-limits)
+of 1,000. Only referenced flag bits affect the result. The host should
+set unused bits to zero and check the complete input shape before
+calling. Use the [VM](THREE-WAYS.md#embed-the-vm) if the budget or
+input availability can change at runtime. A host error or trap is
+not a policy result. Only an exact 1 authorizes the operation.
+
+## From a typed expression to bytes
+
+[Specialization](../lean/Shikaku/Specialize.lean) runs the stack
+manipulation ahead of time. For the grant, it recovers
+`.within (.word 0) (.word 1) (.word 2)`. The [backend](../lean/Shikaku/Wasm.lean)
+translates this expression to the following function body:
+
+```wat
+local.get 0
+local.get 2
+i64.le_u
+local.get 2
+local.get 0
+i64.sub
+local.get 1
+i64.lt_u
+i32.and
+```
+
+The first comparison leaves `start <= now` on the stack. Above it,
+compute `now - start < lifetime` using unsigned comparison. Before the
+start, subtraction can wrap: with start at the maximum word and now at
+zero, the computed age is one. The lower bound is false, so the final
+AND still denies. After the start, the age fits even if the endpoint
+does not. [`Wasm.within_eq`](../lean/Shikaku/Wasm.lean) proves this
+identity on all machine words using [`validAt64_eq`](../lean/Shikaku/Time.lean).
+
+The encoder writes the type, function, export, and code sections of a
+[Core 1 binary](https://www.w3.org/TR/wasm-core-1/#binary-format).
+It uses unsigned LEB128 for counts and indices, but signed LEB128 for
+constants. For example, the byte `40` denotes index 64 but constant
+-64. Positive constant 64 needs `c0 00`. No instruction calls out,
+branches, reads memory, or mutates state.
+
+## Check the binaries
+
+After building and compiling the grant above, run from `lean/`:
+
+```sh
+lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
+mkdir -p .lake/wasm
+cp ../grant.shkc ../status.shkc .lake/wasm/
+lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
+lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
+lake env lean -DwarningAsError=true --run CheckWasm.lean
+cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
+```
+
+[CheckWasm.lean](../lean/CheckWasm.lean) adds a constant policy,
+a sparse policy with the maximum signature, and a chain of 1,023
+negations. The test-only Rust crate instantiates all five modules
+with Wasmi and compares each answer with the independent Rust VM.
+The [status vectors](../rust/tests/fixtures/status.txt) also carry
+answers from [the reference policy](../lean/Shikaku/Reference.lean).
+These tests exercise generated files. They do not prove equivalence.
+
+## How to prove the result
+
+For every byte string `b` and budget `n` such that
+`specialize b n = some p`, the goal is that the generated bytes
+decode, validate, and instantiate without imports. On a complete
+snapshot of matching facts `f` and sufficient engine resources,
+invoking `allowed` must terminate without a trap, leave the store
+unchanged, and return exactly one i32, 0 or 1. If its value is `r`,
+then `execute f b n = some (r == 1)`. Proving only that a successful
+call returns the right result would let a module that always traps pass.
+
+1. **Relate arguments to facts.** For each load, prove its index is
+   covered by `inputs p`. Restrict the corresponding Lean natural numbers
+   to the u64 range. Prove extraction of each packed bit, unsigned
+   interpretation of each word, and equality of two halves exactly when
+   the original 16 bytes agree. No condition is needed on unused slots.
+2. **Prove instruction selection.** Follow [`emit_correct`](../lean/Shikaku/Compiler.lean).
+   Induct on the typed tree with an arbitrary stack prefix and remaining
+   instruction suffix. Show that a word operand produces the specified
+   i64 and an ID denotes its two parameter indices. A flag sequence
+   preserves the prefix and pushes its evaluation as a canonical i32.
+   Use `within_eq` for the eager age check. Establish typing and a step
+   bound as well as equality; the Wasm count differs from the VM count.
+3. **Check the module and bytes.** Prove that decoding the encoder
+   recovers the intended instructions, parameter types, export, and
+   section boundaries. Bound the integer encodings and their lengths;
+   require complete consumption. Relate the decoder on this fragment
+   to the binary grammar. A round trip with a decoder that shares an
+   encoder mistake would be insufficient. Prove instantiation and
+   invocation of the sole function implement the stack lemma.
+4. **Compose.** [`specialize_correct`](../lean/Shikaku/Specialize.lean)
+   already relates `p.eval f` to bytecode execution. For successful
+   source compilation, use [`compileSource_correct`](../lean/Shikaku/Frontend.lean)
+   to reach the parsed tree. For the fixed status policy,
+   [`Status.specialized_iff`](../lean/Shikaku/Status.lean) connects
+   the result at budget 34 to the independent authorization rule.
+   For the CLI's budget of 1,024, show that both budgets recover the
+   same tree by reducing the two calls on the pinned bytes. Neither path
+   verifies the host's binding of facts, the engine, or the parser's
+   interpretation of the author's intent.
+
+### Which Lean library?
+
+Start with a separate proof package. The compiler needs only the
+standard library and the small instruction vocabulary above.
+
+- [PLUM's lean-wasm](https://github.com/plum-umd/lean-wasm/tree/292f16a0e775f4cc1090315d3d3b71b974c54cff)
+  has a binary decoder, a validator with a success-soundness theorem,
+  and a small-step semantics. First prove validation of the actual grant
+  and status bytes. Next prove the grant's execution on **symbolic**
+  inputs, then generalize the instruction lemmas. A sound stepper alone
+  does not guarantee that a run finishes or reaches the intended result.
+  Its decoder and transcription of the specification need separate review.
+- [Talos](https://github.com/cajal-technologies/talos) offers an alternative
+  based on weakest preconditions. Start from the desired result and
+  work backwards through the instructions. Compare proof effort on the
+  same grant before adopting a dependency.
+- [The intrinsically typed interpreter](https://github.com/aionescu/lean-wasm)
+  illustrates how to express instruction typing in Lean types.
+  [T-Brick's project](https://github.com/T-Brick/lean-wasm) and
+  [Wasm.lean](https://github.com/argumentcomputer/Wasm.lean) provide
+  useful binary-format comparisons. [Lean VIR](https://github.com/leanprover/lean-vir)
+  solves a different problem: running Lean code through its IR
+  interpreter in Wasm. Here the policy itself is the Wasm function.
+
+## Future work: proving one execution
+
+The proof plan above asks whether the compiler preserves the decision
+for every input. A [zkVM receipt](PROVING.md) answers a different
+question: did a particular program produce this public result? We can
+try that experiment with generated Rust, without running Wasm in a zkVM.
+For a host that wants a native function, see the
+[downstream backend proposal](BACKENDS.md). It describes how to check
+one generated artifact at a time.

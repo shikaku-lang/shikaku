@@ -145,6 +145,17 @@ Lean proves the transformation to a typed expression. The Rust printer
 is outside that proof. [Check the actual Rust](AUDIT.md#check-the-generated-rust)
 against the interpreter for the fixed status program with Kani.
 
+The [WebAssembly backend](WASM.md) uses the same typed expression.
+It already has the properties we need in an intermediate representation:
+calls have been expanded, operand types are known, and input references
+are slots. [Codegen.lean](../lean/Shikaku/Codegen.lean) computes the
+required table lengths for both backends. Rust names temporary
+values; Wasm uses the operand stack. A second common instruction language
+would add a translation to prove without simplifying either task.
+For a generator outside this repository, the proposed
+[interchange format](BACKENDS.md#where-to-split-the-repositories) is
+the bytecode itself.
+
 ## ShellGuard bindings
 
 The independent [reference](../lean/Shikaku/Reference.lean) models a restricted
@@ -193,6 +204,7 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
+| Wasm's eager age check agrees with the exact interval | [`Wasm.within_eq`](../lean/Shikaku/Wasm.lean) for machine words; [execution tests](WASM.md#check-the-binaries) cover actual modules |
 | The generated Rust predicate agrees with the Rust VM on every input to the fixed status program | [Kani harness](../rust/tests/status.rs) and [instructions](AUDIT.md#check-the-generated-rust) |
 | The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
 | Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |

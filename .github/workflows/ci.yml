@@ -42,7 +42,7 @@ jobs:
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
-            Shikaku.Surface.conjoin_iff \
+            Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
             Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
             Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
             Shikaku.Status.refines Shikaku.Status.noninterference \
@@ -58,6 +58,14 @@ jobs:
         run: |
           lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
           cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+      - name: Compare standalone Wasm modules with the Rust VM
+        run: |
+          mkdir -p .lake/wasm
+          cp ../grant.shkc ../status.shkc .lake/wasm/
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
+          lake env lean -DwarningAsError=true --run CheckWasm.lean
+          cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
       - name: Run the emitted bytes in Rust
         working-directory: rust
         run: |
@@ -82,6 +90,11 @@ jobs:
       - name: Check formatting and lints
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Check the isolated Wasm test driver
+        working-directory: tests/wasm
+        run: |
           cargo +stable fmt --all --check
           cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Test the interpreter and shared fixtures

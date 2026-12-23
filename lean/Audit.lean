@@ -29,6 +29,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Surface.conjoin_iff
 #check Shikaku.validation_iff
 #check Shikaku.specialize_correct
+#check Shikaku.Wasm.within_eq
 
 -- Apply the general results to particular programs. The last statements
 -- move from a single decision to the packets visible over many requests.
@@ -48,6 +49,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Surface.conjoin_iff
 #print axioms Shikaku.validation_iff
 #print axioms Shikaku.specialize_correct
+#print axioms Shikaku.Wasm.within_eq
 #print axioms Shikaku.Status.specialized
 #print axioms Shikaku.Status.specialized_iff
 #print axioms Shikaku.Grant.decision_iff
