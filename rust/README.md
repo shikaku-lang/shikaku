@@ -60,6 +60,13 @@ explains why the VM can check the grant's age even if its expiration
 would overflow. See [`Program::evaluate`](https://docs.rs/shikaku/latest/shikaku/struct.Program.html#method.evaluate)
 for the distinction between missing inputs and a denial.
 
+## Calling from C
+
+Enable `ffi` for the allocation-free C interface. Add `std` for a
+standalone host library. See the [C guide](https://github.com/shikaku-lang/shikaku/blob/main/rust/FFI.md)
+and [generated header](https://github.com/shikaku-lang/shikaku/blob/main/rust/include/shikaku.h).
+Only the FFI module permits unsafe code, and only with `ffi` enabled.
+
 ## Compiling policies
 
 The Lean compiler, wire specification, and proof audit guide live in the

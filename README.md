@@ -64,6 +64,7 @@ and use the same bytes in each workflow.
 | Build a fixed policy into an application | [Generate and call a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) |
 | Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
+| Evaluate bytecode from C, C++, or another language with a C ABI | [Build the optional C interface](rust/FFI.md) |
 
 The host chooses a policy, supplies fresh facts, and acts on the result.
 None of these execution paths needs Lean at runtime.

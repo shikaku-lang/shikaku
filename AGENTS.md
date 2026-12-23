@@ -12,8 +12,10 @@ The host owns trust decisions and effects.
   `lean/Shikaku.lean` directly or transitively so the axiom audit sees them.
   Use the pinned toolchain and standard library.
 - Keep the Rust interpreter in `rust/`. Preserve Rust 1.85, `no_std`, and
-  the fixed stack. Avoid unsafe code, allocation, and dependencies in the
-  library. Keep file handling and argument parsing in the host examples.
+  the fixed stack. Keep the library allocation-free and dependency-free.
+  Forbid unsafe code without `ffi`. With it, deny unsafe code except in
+  [the C interface](rust/src/ffi.rs). Keep `std` independent of `ffi`.
+  Keep file handling and argument parsing in the host examples.
 - Review changes to source typing, opcodes, wire bytes, costs, and stack
   limits together. Version incompatible changes. Check both interpreters,
   examples, and fixtures. Explain the invariant above each nontrivial
@@ -135,6 +137,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
 ```
+
+For C interface changes, follow [the ABI checks](rust/FFI.md#check-the-interface).
+Regenerate the header with pinned cbindgen, review its diff, and test
+the linked C callers. Keep pointer preconditions in the generated header.
 
 For changes to specialization, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)
 against the checked status bytes. Regenerate the Rust fixture with

@@ -9,5 +9,12 @@ license = "MIT OR Apache-2.0"
 categories = ["no-std", "authentication"]
 keywords = ["authorization", "policy", "interpreter"]
 
+[features]
+ffi = []
+std = []
+
+[package.metadata.docs.rs]
+features = ["ffi"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
