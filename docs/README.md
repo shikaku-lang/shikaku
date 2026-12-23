@@ -95,6 +95,8 @@ The following proposals explore extensions to the language:
 
 - [Parameterized data and predicates](TYPES.md#proposal-parameterized-data-and-predicates)
   considers a shared schema language for Proofbuf and Shikaku.
+  The [generics proposal](GENERICS.md) shows why a lease on a job
+  and a lease on a window can have identical bytes but different types.
 - [Modes](MODES.md) works through two ways to run one credential rule:
   checking a macaroon and issuing one.
 
