@@ -272,8 +272,12 @@ struct Stack {
 
 impl Stack {
     fn push(&mut self, value: Value) -> Result<(), Error> {
+        // A successful lookup implies len < 32. Check the increment
+        // explicitly too, so overflow has no panic path even before
+        // the compiler establishes that implication.
+        let next = self.len.checked_add(1).ok_or(Error::StackOverflow)?;
         *self.slots.get_mut(self.len).ok_or(Error::StackOverflow)? = value;
-        self.len += 1;
+        self.len = next;
         Ok(())
     }
 
@@ -366,76 +370,86 @@ fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
 
     while let Some((&[op, arg], rest)) = code.split_first_chunk::<2>() {
         code = rest;
-
-        // The first five opcodes introduce leaves of the expression.
-        // A load interprets arg as a table index. A literal uses it as
-        // the value itself, so only 0 and 1 encode Boolean literals.
-        let value = match (op, arg) {
-            (0, 0 | 1) => Value::Flag(arg == 1),
-            (1, i) => Value::Flag(inputs.flag(i)?),
-            (2, i) => Value::Word(inputs.word(i)?),
-            (3, i) => Value::Id(inputs.id(i)?),
-            (4, n) => Value::Word(u64::from(n)),
-
-            // Both subexpressions have already run. Pop both flags
-            // before applying Rust's short-circuiting operators.
-            (5, 0) => Value::Flag(!stack.flag()?),
-            (6 | 7, 0) => {
-                let rhs = stack.flag()?;
-                let lhs = stack.flag()?;
-                Value::Flag(if op == 6 { lhs && rhs } else { lhs || rhs })
-            }
-
-            // The compiler emits left, right, operator. Reading the top
-            // first therefore gives the right operand. Reversing them
-            // would preserve equality but invert an order comparison.
-            (8 | 10 | 11, 0) => {
-                let rhs = stack.word()?;
-                let lhs = stack.word()?;
-                Value::Flag(match op {
-                    8 => lhs == rhs,
-                    10 => lhs < rhs,
-                    _ => lhs <= rhs,
-                })
-            }
-
-            // IDs have equality alone. Keep them opaque even if their
-            // bytes happen to represent an integer on this host.
-            (9, 0) => {
-                let (Value::Id(rhs), Value::Id(lhs)) = (stack.pop()?, stack.pop()?) else {
-                    return Err(Error::TypeMismatch);
-                };
-                Value::Flag(lhs == rhs)
-            }
-
-            (12, 0) => {
-                // The top of the stack is the last argument of within.
-                // All three quantities use the same tick unit.
-                let now = stack.word()?;
-                let width = stack.word()?;
-                let start = stack.word()?;
-
-                // We want start <= now < start + width. Before the start,
-                // checked_sub returns None. Otherwise subtract start from
-                // both sides of now < start + width to get age < width.
-                // The age fits even if the endpoint exceeds u64::MAX.
-                // See validAt64_eq in lean/Shikaku/Time.lean for the
-                // corresponding Lean law.
-                Value::Flag(now.checked_sub(start).is_some_and(|age| age < width))
-            }
-
-            // Distinguish a known opcode with a noncanonical operand
-            // from an instruction outside this version of the format.
-            (0..=12, _) => return Err(Error::InvalidOperand),
-            _ => return Err(Error::UnknownOpcode),
-        };
-
-        // Each instruction pops zero or more values and pushes exactly
-        // one. A new peak can occur only after this push.
-        stack.push(value)?;
-        inputs.pushed(stack.len);
+        step(&mut stack, inputs, op, arg)?;
     }
 
+    finish(stack)
+}
+
+// Separate one transition from the loop so that Kani can start with
+// arbitrary live values, without generating an instruction prefix.
+fn step(stack: &mut Stack, inputs: &mut impl Inputs, op: u8, arg: u8) -> Result<(), Error> {
+    // The first five opcodes introduce leaves of the expression.
+    // A load interprets arg as a table index. A literal uses it as
+    // the value itself, so only 0 and 1 encode Boolean literals.
+    let value = match (op, arg) {
+        (0, 0 | 1) => Value::Flag(arg == 1),
+        (1, i) => Value::Flag(inputs.flag(i)?),
+        (2, i) => Value::Word(inputs.word(i)?),
+        (3, i) => Value::Id(inputs.id(i)?),
+        (4, n) => Value::Word(u64::from(n)),
+
+        // Both subexpressions have already run. Pop both flags
+        // before applying Rust's short-circuiting operators.
+        (5, 0) => Value::Flag(!stack.flag()?),
+        (6 | 7, 0) => {
+            let rhs = stack.flag()?;
+            let lhs = stack.flag()?;
+            Value::Flag(if op == 6 { lhs && rhs } else { lhs || rhs })
+        }
+
+        // The compiler emits left, right, operator. Reading the top
+        // first therefore gives the right operand. Reversing them
+        // would preserve equality but invert an order comparison.
+        (8 | 10 | 11, 0) => {
+            let rhs = stack.word()?;
+            let lhs = stack.word()?;
+            Value::Flag(match op {
+                8 => lhs == rhs,
+                10 => lhs < rhs,
+                _ => lhs <= rhs,
+            })
+        }
+
+        // IDs have equality alone. Keep them opaque even if their
+        // bytes happen to represent an integer on this host.
+        (9, 0) => {
+            let (Value::Id(rhs), Value::Id(lhs)) = (stack.pop()?, stack.pop()?) else {
+                return Err(Error::TypeMismatch);
+            };
+            Value::Flag(lhs == rhs)
+        }
+
+        (12, 0) => {
+            // The top of the stack is the last argument of within.
+            // All three quantities use the same tick unit.
+            let now = stack.word()?;
+            let width = stack.word()?;
+            let start = stack.word()?;
+
+            // We want start <= now < start + width. Before the start,
+            // checked_sub returns None. Otherwise subtract start from
+            // both sides of now < start + width to get age < width.
+            // The age fits even if the endpoint exceeds u64::MAX.
+            // See validAt64_eq in lean/Shikaku/Time.lean for the
+            // corresponding Lean law.
+            Value::Flag(now.checked_sub(start).is_some_and(|age| age < width))
+        }
+
+        // Distinguish a known opcode with a noncanonical operand
+        // from an instruction outside this version of the format.
+        (0..=12, _) => return Err(Error::InvalidOperand),
+        _ => return Err(Error::UnknownOpcode),
+    };
+
+    // Each instruction pops zero or more values and pushes exactly
+    // one. A new peak can occur only after this push.
+    stack.push(value)?;
+    inputs.pushed(stack.len);
+    Ok(())
+}
+
+fn finish(mut stack: Stack) -> Result<bool, Error> {
     // A lone word has the right depth but the wrong result type. Check
     // the depth first so an extra value cannot hide below a valid flag.
     if stack.len != 1 {
@@ -443,3 +457,6 @@ fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
     }
     stack.flag()
 }
+
+#[cfg(kani)]
+mod proofs;
