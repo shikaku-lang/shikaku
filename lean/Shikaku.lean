@@ -1,6 +1,7 @@
 import Shikaku.Caveat
 import Shikaku.Frontend
 import Shikaku.Grant
+import Shikaku.Lease
 import Shikaku.Rust
 import Shikaku.Status
 import Shikaku.Validation
@@ -11,7 +12,7 @@ import Shikaku.Wasm
 
 `import Shikaku` brings both the executable definitions and the theorems
 about them into scope. Try the commands in [Reading Lean](../docs/LEAN.md).
-The names below give three ways to explore the same program.
+The names below give several ways to explore the language.
 
 * Start with an answer you can compute. [Time](Shikaku/Time.lean) defines
   `validAt64`. [Grant](Shikaku/Grant.lean) ties the corresponding interval
@@ -23,6 +24,9 @@ The names below give three ways to explore the same program.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
+* Start with a type. [Inference](Shikaku/Surface/Infer.lean) checks
+  that two leases agree on a resource type. [Lease](Shikaku/Lease.lean)
+  shows why only their deadlines need to reach the VM.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.

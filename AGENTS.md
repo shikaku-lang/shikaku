@@ -26,6 +26,9 @@ The host owns trust decisions and effects.
 - Check [the caveat](examples/caveat.shk) against `CaveatExample.bytes`
   and the [Rust host test](rust/tests/caveat.rs). Selector positions
   come from `entry`, never declaration order or wire tags.
+- Compare [the generic lease](examples/lease.shk) with `Lease.program`
+  and the [Rust test](rust/tests/lease.rs). Keep Proofbuf dependencies
+  in [the separate schema experiment](tests/proofbuf/).
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -120,6 +123,7 @@ lake env lean -DwarningAsError=true Audit.lean
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
@@ -141,6 +145,16 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
 SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
+SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
+```
+
+For the [Proofbuf examples](docs/GENERICS.md#proofbuf-substitute-before-choosing-a-wire-type),
+run the following checks from `tests/proofbuf/`:
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
 For C interface changes, follow [the ABI checks](rust/FFI.md#check-the-interface).

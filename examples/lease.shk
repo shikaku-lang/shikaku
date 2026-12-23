@@ -1,0 +1,23 @@
+struct JobId(id);
+struct WindowId(id);
+struct Timestamp(u64);
+
+struct Lease<T> {
+    resource: T,
+    until: Timestamp,
+}
+
+predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
+    require a.until <= b.until;
+}
+
+predicate check(x: Lease<JobId>, y: Lease<JobId>) {
+    require expires_no_later(x, y);
+}
+
+entry check {
+    x.resource = id:3;
+    x.until = word:0;
+    y.resource = id:4;
+    y.until = word:1;
+}

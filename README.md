@@ -61,6 +61,19 @@ predicate satisfied(c: Caveat, r: Request) {
 The compiler checks that each [enum variant](docs/ENUMS.md) appears
 exactly once. Only the `ExpiresAt` arm can use `deadline`.
 
+In [the lease policy](examples/lease.shk), one predicate works for
+any resource type:
+
+```rust
+predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
+    require a.until <= b.until;
+}
+```
+
+Using the same [type parameter](docs/GENERICS.md) twice rules out
+comparing a job lease with a window lease. The VM reads just the two
+deadlines. It never loads the resource IDs.
+
 **New to logic languages?** [Follow one lost reply](docs/TUTORIAL.md)
 from a Rust truth table to the four instructions that check a grant's
 lifetime. You'll also see why a retry can get a different answer from
@@ -149,6 +162,8 @@ also compares reader-visible reply bytes across different private histories.
 Lean proves that combining the typed requirements gives their conjunction.
 For a valid selector, the [lowered match](lean/Shikaku/Surface/Selector.lean)
 returns the selected arm's answer even though the VM evaluates all arms.
+For a generic call, [successful inference](lean/Shikaku/Surface/Infer.lean)
+binds every type parameter and reconstructs the caller's argument types.
 Parsing, name resolution, and the Rust implementation are tested against
 the model. They have no general equivalence proof. This prototype has no
 cryptographic operations, credential issuer, or policy I/O.

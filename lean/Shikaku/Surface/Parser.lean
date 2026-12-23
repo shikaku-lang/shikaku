@@ -1,4 +1,5 @@
 import Std
+import Shikaku.Surface.TypeExpr
 
 /-!
 # Reading a named policy
@@ -16,7 +17,12 @@ Consider two lines from [status.shk](../../../examples/status.shk).
 The second line occurs inside `matches`. How can `q` refer to `request`
 when the caller appears before the declaration of `matches`? We save the
 call and comparison as data. Once `readModule` has seen the whole file,
-[`bind` and `resolve`](../Surface.lean) can put the two lines together.
+the [frontend](../Surface.lean) can put the two lines together.
+
+In [the lease example](../../../examples/lease.shk), `Lease<T>` refers
+to the enclosing predicate's parameter `T`. We know that binding as
+soon as we read the predicate header. We keep `Lease` as a named type
+application for later resolution, even if its declaration comes first.
 
 Follow the [named grammar](../../../docs/GRAMMAR.md#named-policies) from
 `declarations` down to `condition`. A call takes only parameter names.
@@ -29,12 +35,19 @@ set_option autoImplicit false
 
 namespace Shikaku.Surface
 
-/-- A field path such as `("q", "job")`. An empty field marks a bare
-payload binder such as `("t", "")`: a declared field name is never empty. -/
+/-- A path keeps its root separate so a call can rename `x` without
+changing `resource.id`. Dots never occur inside a name, so joining the
+remaining components is unambiguous. A bare binder has an empty suffix. -/
 abbrev Path := String × String
 
 /-- A field or parameter name and its declared type. -/
-abbrev Named := String × String
+abbrev Named := String × TypeExpr
+
+/-- The order of the type parameters fixes how concrete arguments
+substitute into the fields, including fields of nested record types. -/
+structure Record where
+  typeParams : List String
+  fields : List Named
 
 /-- The alternatives in a simple requirement or a match arm.
 `compare` still carries the spelling `"=="`. Only the type checker
@@ -71,6 +84,7 @@ structure Clause where
 /-- Parameter order determines argument binding. Requirement order
 determines the order in which the compiler will emit the checks. -/
 structure Predicate where
+  typeParams : List String
   params : List Named
   body : List Clause
 
@@ -78,8 +92,8 @@ structure Predicate where
 and its assignments from field paths to table names and slot numbers.
 Names can still be unresolved, and two paths might claim the same slot. -/
 structure Module where
-  scalars : List Named := []
-  records : List (String × List Named) := []
+  scalars : List (String × String) := []
+  records : List (String × Record) := []
   enums : List (String × List (String × Option String)) := []
   predicates : List (String × Predicate) := []
   entry : String := ""
@@ -133,7 +147,9 @@ private def lex (source : String) : Except String (List Token) := do
             (c == '>' && prev.text == "=") || (c == ':' && prev.text == ":") then
           out := out.pop.push ⟨prev.text.push c, prev.offset⟩
           continue
-    unless "{}[](),.;:!=</".toList.contains c do
+    -- Adjacent '>' tokens close successive applications, as in
+    -- Lease<Lease<JobId>>. Only '=>' combines them with another token.
+    unless "{}[](),.;:!=<>/".toList.contains c do
       throw s!"byte {pos}: unexpected character"
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
@@ -170,14 +186,21 @@ private def name : P String := do
   return t.text
 
 private def afterRoot (root : String) : P Path := do
-  if ← accept "." then return (root, ← name)
-  return (root, "")
+  -- One projection per enclosing record suffices to reach a leaf.
+  -- The parameter itself does not count as a projection.
+  let mut parts := []
+  for _ in [:32] do
+    unless ← accept "." do break
+    parts := (← name) :: parts
+  if (← peek).text == "." then throw "field path exceeds 32 projections"
+  return (root, String.intercalate "." parts.reverse)
 
 private def path : P Path := do afterRoot (← name)
 
 /-- Comma-separated lists allow one trailing comma. The delimiter belongs
 to this parser so no caller can accidentally accept a prefix of a list. -/
-private def separated {α : Type} (stop : String) (item : P α) : P (List α) := do
+private def separated {α : Type} (stop : String) (item : P α)
+    (limit : Option Nat := none) : P (List α) := do
   let mut xs := []
 
   -- The loop ranges over a snapshot. The actual cursor lives in P.
@@ -186,16 +209,45 @@ private def separated {α : Type} (stop : String) (item : P α) : P (List α) :=
   for _ in ← get do
     -- A delimiter here closes an empty list or follows a trailing comma.
     if ← accept stop then return xs.reverse
+    -- Check before parsing a possible subtree. At the limit, a trailing
+    -- comma is still legal because the delimiter test came first.
+    if let some n := limit then
+      if xs.length == n then throw s!"at most {n} type parameters or arguments"
     xs := (← item) :: xs
     if ← accept stop then return xs.reverse
     expect ","
   throw s!"expected '{stop}'"
 
-private def names (stop : String) : P (List Named) := do
+/-- Declarations and applications agree on the shape of their lists:
+omit the brackets for arity zero, otherwise supply at least one item. -/
+private def angles {α : Type} (item : P α) : P (List α) := do
+  unless ← accept "<" do return []
+  let xs ← separated ">" item (some 32)
+  if xs.isEmpty then throw "empty type parameter or argument list"
+  return xs
+
+private def typeParameters : P (List String) := do
+  let params ← angles name
+  unless params.Nodup do throw "duplicate type parameter"
+  return params
+
+/-- Each recursive call consumes one level of the type depth budget.
+A parameter denotes a complete type, so only a declared constructor
+can take arguments. Its declaration may occur later in the file. -/
+private def readType (params : List String) : Nat → P TypeExpr
+  | 0 => throw "type expression exceeds 32 levels"
+  | depth + 1 => do
+    let key ← name
+    if params.contains key then
+      if (← peek).text == "<" then throw s!"cannot apply type parameter '{key}'"
+      return .var key
+    return .app key (← angles (readType params depth))
+
+private def names (stop : String) (typeParams : List String) : P (List Named) := do
   let xs ← separated stop do
     let key ← name
     expect ":"
-    return (key, ← name)
+    return (key, ← readType typeParams 32)
   if xs.isEmpty then throw "empty field or parameter list"
   let mut seen : Std.HashSet String := {}
   for (key, _) in xs do
@@ -283,14 +335,15 @@ private def requirement (negated : Bool) : P Requirement := do
   return .test (← simple negated)
 
 private def predicate : P Predicate := do
+  let typeParams ← typeParameters
   expect "("
-  let params ← names ")"
+  let params ← names ")" typeParams
   expect "{"
   let mut body := []
   for _ in ← get do
     if ← accept "}" then
       if body.isEmpty then throw "predicate needs at least one requirement"
-      return ⟨params, body.reverse⟩
+      return ⟨typeParams, params, body.reverse⟩
     let pos := (← peek).offset
     expect "require"
     let negated ← accept "!"
@@ -357,8 +410,10 @@ private def declarations : P Module := do
           throw s!"byte {t.offset}: expected u64 or id"
         m := { m with scalars := (key, base) :: m.scalars }
       else
+        let typeParams ← typeParameters
         expect "{"
-        m := { m with records := (key, ← names "}") :: m.records }
+        let fields ← names "}" typeParams
+        m := { m with records := (key, ⟨typeParams, fields⟩) :: m.records }
     | "enum" => m := { m with enums := (key, ← variants) :: m.enums }
     | "predicate" =>
       if m.predicates.length ≥ 32 then throw "at most 32 predicates"

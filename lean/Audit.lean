@@ -27,6 +27,14 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
+#check Shikaku.Surface.TypeExpr.subst_comp
+#check Shikaku.Surface.TypeExpr.substWeight_eq
+#check Shikaku.Surface.TypeExpr.substDepth_eq
+#check Shikaku.Surface.Record.project_subst
+#check Shikaku.Surface.infer_sound
+#check Shikaku.Surface.infer_determined
+#check Shikaku.Lease.assembled
+#check Shikaku.Lease.checked
 #check Shikaku.Surface.checkCoverage_iff
 #check Shikaku.Surface.select_correct
 #check Shikaku.Surface.select_padding
@@ -53,6 +61,14 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
+#print axioms Shikaku.Surface.TypeExpr.subst_comp
+#print axioms Shikaku.Surface.TypeExpr.substWeight_eq
+#print axioms Shikaku.Surface.TypeExpr.substDepth_eq
+#print axioms Shikaku.Surface.Record.project_subst
+#print axioms Shikaku.Surface.infer_sound
+#print axioms Shikaku.Surface.infer_determined
+#print axioms Shikaku.Lease.assembled
+#print axioms Shikaku.Lease.checked
 #print axioms Shikaku.Surface.checkCoverage_iff
 #print axioms Shikaku.Surface.select_correct
 #print axioms Shikaku.Surface.select_padding

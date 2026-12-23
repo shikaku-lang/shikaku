@@ -1,5 +1,6 @@
 .lake/
 /rust/target/
 /tests/wasm/target/
+/tests/proofbuf/target/
 *.shkc
 *.wasm

@@ -1,0 +1,8 @@
+[package]
+name = "shikaku-proofbuf-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+proofbuf = { version = "=0.0.1", default-features = false, features = ["proofbuf_derive", "sha2"] }

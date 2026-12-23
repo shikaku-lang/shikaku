@@ -11,8 +11,8 @@ execution produces a Boolean. A malformed program, a missing input, and
 an insufficient budget are errors, distinct from a false result.
 
 The [grammar](GRAMMAR.md) specifies what the compiler accepts. This
-guide follows one check from source to bytes. The final section on
-[generics](#proposal-parameterized-data-and-predicates) is a proposal.
+guide follows one check from source to bytes. For a type error the VM
+cannot see even in principle, try [two leases](#parameterized-data-and-predicates).
 See [matching an enum](#matching-an-enum) for a value that carries
 one of several alternatives, each with its own data.
 
@@ -89,12 +89,13 @@ Neither converts implicitly to `id`. A named scalar wraps only `u64` or
 `id`, never another wrapper. It has no constructor at runtime and does
 not validate the origin or contents of the supplied bytes.
 
-A record is a named product of scalar fields. An enum is a named sum of
-variants. Each variant carries either no data or a single scalar. Both
-describe host inputs. Neither can contain another record or enum in v0.1.
-Two declarations with different names give distinct argument types even
-when their layouts agree. There are no type parameters, implicit casts,
-or user-defined subtyping rules.
+A record is a named product. Its fields may be scalars, other records,
+or type parameters. Once all arguments are supplied, the leaves are
+scalars. An enum is a named sum of variants, each carrying either no
+data or one scalar. Enums can be whole predicate parameters, but cannot
+appear in fields or type arguments. Distinct declarations or different
+type arguments give distinct types even when their layouts agree.
+There are no implicit casts or user-defined subtyping rules.
 
 The Lean model uses natural numbers to state word properties without
 overflow. Every host word embeds in this model. In particular, the upper
@@ -104,9 +105,10 @@ for why the host can use a guarded subtraction instead.
 ## How the frontend checks a predicate
 
 The [parser](../lean/Shikaku/Surface/Parser.lean) collects declarations
-before the [resolver](../lean/Shikaku/Surface.lean) checks the entry.
-Forward references are allowed. The resolver needs four kinds of
-information. For the example above:
+before the [schema checker](../lean/Shikaku/Surface/Schema.lean) resolves
+type names, checks calls and field paths, and enumerates the entry's
+scalar leaves. Forward references are allowed. The [frontend](../lean/Shikaku/Surface.lean)
+combines four kinds of information for the example above:
 
 | Information | Example |
 | --- | --- |
@@ -206,7 +208,7 @@ error. [The enum guide](ENUMS.md) works through the distinction.
 
 ## Calls, layout, and erasure
 
-An entry assigns distinct slots to record fields, enum selectors, and
+An entry assigns distinct slots to scalar leaves, enum selectors, and
 each variant payload. A slot is a table and an index from 0 through 255.
 The tables are disjoint, so `word:0` and `id:0` can coexist. The job example binds
 `id:2` even though no instruction reads it. The resulting Rust program
@@ -262,77 +264,83 @@ implements this guide. [Check.lean](../lean/Check.lean) tests binding,
 rejection, and agreement with the independently specified status bytes.
 See the [audit guide](AUDIT.md) for the exact proof boundaries.
 
-## Proposal: parameterized data and predicates
+## Parameterized data and predicates
 
-For a worked example, see [Generics and parametric polymorphism](GENERICS.md).
-It follows a lease through type checking, Shikaku bytecode generation,
-and Proofbuf encoding, and proves a substitution rule in Lean.
-
-**The following examples are not accepted by v0.1.** Two additions would
-let a schema language share declarations with an authorization language.
-They can be designed independently.
+The [lease example](../examples/lease.shk) compares two deadlines.
+Why should it matter what the resources are if the VM never reads them?
 
 ### Parameterized data
 
-A generic record describes a family of types. A type parameter stands
-for a complete type. For example, given a type `Signature`:
-
-```text
-struct Signed<T> {
-    payload: T,
-    signature: Signature,
+```rust
+struct Lease<T> {
+    resource: T,
+    until: Timestamp,
 }
 ```
 
-`Signed` takes one type argument. In the language of kinds, its shape
-is `Type -> Type`, whereas `Signed<Grant>` has kind `Type`. A field
-could have type `Signed<Grant>` but not bare `Signed`. Even if two
-payload types have the same layout, their instantiations remain
-distinct. Parsing a `Signed<Grant>` would establish its structure,
-not authenticate it.
+`Lease` takes one type argument. In the language of kinds, its shape
+is `Type -> Type`, whereas `Lease<JobId>` has kind `Type`. A field
+can have type `Lease<JobId>` but not bare `Lease`. Substituting `JobId`
+for `T` makes `resource` an identifier. Substituting a record `Job`
+with an `id` field instead gives the deeper path `x.resource.id`.
+Only a scalar leaf gets a slot.
 
-A data-only subset for Proofbuf could use the same declarations. It
-would still need explicit wire rules for field numbers, bounds,
-critical fields, and the representation covered by a signature.
-Those rules belong to the schema, not the VM's input table indices.
-The reader must recognize the complete document before exposing a
-value to policy. The writer must preserve what the reader authenticates.
-
-For a first implementation, require acyclic declaration dependencies,
-fully applied constructors, and a bound on expanded size. Merely
-rejecting repeated concrete instances would miss this infinite family:
+The compiler checks every record declaration for cycles before
+expanding fields. Rejecting only repeated concrete types would miss
+this invalid declaration:
 
 ```text
-struct Bad<T> { next: Bad<Signed<T>> }
+struct Bad<T> { next: Bad<Lease<T>> }
 ```
 
-Starting from `Bad<Grant>`, each expansion grows the argument. The
-declaration graph catches the edge from `Bad` back to itself immediately.
-This rule still allows finite uses such as `Signed<Signed<Grant>>`.
+Starting from `Bad<JobId>`, each expansion grows the argument. The
+declaration graph catches the edge from `Bad` back to itself. This
+still allows finite uses such as `Lease<Lease<JobId>>`. The compiler
+also [bounds expansion](GRAMMAR.md#generic-declarations): an acyclic
+record can double the number of leaves at each level.
 
 ### Rank-1 polymorphism
 
-A generic predicate can check a property for any payload type without
-inspecting the payload. Assume `Clock.now` has type `Timestamp`.
+Our predicate requires the same resource type in both arguments:
 
-```text
-struct Envelope<T> {
-    payload: T,
-    expires: Timestamp,
+```rust
+predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
+    require a.until <= b.until;
 }
 
-predicate unexpired<T>(e: Envelope<T>, clock: Clock) {
-    require clock.now < e.expires;
+predicate check(x: Lease<JobId>, y: Lease<JobId>) {
+    require expires_no_later(x, y);
 }
 ```
 
-Read the signature as "for every type T, a predicate on an Envelope
-of T and a Clock." The quantifier belongs to the outer declaration.
-Inside the body, `T` is fixed but arbitrary. Accessing `e.payload.job`
-would fail: there is no evidence that an arbitrary `T` has a job.
-The compiler could check the body once, then specialize each concrete
-use. Specialization is a compilation choice, not what makes the
-signature rank-1.
+Read the signature as "for every permitted T, a predicate on two
+leases of T." The quantifier belongs to the outer declaration. Inside
+the body, `T` is fixed but arbitrary. Both deadlines are timestamps
+regardless of `T`. Comparing `a.resource == b.resource` would fail:
+an arbitrary `T` need not support equality, even if all callers happen
+to supply identifiers.
+
+At the call, the first argument fixes the helper's `T` to `JobId`.
+Change just `y` to `Lease<WindowId>` and the second argument conflicts.
+The [inference theorems](../lean/Shikaku/Surface/Infer.lean) show that
+on success every declared type parameter has a binding and substituting
+those bindings into the signature gives the actual types in order.
+[`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) shows
+why a well-scoped field with the right number of record arguments has
+the same type whether we substitute into those arguments before or
+after projecting the field.
+
+With the original bindings, the entire policy becomes
+`(le word:0 word:1)`. [`Lease.checked`](../lean/Shikaku/Lease.lean)
+proves the decision for those ten bytes. [The compiler tests](../lean/Check.lean)
+connect the file to that literal and exercise rejection before erasure.
+
+A future Proofbuf schema language could reuse the data declarations
+without supporting predicates. It would still need separate rules
+for field numbers, bounds, critical fields, and the representation
+covered by a signature. See [Generics and parametric polymorphism](GENERICS.md)
+for example encodings and the distinction between recognizing a signed
+payload and authenticating it.
 
 ### Where the Lambda Cube helps
 
@@ -344,12 +352,12 @@ abstraction, function-valued fields, or partial application.
 
 | Design choice | Relation to the cube |
 | --- | --- |
-| Declare and apply `Signed<T>` | A fixed-arity type constructor. No general type-level functions are needed. |
-| Check `unexpired<T>` for every `T` | Terms abstract over types, the direction of System F. Rank-1 signatures are a restriction. |
+| Declare and apply `Lease<T>` | A fixed-arity type constructor. No general type-level functions are needed. |
+| Check `expires_no_later<T>` for every `T` | Terms abstract over types, the direction of System F. Rank-1 signatures are a restriction. |
 | Abstract over a constructor `F` and form `F<T>` | Higher-kinded abstraction, going beyond parameters of kind `Type`. |
 | Let a type depend on an arbitrary term in scope | The dependent-type direction. The current Lean implementation uses it; the policy language does not. |
 
-The first two choices fit a first-order design. They do not require
+Shikaku implements the first two choices. They do not require
 passing a predicate as a value or enumerating types at runtime. They
 also say nothing about whether an argument is supplied or produced.
 That is a separate question for [modes](MODES.md). For examples of
