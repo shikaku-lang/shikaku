@@ -118,7 +118,7 @@ is a compile-time error. An expired credential is a runtime rejection.
 ### Example: read access before time 100
 
 Take the ordered caveats `read_only` and `expires_at(100)`. The
-[enums proposal](ENUMS.md) shows how to check each caveat. Both must
+[enum example](ENUMS.md) shows how to check each caveat. Both must
 hold, and their order matters when computing the tag.
 
 Let `id_bytes` and `caveat_bytes` denote the profile's exact MAC inputs.

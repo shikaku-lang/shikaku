@@ -5,15 +5,15 @@ before reading the rules below. For the proof after type checking,
 see [how a Boolean comparison becomes a proposition](LEAN.md#read-a-policy-as-a-proposition).
 
 Shikaku v0.1 is a statically typed, first-order predicate language with
-nominal types and nonrecursive definitions. A predicate takes named
-records of facts and tests a conjunction of requirements. Its successful
+nominal types and nonrecursive definitions. A predicate takes records
+or enums and tests a conjunction of requirements. Its successful
 execution produces a Boolean. A malformed program, a missing input, and
 an insufficient budget are errors, distinct from a false result.
 
 The [grammar](GRAMMAR.md) specifies what the compiler accepts. This
 guide follows one check from source to bytes. The final section on
 [generics](#proposal-parameterized-data-and-predicates) is a proposal.
-The separate [enums proposal](ENUMS.md) explores how a value can carry
+See [matching an enum](#matching-an-enum) for a value that carries
 one of several alternatives, each with its own data.
 
 ## Two identifiers, two jobs for the type checker
@@ -78,7 +78,7 @@ A **nominal** type is identified by its declaration. A **sort** is one
 of the three kinds of values that the core and the VM distinguish.
 Several different source types can erase to one sort.
 
-| Field type | Core sort | Host value in Rust | Lean model |
+| Field or payload type | Core sort | Host value in Rust | Lean model |
 | --- | --- | --- | --- |
 | `bool` | `flag` | `bool` | `Bool` |
 | `u64` or `struct T(u64);` | `word` | `u64` | `Nat` |
@@ -89,10 +89,11 @@ Neither converts implicitly to `id`. A named scalar wraps only `u64` or
 `id`, never another wrapper. It has no constructor at runtime and does
 not validate the origin or contents of the supplied bytes.
 
-A record is a named product of scalar fields. It describes an input
-shape, not a value the VM constructs. Two records with identical fields
-but different names are distinct argument types. Records cannot contain
-records in v0.1. There are no variants, type parameters, implicit casts,
+A record is a named product of scalar fields. An enum is a named sum of
+variants. Each variant carries either no data or a single scalar. Both
+describe host inputs. Neither can contain another record or enum in v0.1.
+Two declarations with different names give distinct argument types even
+when their layouts agree. There are no type parameters, implicit casts,
 or user-defined subtyping rules.
 
 The Lean model uses natural numbers to state word properties without
@@ -121,14 +122,15 @@ types agree can the compiler use their common representation to select
 the equality opcode.
 
 Every named requirement must yield a Boolean. In the following table,
-`x`, `y`, and `z` stand for field paths. The letters `a` and `b` in
-a call stand for whole record parameters.
+`x`, `y`, and `z` stand for field paths or scalar payload binders.
+The letters `a` and `b` in a call stand for whole parameters.
 
 | Requirement | Condition for acceptance | Lowering |
 | --- | --- | --- |
-| `x` | Field has type `bool` | Flag load |
-| `p(a, b)` | Arity and each positional record type match | Expand the body in a fresh scope |
-| `!x` or `!p(a, b)` | Boolean field or predicate call | Negate that subtree |
+| `x` | Operand has type `bool` | Flag load |
+| `p(a, b)` | Arity and each positional record or enum type match | Expand the body in a fresh scope |
+| `match a { ... }` | Every variant of the enum has exactly one Boolean arm | Combine the arms using selector tests |
+| `!x`, `!p(a, b)`, or `!match a { ... }` | Boolean operand, predicate call, or complete match | Negate that subtree |
 | `x == y`, `x != y` | Same source type, represented by words or identifiers | Equality, optionally followed by negation |
 | `x < y`, `x <= y` | Same source type, represented by words | Unsigned comparison |
 | `x <= y < z` | All three have the same word type | Conjoin the two comparisons, loading `y` twice |
@@ -144,13 +146,69 @@ more than the names of the wrappers.
 The [core grammar](GRAMMAR.md#core-expressions) additionally exposes
 Boolean literals, `or`, and unsigned one-byte literals widened to words.
 It has no nominal field types. Neither syntax converts a number to a
-Boolean or supports equality on whole records.
+Boolean or supports equality on whole records or enums.
+
+## Matching an enum
+
+In the [caveat policy](../examples/caveat.shk), one restriction depends
+on the request method and the other on a timestamp:
+
+```rust
+enum Caveat {
+    ReadOnly,
+    ExpiresAt(Timestamp),
+}
+```
+
+The declaration fixes the cases and their payload types. The policy
+decides what each case means:
+
+```rust
+predicate satisfied(c: Caveat, r: Request) {
+    require match c {
+        Caveat::ReadOnly => r.is_read,
+        Caveat::ExpiresAt(deadline) => r.now < deadline,
+    };
+}
+```
+
+First check that the patterns belong to `Caveat`. Their names must be
+a permutation of the variant names: adding a new variant forces both
+this match and the [entry binding](GRAMMAR.md#enum-bindings) to change.
+The [coverage checker](../lean/Shikaku/Surface/Coverage.lean) sees the
+original list before looking up any arm, so a duplicate cannot overwrite
+a previous test.
+
+Next, check each arm in its own scope. The first arm needs no binder:
+`r.is_read` already has type `bool`. The second binds `deadline` with
+type `Timestamp`, so the comparison with `r.now` is legal. A distinct
+`Duration` would fail that comparison even if it also wrapped `u64`.
+The first arm cannot read `deadline`, and neither arm can read
+`c.ExpiresAt` directly. Otherwise the policy could observe a payload
+that does not exist for the supplied case.
+
+Finally, erase the names. The entry's `flag:0` selects `ReadOnly` when
+true and `ExpiresAt` when false. Conjoin each case test with its answer,
+then take their disjunction:
+
+```text
+(or (and flag:0 flag:1)
+    (and (not flag:0) (lt word:0 word:1)))
+```
+
+Only the selected arm can contribute a true answer. Both arms still run:
+even a read restriction needs both word slots. Five loads and five
+operators cost 10 instructions. With enough budget and complete inputs,
+[`select_padding`](../lean/Shikaku/Surface/Selector.lean)
+proves that the emitted match keeps its result when the selected case and
+its answer stay fixed. With missing inputs, the Rust VM can return an
+error. [The enum guide](ENUMS.md) works through the distinction.
 
 ## Calls, layout, and erasure
 
-An entry assigns exactly one distinct slot to each field of every entry
-parameter. A slot is a table and an index from 0 through 255. The tables
-are disjoint, so `word:0` and `id:0` can coexist. The example binds
+An entry assigns distinct slots to record fields, enum selectors, and
+each variant payload. A slot is a table and an index from 0 through 255.
+The tables are disjoint, so `word:0` and `id:0` can coexist. The job example binds
 `id:2` even though no instruction reads it. The resulting Rust program
 requires only the first two identifiers.
 
@@ -277,8 +335,8 @@ signature rank-1.
 [Barendregt, Lambda Calculi with Types, section 5.1](https://people.mpi-sws.org/~dreyer/tor/papers/barendregt.pdf#page=78)
 classifies calculi by the abstractions they support. Shikaku is not a
 vertex of the cube. Its first-order predicates can be modeled by simply
-typed functions over records, but the language has no lambda abstraction,
-function-valued fields, or partial application.
+typed functions over products and sums, but the language has no lambda
+abstraction, function-valued fields, or partial application.
 
 | Design choice | Relation to the cube |
 | --- | --- |

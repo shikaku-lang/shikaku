@@ -165,7 +165,7 @@ def parse (source : String) : Except String (Expr .flag) := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
   let start := source.trimAsciiStart
   if start.startsWith "struct" || start.startsWith "predicate" ||
-      start.startsWith "entry" || start.startsWith "//" then
+      start.startsWith "enum" || start.startsWith "entry" || start.startsWith "//" then
     Surface.parse source
   else
     parseCore source

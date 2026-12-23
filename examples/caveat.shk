@@ -1,0 +1,25 @@
+struct Timestamp(u64);
+
+enum Caveat {
+    ReadOnly,
+    ExpiresAt(Timestamp),
+}
+
+struct Request {
+    is_read: bool,
+    now: Timestamp,
+}
+
+predicate satisfied(c: Caveat, r: Request) {
+    require match c {
+        Caveat::ReadOnly => r.is_read,
+        Caveat::ExpiresAt(deadline) => r.now < deadline,
+    };
+}
+
+entry satisfied {
+    c = flag:0 [ReadOnly, ExpiresAt];
+    c.ExpiresAt = word:1;
+    r.is_read = flag:1;
+    r.now = word:0;
+}

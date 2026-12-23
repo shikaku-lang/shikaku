@@ -23,6 +23,9 @@ The host owns trust decisions and effects.
 - Keep the named and core status examples in sync. Both must compile
   to the independent byte literal in `lean/Shikaku/Status.lean`. Check
   the `entry` bindings against `Status.facts` when reviewing field names.
+- Check [the caveat](examples/caveat.shk) against `CaveatExample.bytes`
+  and the [Rust host test](rust/tests/caveat.rs). Selector positions
+  come from `entry`, never declaration order or wire tags.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -116,6 +119,7 @@ LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
 lake env lean -DwarningAsError=true Audit.lean
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
@@ -136,6 +140,7 @@ cargo test --locked --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
+SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
 ```
 
 For C interface changes, follow [the ABI checks](rust/FFI.md#check-the-interface).
