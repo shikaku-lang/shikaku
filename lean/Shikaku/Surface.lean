@@ -194,6 +194,25 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
         | _ => throw "equality requires words or identifiers"
       return if op == "!=" then .not eq else eq
     | _ => throw "unknown comparison"
+  | .compareLit op literalFirst field value =>
+    -- A literal takes its units from the other operand. Require a word
+    -- before erasing its nominal type, and retain the written load order.
+    let x ← word (← getField field)
+    let y := Expr.lit value
+    let (a, b) := if literalFirst then (y, x) else (x, y)
+    match op with
+    | "<" => return .lt a b
+    | "<=" => return .le a b
+    | "==" => return .eqWord a b
+    | "!=" => return .not (.eqWord a b)
+    | _ => throw "unknown comparison"
+  | .withinLit start width now =>
+    -- A constant width changes neither the endpoint types nor the
+    -- half-open interval. Use the same VM instruction as a dynamic width.
+    let a ← getField start
+    let c ← getField now
+    sameType a c
+    return .within (← word a) (.lit width) (← word c)
   | .chain lo mid hi =>
     let a ← getField lo
     let b ← getField mid
@@ -329,6 +348,20 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         if clause.negated then reserve 1
         let term ← match clause.test with
           | .test test => lower none test
+          | .alternatives items => do
+            -- Joining n alternatives takes n - 1 ORs. Expand and charge
+            -- every branch in source order, including negated calls.
+            reserve (items.length - 1)
+            let mut terms := []
+            for (deny, test) in items do
+              if deny then reserve 1
+              let expr ← lower none test
+              terms := (if deny then Expr.not expr else expr) :: terms
+
+            -- Prepending gave us [c, b, a]. Starting at c yields
+            -- a || (b || c) without emitting a synthetic false operand.
+            let last :: rest := terms | throw "empty disjunction"
+            pure (rest.foldl (fun acc lhs => Expr.or lhs acc) last)
           | .cases param arms => lowerCases m slots scope param arms lower
         clauses := (if clause.negated then Expr.not term else term) :: clauses
       catch msg =>

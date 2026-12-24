@@ -145,10 +145,18 @@ two `Principal` values can be ordered if both wrap `u64`. Even a
 author still have to agree on units. A future unit system would need
 more than the names of the wrappers.
 
-The [core grammar](GRAMMAR.md#core-expressions) additionally exposes
-Boolean literals, `or`, and unsigned one-byte literals widened to words.
-It has no nominal field types. Neither syntax converts a number to a
-Boolean or supports equality on whole records or enums.
+Alternatives in `require r.clear || r.enrolled;` must each be Boolean.
+Every alternative is evaluated. Use multiple requirements for conjunction.
+
+In `require 0 < r.start;` the literal has the word type of `r.start`.
+A comparison can take one literal on either side. A literal width in
+`within(r.start, 61, r.now)` uses the units of the endpoints. These
+decimal constants range from 0 to 255 and take no host slots.
+
+The [core grammar](GRAMMAR.md#core-expressions) also permits Boolean
+literals and word literals in arbitrary word positions. It has no nominal
+field types. Neither syntax converts a number to a Boolean or supports
+equality on whole records or enums.
 
 ## Matching an enum
 

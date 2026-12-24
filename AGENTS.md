@@ -36,6 +36,22 @@ The host owns trust decisions and effects.
   one Rust step or a fixed program, concrete tests, and host obligations.
   General equivalence of the Rust and Lean VMs remains open.
 
+## Syntax parity
+
+Every policy expressible in the low-level core syntax must also be
+expressible in the high-level, Rust-like named syntax. Use named syntax
+for policies, examples, and tutorials. Reserve `.core.shk` for work on
+Shikaku itself, such as compiler tests and reference vectors.
+
+- When adding a core feature, ship its named syntax, type checking,
+  lowering, grammar, and tests in the same change.
+- When a downstream policy exposes a gap, extend Shikaku first. Keep the
+  decision in the policy. Do not ask the host to precompute it or add
+  facts just to work around missing syntax.
+- Compile equivalent named and core examples with the same input slots
+  and expression grouping. Check that they emit identical bytecode so
+  evaluation order, instruction cost, and peak stack depth stay in sync.
+
 ## Mathematical Prose Comments
 
 Always document new and changed code in this style. Write for a Rust

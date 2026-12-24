@@ -55,8 +55,10 @@ can tell whether to compare two words or two identifiers. -/
 inductive Condition where
   | flag (field : Path)
   | compare (op : String) (lhs rhs : Path)
+  | compareLit (op : String) (literalFirst : Bool) (field : Path) (value : UInt8)
   | chain (lo mid hi : Path)
   | within (start width now : Path)
+  | withinLit (start : Path) (width : UInt8) (now : Path)
   | call (name : String) (args : List String)
 
 /-- Keep every pattern, even duplicates, until the checker knows the
@@ -71,6 +73,7 @@ structure Arm where
 /-- A match can be a requirement but cannot occur inside an arm. -/
 inductive Requirement where
   | test (value : Condition)
+  | alternatives (items : List (Bool × Condition))
   | cases (param : String) (arms : List Arm)
 
 /-- Keep a leading `!` separate from the test so expansion can negate
@@ -144,12 +147,13 @@ private def lex (source : String) : Except String (List Token) := do
           comment := true
           continue
         if (c == '=' && ["!", "<", "="].contains prev.text) ||
-            (c == '>' && prev.text == "=") || (c == ':' && prev.text == ":") then
+            (c == '>' && prev.text == "=") || (c == ':' && prev.text == ":") ||
+            (c == '|' && prev.text == "|") then
           out := out.pop.push ⟨prev.text.push c, prev.offset⟩
           continue
     -- Adjacent '>' tokens close successive applications, as in
     -- Lease<Lease<JobId>>. Only '=>' combines them with another token.
-    unless "{}[](),.;:!=<>/".toList.contains c do
+    unless "{}[](),.;:!=<>/|".toList.contains c do
       throw s!"byte {pos}: unexpected character"
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
@@ -273,6 +277,19 @@ private def variants : P (List (String × Option String)) := do
     seen := seen.insert key
   return xs
 
+/-- Slot indices and word literals both occupy one operand byte.
+Check the natural number before conversion can wrap modulo 256.
+Round-trip the spelling to reject leading zeros. -/
+private def byteValue : P UInt8 := do
+  let t ← takeToken
+  let some n := t.text.toNat? | throw s!"byte {t.offset}: expected a decimal byte"
+  unless n ≤ 255 && toString n == t.text do
+    throw s!"byte {t.offset}: expected decimal 0..255 without leading zeros"
+  return n.toUInt8
+
+private def startsNumber : P Bool := do
+  return (← peek).text.toList.head?.any Char.isDigit
+
 private def condition : P Condition := do
   -- The built-in window test takes three scalars. An ordinary predicate
   -- call takes whole parameters, so recognize the reserved word first.
@@ -280,11 +297,26 @@ private def condition : P Condition := do
     expect "("
     let start ← path
     expect ","
+    -- The policy may fix the window width independently of host facts.
+    if ← startsNumber then
+      let width ← byteValue
+      expect ","
+      let now ← path
+      expect ")"
+      return .withinLit start width now
     let width ← path
     expect ","
     let now ← path
     expect ")"
     return .within start width now
+
+  -- A literal on the left needs a field on the right to supply its type.
+  if ← startsNumber then
+    let value ← byteValue
+    let op ← takeToken
+    unless ["==", "!=", "<", "<="].contains op.text do
+      throw s!"byte {op.offset}: expected a comparison"
+    return .compareLit op.text true (← path) value
 
   -- After a name, '(' selects a call. A bare name or field path
   -- forms a complete Boolean test if no comparison follows it.
@@ -297,6 +329,8 @@ private def condition : P Condition := do
   -- Only the half-open interval can extend a binary comparison.
   -- Keep the middle operand once until all three types are known.
   discard takeToken
+  if ← startsNumber then
+    return .compareLit op false lhs (← byteValue)
   let rhs ← path
   if op == "<=" then
     if ← accept "<" then return .chain lhs rhs (← path)
@@ -348,8 +382,21 @@ private def predicate : P Predicate := do
     expect "require"
     let negated ← accept "!"
     let test ← requirement negated
-    expect ";"
-    body := (Clause.mk pos negated test) :: body
+    if ← accept "||" then
+      -- Each '!' belongs to just one alternative. A match remains a
+      -- whole requirement. A helper can name it for use in a choice.
+      let .test first := test | throw s!"byte {pos}: expected a condition before '||'"
+      let mut items := [(negated, first)]
+      for _ in ← get do
+        let deny ← accept "!"
+        let item ← simple deny
+        items := (deny, item) :: items
+        unless ← accept "||" do break
+      expect ";"
+      body := (Clause.mk pos false (.alternatives items.reverse)) :: body
+    else
+      expect ";"
+      body := (Clause.mk pos negated test) :: body
   throw "unterminated predicate"
 
 private def entryBindings (m : Module) : P Module := do
@@ -363,13 +410,7 @@ private def entryBindings (m : Module) : P Module := do
     expect "="
     let table ← name
     expect ":"
-    let t ← takeToken
-
-    -- Conversion to UInt8 wraps modulo 256. Check the natural number
-    -- first, then round-trip its spelling to reject leading zeros.
-    let some n := t.text.toNat? | throw s!"byte {t.offset}: expected a slot"
-    unless n ≤ 255 && toString n == t.text do
-      throw s!"byte {t.offset}: expected decimal 0..255 without leading zeros"
+    let index ← byteValue
 
     -- A whole enum binding fixes the order of the selector values,
     -- independently of declaration order. Its payloads are individual
@@ -378,9 +419,9 @@ private def entryBindings (m : Module) : P Module := do
       expect "["
       let order ← separated "]" name
       if order.isEmpty then throw "empty selector order"
-      selectors := (field.1, table, n.toUInt8, order) :: selectors
+      selectors := (field.1, table, index, order) :: selectors
     else
-      slots := (field, table, n.toUInt8) :: slots
+      slots := (field, table, index) :: slots
     expect ";"
   throw "unterminated entry"
 
