@@ -1,4 +1,7 @@
 * text=auto eol=lf
-*.shk text eol=lf
+*.shk text eol=lf linguist-language=Rust
 *.shkc binary
 *.wasm binary
+
+*.core.shk linguist-language=lisp
+examples/grant.shk linguist-language=lisp
