@@ -90,8 +90,9 @@ pub const MAX_STACK_DEPTH: usize = 32;
 /// can change the answer without causing a type error. Use one snapshot
 /// for the whole decision and expose only inputs the policy may read.
 ///
-/// The default has three empty tables. An empty table is fine until a load
-/// addresses it, at which point evaluation returns [`Error::MissingInput`].
+/// The default has three empty tables. A table may be empty if the
+/// program never loads from it. Otherwise [`Program::evaluate`] rejects
+/// the empty table before execution with [`Error::MissingInput`].
 #[derive(Clone, Copy, Default)]
 pub struct Facts<'a> {
     /// Boolean facts.
@@ -176,14 +177,15 @@ impl<'a> Program<'a> {
         self.code.len() / 2
     }
 
-    /// Reject insufficient budgets before reading any inputs. Otherwise, run
-    /// the entire predicate, including both operands of Boolean connectives.
+    /// Check the budget and table lengths before executing any instruction.
+    /// Then run the entire predicate, including both operands of Boolean
+    /// connectives.
     ///
     /// # Errors
     ///
     /// [`Error::BudgetExceeded`] takes precedence over [`Error::MissingInput`].
-    /// A false left operand cannot hide a missing right operand. The VM
-    /// computes both before reaching the `and` instruction.
+    /// A false left operand cannot hide a missing right operand. Both
+    /// contribute to the requirements calculated during validation.
     ///
     /// ```
     /// use shikaku::{Error, Facts, Program};
@@ -201,6 +203,18 @@ impl<'a> Program<'a> {
         if self.instruction_count() > budget {
             return Err(Error::BudgetExceeded);
         }
+
+        // Every load has a fixed slot. Validation recorded the largest
+        // required prefix of each table, including loads in inactive
+        // arms. These immutable slices keep those lengths for the run.
+        let needed = self.requirements;
+        if facts.flags.len() < needed.flags
+            || facts.words.len() < needed.words
+            || facts.ids.len() < needed.ids
+        {
+            return Err(Error::MissingInput);
+        }
+
         run(self.code, &mut facts)
     }
 }
@@ -306,7 +320,8 @@ impl Stack {
 
 /// Supply operands to the same instruction loop in two ways. During
 /// validation, each load records a table bound and returns a stand-in.
-/// During evaluation it reads the requested slot and can fail.
+/// During evaluation the table lengths have already been checked.
+/// Keep each load checked as well, even if called in isolation.
 trait Inputs {
     fn flag(&mut self, index: u8) -> Result<bool, Error>;
     fn word(&mut self, index: u8) -> Result<u64, Error>;
@@ -422,7 +437,7 @@ fn step(stack: &mut Stack, inputs: &mut impl Inputs, op: u8, arg: u8) -> Result<
 
         (12, 0) => {
             // The top of the stack is the last argument of within.
-            // All three quantities use the same tick unit.
+            // All three quantities use the same unit, such as ticks or bytes.
             let now = stack.word()?;
             let width = stack.word()?;
             let start = stack.word()?;

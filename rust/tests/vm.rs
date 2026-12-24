@@ -137,7 +137,8 @@ fn sparse_inputs_and_live_window_operands() {
         }
     );
 
-    // The advertised minimum suffices. Shortening either table by one must fail.
+    // The advertised minimum suffices. The host may supply longer
+    // tables, including an unused ID table, without changing the result.
     let flags = vec![true; needed.flags];
     let words = vec![30; needed.words];
     let facts = Facts {
@@ -146,14 +147,25 @@ fn sparse_inputs_and_live_window_operands() {
         ids: &[],
     };
     assert_eq!(program.evaluate(facts, 6), Ok(true));
+    let padded = Facts {
+        flags: &[true; 256],
+        ids: &[[0; 16]],
+        ..facts
+    };
+    assert_eq!(program.evaluate(padded, 6), Ok(true));
+
+    // Extra slots in one table cannot make up for a missing slot in
+    // another. Even a false flag at index 4 still requires word 255.
     let short_flags = Facts {
         flags: &flags[..4],
-        ..facts
+        ..padded
     };
     let short_words = Facts {
+        flags: &[false; 256],
         words: &words[..255],
-        ..facts
+        ..padded
     };
+    assert_eq!(program.evaluate(short_words, 5), Err(Error::BudgetExceeded));
     assert_eq!(program.evaluate(short_flags, 6), Err(Error::MissingInput));
     assert_eq!(program.evaluate(short_words, 6), Err(Error::MissingInput));
 }

@@ -1,0 +1,15 @@
+struct Quota {
+    used: u64,
+    request: u64,
+    limit: u64,
+}
+
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+
+entry fits {
+    q.used = word:0;
+    q.request = word:1;
+    q.limit = word:2;
+}

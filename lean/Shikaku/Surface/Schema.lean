@@ -163,7 +163,7 @@ private def checkCondition (m : Module) (pred : Predicate) : Condition → Check
   | .compare _ a b | .withinLit a _ b => do
     checkPath m pred a
     checkPath m pred b
-  | .chain a b c | .within a b c => do
+  | .chain a b c | .sumLe a b c | .within a b c => do
     checkPath m pred a
     checkPath m pred b
     checkPath m pred c

@@ -16,6 +16,9 @@ reads the emitted caveat file in CI and tests recognition and execution.
 `checkGenerics` checks [lease.shk](../examples/lease.shk) against ten
 handwritten bytes and rejects ill-typed variants with the same layout.
 
+`checkQuota` compares the [sum comparison](../examples/quota.shk) and
+its explicit window spelling with the [proved bytes](Shikaku/Quota.lean).
+
 What should those bytes do on a real input? Find `cert-end` in
 [status.txt](../rust/tests/fixtures/status.txt). The clock reads 500 Unix
 seconds, exactly the exclusive end of the certificate. The expected
@@ -282,9 +285,89 @@ private def checkGenerics : IO Unit := do
   reject (tree 1)
   reject (tree 23)
 
+/-- Exercise the actual text parser as well as the arithmetic identity.
+Keep the three slots fixed when changing the spelling of the condition. -/
+private def checkQuota : IO Unit := do
+  let source ← IO.FS.readFile "../examples/quota.shk"
+  let test := "q.used + q.request <= q.limit"
+  let body := fun s => source.replace test s
+  let expanded := body "q.used <= q.limit; require !crosses_limit(q)" ++
+    "predicate crosses_limit(q: Quota) { require within(q.used, q.request, q.limit); }"
+  for policy in [source, expanded, body "q.used+q.request<=q.limit"] do
+    unless (← requireOk policy) == Quota.program do
+      throw <| IO.userError "quota differs from the proved 22 bytes"
+
+  -- Reject a word result, a different relation, additional operators,
+  -- and literals in any position. Negate a call, not the comparison.
+  for bad in ["q.used + q.request", "q.used + q.request < q.limit",
+              "q.used + q.request + q.used <= q.limit", test ++ " < q.limit",
+              "1 + q.request <= q.limit", "q.used + 1 <= q.limit",
+              "q.used + q.request <= 1", "!" ++ test] do
+    reject (body bad)
+
+  -- Keep the slot type correct so rejection tests the arithmetic
+  -- operands, not the entry. Even three identical nominal types fail.
+  let nominal := "struct Bytes(u64); " ++ source
+  for name in ["used", "request", "limit"] do
+    reject (nominal.replace (name ++ ": u64") (name ++ ": Bytes"))
+  reject (nominal.replace ": u64" ": Bytes")
+  reject ((source.replace "request: u64" "request: id").replace "word:1" "id:1")
+  reject ((source.replace "limit: u64" "limit: bool").replace "word:2" "flag:0")
+
+  -- A sum requiring 65 bits is false, so its negation is true. The
+  -- alternative checks equality at the limit without forming the sum.
+  let maximum := UInt64.ofNat (2^64 - 1)
+  let wide : FiniteFacts := { words := [maximum, 1, maximum] }
+  let negated ← requireOk ((source.replace "entry fits" "entry over") ++
+    "predicate over(q: Quota) { require !fits(q); }")
+  let either ← requireOk (body (test ++ " || q.used == q.limit"))
+  unless executeFinite wide Quota.program 9 == some false &&
+      executeFinite wide negated 10 == some true &&
+      executeFinite wide either 1024 == some true do
+    throw <| IO.userError "a mathematical overflow must be an ordinary false condition"
+
+  -- A true first arm masks the comparison's answer but cannot remove
+  -- its loads. Even the inactive arm needs all three fields. A match
+  -- binder, unlike a record field, cannot participate in this form.
+  let arms := "enum Mode { Skip, Check(u64) }
+    struct Q { used: u64, request: u64, limit: u64 }
+    predicate p(m: Mode, q: Q) {
+      require match m {
+        Mode::Skip => 0 <= q.used,
+        Mode::Check(n) => q.used + q.request <= q.limit,
+      };
+    }
+    entry p {
+      m = flag:0 [Skip, Check]; m.Check = word:3;
+      q.used = word:0; q.request = word:1; q.limit = word:2;
+    }"
+  let bytes ← requireOk arms
+  unless executeFinite { wide with flags := [true] } bytes 1024 == some true &&
+      executeFinite { wide with flags := [false] } bytes 1024 == some false &&
+      executeFinite { flags := [true], words := [0, 0] } bytes 1024 == none do
+    throw <| IO.userError "incorrect eager sum comparison in a match"
+  reject (arms.replace test "q.used + n <= q.limit")
+
 /-- Stress compiler work independently of the size of the VM program.
 Make sure rejection is due to the intended limit, not a syntax error. -/
 private def checkExpansion : IO Unit := do
+  -- Each helper doubles the number of comparisons. A conjunction of
+  -- n comparisons emits 9n + (n - 1) instructions. For 64 + 32 + 4 + 2
+  -- leaves that is 1,019. One more leaf must fail during expansion.
+  let mut sums := "struct Q { a: u64, b: u64, c: u64 }
+    predicate p0(x: Q) { require x.a + x.b <= x.c; }"
+  for i in [:6] do
+    let call := s!"require p{i}(x);"
+    sums := sums ++ s!" predicate p{i+1}(x: Q)" ++ " { " ++ call ++ call ++ " }"
+  let many := sums ++ " predicate all(x: Q) {
+    require p6(x); require p5(x); require p2(x); require p1(x);"
+  let finish := " } entry all { x.a = word:0; x.b = word:1; x.c = word:2; }"
+  unless (← requireOk (many ++ finish)).length == 4 + 2 * 1019 do
+    throw <| IO.userError "unexpected sum comparison cost"
+  let .error e := compileSource (many ++ " require p0(x);" ++ finish)
+    | throw <| IO.userError "unbounded sum expansion"
+  unless e.contains "expanded policy exceeds 1024 instructions" do throw <| IO.userError e
+
   -- Each projection doubles the number of copies of T in the next
   -- type. All those copies are phantom: only one flag reaches the VM.
   let mut records := "struct Pair<A,B> { ok: bool } struct R0<T> { ok: bool }"
@@ -508,6 +591,7 @@ def main (args : List String) : IO Unit := do
   -- Check the policies against their pinned bytes before comparing
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
+  checkQuota
   checkGenerics
   checkExpansion
   checkCaveat

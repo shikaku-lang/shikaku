@@ -6,7 +6,7 @@ before auditing the proof. For the Rust side, [run both implementations](THREE-W
 
 Start with [the grant rule](../lean/Shikaku/Time.lean). It states that the age
 check accepts the half-open interval. [Grant.lean](../lean/Shikaku/Grant.lean)
-connects that rule to the exact bytes you can run. Two more general
+connects that rule to the exact bytes you can run. Three more general
 theorems are worth reading before the ShellGuard example:
 
 - [`compileSource_correct`](../lean/Shikaku/Frontend.lean) starts with a successful
@@ -17,6 +17,18 @@ theorems are worth reading before the ShellGuard example:
   With total facts, a result exists exactly when validation passes and
   the budget covers the instruction count. A result of `some false` counts
   as successful execution. A missing result does not.
+- [`preparation_iff`](../lean/Shikaku/Preparation.lean) covers decoded
+  programs with finite tables. A decision requires validation, sufficient
+  budget, and every referenced input slot. These checks also suffice. Compare
+  `executeFinite`, which tries each lookup, with `executeFinite_eq`,
+  which justifies checking all three table lengths up front.
+
+For [the quota](../examples/quota.shk), read
+[`Quota.finite_decision`](../lean/Shikaku/Quota.lean). Check that the
+specification converts each word to a natural number **before** adding.
+Converting a wrapped sum afterward would specify the wrong answer for
+`MAX + 1 <= MAX`. The theorem starts with the literal bytes. The
+[frontend tests](../lean/Check.lean) check the source against those bytes.
 
 ## Review the status policy
 
@@ -102,6 +114,9 @@ checks the exported terms without relying on Lean's kernel to judge them.
 ```sh
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+  Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
+  Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision \
+  Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
   Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
   Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
   Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
@@ -133,9 +148,12 @@ before comparing the emitted Rust with the fixture:
 ```sh
 lake env lean --run Main.lean compile ../examples/grant.shk ../grant.shkc
 lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc
 lake env lean --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+lake env lean --run Main.lean specialize ../quota.shkc .lake/quota.rs
+cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
 ```
 
 CI checks this reproduction and runs both Rust paths on the 17 cases
@@ -171,6 +189,21 @@ exclude a shared mistake, prove the printer for other programs, or
 verify the host's mapping of real requests to slots. Review that mapping
 against [the entry block](../examples/status.shk) and `Status.facts`.
 
+The [quota harness](../rust/tests/quota.rs) compares each Rust path
+with a separate `u128` sum. CI checks the file against the same 22
+literal bytes and runs concrete tests. From `rust/`, check all 192
+input bits symbolically with optimized MIR:
+
+```sh
+SHIKAKU_QUOTA_FILE=../quota.shkc cargo test --locked --test quota
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --tests --harness fixed_quota_matches_sum --output-format terse
+```
+
+Expect both covers: an allowed request and a denied sum above
+`u64::MAX`. The unwind bound of ten includes the loop exit after
+nine instructions. This checks one program, with three words and a
+budget of nine. It does not prove the parser or the Wasm backend.
+
 ## Check one Rust instruction
 
 Can a malformed instruction panic the interpreter? For example,
@@ -178,7 +211,7 @@ Can a malformed instruction panic the interpreter? For example,
 even if both are `u64::MAX`. A literal at depth 32 must also fail
 without writing past the stack. Both cases are possible in the
 [Kani harnesses](../rust/src/proofs.rs). These call the same
-[`step`](../rust/src/lib.rs#L381) as validation and evaluation.
+[`step`](../rust/src/lib.rs#L396) as validation and evaluation.
 
 From `rust/`, use Kani 0.68.0 on x86-64 with optimized MIR:
 
@@ -197,7 +230,7 @@ universal checks for panics and the stack bound.
 
 Review the following argument when changing the VM:
 
-1. [`run`](../rust/src/lib.rs#L365) starts at depth zero. The invariant
+1. [`run`](../rust/src/lib.rs#L380) starts at depth zero. The invariant
    is just `len <= MAX_STACK_DEPTH`. No well-typed prefix is assumed.
 2. At each possible depth, Kani varies both instruction bytes, including
    unknown opcodes and invalid operands. The top three live values can
@@ -211,7 +244,7 @@ Review the following argument when changing the VM:
 4. A step must return without panicking and preserve the depth bound,
    even on error. An error ends the run. On success the loop consumes
    two bytes, so the argument repeats on a strictly shorter slice.
-   [`finish`](../rust/src/lib.rs#L452) checks the final result for an
+   [`finish`](../rust/src/lib.rs#L467) checks the final result for an
    arbitrary bounded depth, including an empty stack and a lone ID.
 
 Kani checks the transition and final result. The argument that these

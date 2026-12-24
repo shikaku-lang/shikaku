@@ -78,6 +78,15 @@ The two declarations introduce separate type parameters. The predicate
 uses its own `T` twice. [Call checking](#generic-declarations) enforces
 that agreement before the compiler discards the unused resources.
 
+The [quota policy](../examples/quota.shk) compares an exact sum to a
+limit without asking for a word to hold the sum:
+
+```rust
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+```
+
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
 record      = "struct", name, [ typeParams ], "{", namedList, "}" ;
@@ -97,6 +106,7 @@ condition   = [ "!" ], (operand | call)
             | operand, comparison, (operand | byte)
             | byte, comparison, operand
             | operand, "<=", operand, "<", operand
+            | field, "+", field, "<=", field
             | "within", "(", operand, ",", (operand | byte), ",", operand, ")" ;
 comparison  = "==" | "!=" | "<" | "<=" ;
 operand     = field | name ;
@@ -139,6 +149,13 @@ strict ordering. The decimal rule for `byte` is given below.
   operand. A window width may also be a decimal byte. The compiler
   widens the literal to a word without allocating a host slot. The
   endpoints of a window and all operands of a chain remain paths.
+- `a + b <= c` compares the mathematical sum with an inclusive bound.
+  All three operands must be plain `u64` record fields, including
+  nested fields. Literals, match binders, and nominal words are not
+  allowed here. The entire condition is Boolean; there is no standalone
+  sum, chaining, or other comparison operator for a sum. It can appear in
+  an alternative or match arm. To negate it, negate a predicate call.
+  See [the nine-instruction lowering](ARITHMETIC.md#check-the-cost).
 - A requirement such as `require a.ok || !b.ok || check(c);` succeeds
   if any alternative holds. Each `!` binds only to its flag or call.
   Group alternatives to the right and evaluate every branch in source
@@ -288,7 +305,7 @@ not a slot. There are no implicit conversions.
 | `id` | `[u8; 16]` | Equality of all 16 bytes |
 
 Evaluate arguments from left to right, including both sides of `and` and
-`or`. A missing fact stops evaluation even if the other operand determines
+`or`. A missing fact prevents execution even if the other operand determines
 the result. Inputs are borrowed for one evaluation. No instruction can
 read a clock, follow a pointer in input data, or call a host function.
 
@@ -331,7 +348,7 @@ true. Reversing the loads changes the comparison.
 
 Read the table alongside [`Op.encode` and `Op.decode`](../lean/Shikaku/Wire.lean),
 then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) with
-[`step` in Rust](../rust/src/lib.rs#L381). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
+[`step` in Rust](../rust/src/lib.rs#L396). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
 uses opcodes 2 and 12.
 
 ## Validation and budget
@@ -349,7 +366,9 @@ still needs 256 word slots. The flag and ID tables can be empty in that
 case. A required slot that is absent is an evaluation error.
 
 A validated program of N instructions requires a budget of at least N.
-The header and validation pass are outside that budget. With too small
-a budget, reject the call before reading any inputs. There are no jumps,
+The header and validation pass are outside that budget. Before the
+first instruction, `Program::evaluate` checks the budget, then the three
+table lengths. `BudgetExceeded` takes precedence over `MissingInput`.
+Neither check reads a fact value. There are no jumps,
 partial results, resumptions, or refunds. Execution errors are distinct
 from `false` in the API. Neither authorizes a request.

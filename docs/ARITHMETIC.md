@@ -1,13 +1,9 @@
 # Arithmetic without overflow
 
-**Design proposal.** The first change would add one comparison to the
-named language. It needs no new instruction. The examples with `+`,
-constant parameters, or byte strings are proposed syntax, not part of
-[Shikaku v0.1](GRAMMAR.md).
-
 A service has accepted 90 bytes against a quota of 100. It should
 accept 10 more, but not 11. The host supplies the number already used,
-the requested count, and the limit, all in bytes.
+the requested count, and the limit, all in bytes. Here is the complete
+[quota policy](../examples/quota.shk) in [Shikaku v0.1](GRAMMAR.md).
 
 ```rust
 struct Quota {
@@ -27,6 +23,18 @@ entry fits {
 }
 ```
 
+After `lake build`, try both requests from `lean/`:
+
+```sh
+lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,10,100 --budget 9
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,11,100 --budget 9
+```
+
+The first prints `allow` and exits with status 0. The second prints
+`deny` and exits with status 1. An evaluation error would exit with
+status 2.
+
 The question is whether the mathematical sum fits the quota. The
 policy never asks for the sum as a machine word. Let `MAX = 2^64 - 1`.
 
@@ -45,18 +53,17 @@ one. It is false, and `!fits(q)` is true by ordinary Boolean negation.
 
 ## One new condition, no new opcode
 
-Start with exactly `a + b <= c` as a Boolean condition. Each operand
-must resolve to a plain `u64` field. Check all three before erasing
-[the source types](TYPES.md#source-types-and-representations). A
+The only new form is `a + b <= c`, a Boolean condition. Each operand
+must resolve to a plain `u64` field. The compiler checks all three
+before erasing [the source types](TYPES.md#source-types-and-representations). A
 principal stored as a word does not thereby support addition. Nor are
 two timestamps necessarily quantities one should add. The host still
 has to supply plain words in the agreed units.
 
-Do not introduce a general expression grammar, implicit conversions,
-or a new literal range in this step. Reject chained sums, a bare sum,
-and nominal operands. Allow the condition in requirements, alternatives,
-and match arms wherever the [named grammar](GRAMMAR.md#named-policies)
-accepts a comparison. Negate a predicate call, as today.
+The [named grammar](GRAMMAR.md#named-policies) allows the condition in
+requirements, alternatives, and match arms. This form excludes chained
+sums, a bare sum, literals, and payload binders. To negate the comparison,
+put it in a predicate and negate the call.
 
 ### Reuse the window proof
 
@@ -102,10 +109,18 @@ The difference fits in a word. The [Rust instruction](../rust/src/lib.rs)
 uses `checked_sub` and returns false if the subtraction is impossible.
 The preceding `require` is **not** what makes the subtraction safe.
 
+The backends implement the same window in different ways. The
+[generated Rust](../rust/tests/fixtures/quota.rs) widens both operands
+to `u128` before adding. [Wasm](WASM.md#from-a-typed-expression-to-bytes)
+can wrap the subtraction when the limit is below the start, but the
+unsigned lower-bound check then forces the window to be false. Neither
+backend exposes an intermediate sum to the policy.
+
 ### Check the cost
 
-Lower the comparison to that same typed tree, in that order. For the
-three slots in `entry fits`, the [bytecode table](GRAMMAR.md#bytecode)
+[`Expr.sumLe`](../lean/Shikaku/Core.lean) builds the same typed tree
+as the explicit window spelling. For the three slots in `entry fits`,
+the [bytecode table](GRAMMAR.md#bytecode)
 gives this test vector. Bytes are hexadecimal. Depth starts at zero
 and counts live operand values after each instruction.
 
@@ -151,8 +166,9 @@ require q.request <= q.limit - q.used;
 ```
 
 The VM evaluates both requirements, both sides of an alternative, and
-every [match arm](ENUMS.md), including inactive payloads. A failed
-requirement does not stop execution. A compiler may instead prove the
+every [match arm](ENUMS.md), including loads in inactive arms. An
+unused field needs no load. A failed requirement does not stop
+execution. A compiler may instead prove the
 **whole conjunction** equivalent to the total quota check above. It
 cannot replace the second comparison in isolation using a fact that
 holds only if the first succeeded.
@@ -247,23 +263,24 @@ request and again before sending the reply.
    hint is worth adding only if checking it independently costs less
    than deriving the bound. A smaller claim must never lower the cost
    the VM charges.
-2. **Prepare each invocation.** Check that this snapshot supplies the
-   required inputs, that declared bounds hold, and that the caller has
-   supplied enough budget and workspace. Reserve them for this run.
-   Today `Program::evaluate` checks the instruction budget up front but
-   can still discover `MissingInput` during execution. Move the table
-   length checks here. The quota example needs three words even when
-   the first comparison is false. A budget of eight cannot admit it.
-3. **Return a decision.** With those conditions met, evaluation should
-   always yield true or false. A false predicate is a completed decision.
+2. **Prepare each invocation.** Before executing any instruction,
+   `Program::evaluate` checks the instruction budget, then compares the
+   lengths of the flag, word, and ID tables with the validated minima.
+   With two words and a budget of eight the quota example returns
+   `BudgetExceeded`. Raising the budget to nine gives `MissingInput`.
+   Even if the first comparison is false, the VM needs all three words.
+3. **Return a decision.** With the third word supplied and a budget
+   of nine, the quota returns a Boolean. A false predicate is a
+   completed decision.
    A failed admission produces no decision. Neither permits the requested
    action. The host still owns state changes, including suppression of a
    [committed handoff](../README.md#where-were-headed) on a failed final check.
 
-The Lean theorem [`validation_iff`](../lean/Shikaku/Validation.lean)
-already relates successful execution to validation and sufficient
-budget for **total** facts. It does not prove the Rust implementation,
-input metadata, or a byte workspace bound. Nor does a count of VM
+The Lean theorem [`preparation_iff`](../lean/Shikaku/Preparation.lean)
+extends [`validation_iff`](../lean/Shikaku/Validation.lean) to finite
+facts. For any decoded program the three checks above are necessary
+and sufficient for a Boolean result in the model. This does not prove
+the Rust implementation or a byte workspace bound. Nor does a count of VM
 instructions measure cycles or guarantee a deadline. Validation itself
 must remain bounded on malformed input, outside the execution budget.
 
@@ -300,30 +317,26 @@ must hold for arbitrary admitted bytes, even with no compiler involved.
 An upper bound need not be tight. Native implementations must separately
 meet their contracts for results, termination, and resource use.
 
-## Implementation plan
+## What the checks establish
 
-1. **Prove the quota rewrite.** In Lean, state the specification over
-   `Nat` independently of the lowering. Use `validAt_iff` and `omega`
-   to prove both directions. Connect the machine calculation with
-   `validAt64_eq` and the typed tree with [`bytecode_correct`](../lean/Shikaku/Wire.lean).
-   Check the theorem in the [axiom audit](AUDIT.md). No parser change yet.
-2. **Add one named condition.** Extend the [parser](../lean/Shikaku/Surface/Parser.lean)
-   and [lowering](../lean/Shikaku/Surface.lean). Account for the expansion
-   in the compiler's limits. Ship the grammar, a runnable example, and
-   tests together. Compare both spellings against the 22 bytes above.
-   Reject an ID, a nominal word, and a chained sum. Test negation,
-   inactive arms, and the boundary table. Check the interpreter and
-   generated Rust and Wasm against an independent `u128` sum.
-3. **Prove preparation for today's VM.** Model finite input tables and
-   prove that the calculated lengths suffice for every load. Check
-   budgets of eight and nine and tables of two and three words for this
-   example. Keep the existing error distinctions for callers. Establish
-   the Rust correspondence separately from the Lean model.
-4. **Then extend the bounds.** Start with concrete byte lengths and
-   restricted constant parameters. Prove the slice relation using actual
-   lengths. Require a workspace proof and an independently checkable cost
-   rule before admitting byte operations. Defer reusable word results
-   until their safety conditions survive lowering.
+1. [`Quota.lower_eq`](../lean/Shikaku/Quota.lean) proves equality with
+   the mathematical comparison for any three word slots, even aliases.
+   `Quota.finite_decision` connects the 22 literal bytes to that answer
+   for every triple of `UInt64` inputs. See the [proof audit](AUDIT.md).
+2. [Compiler tests](../lean/Check.lean) compare both source spellings
+   with those bytes. They check type errors, expansion limits, negation,
+   alternatives, and eager evaluation of inactive match arms. This
+   connection from text to the typed tree is tested, not proved.
+3. The [Rust VM and generated Rust](../rust/tests/quota.rs) and
+   [generated Wasm](../tests/wasm/src/main.rs) must agree with an
+   independent `u128` sum on 2,744 triples. The [Kani harness](AUDIT.md#check-the-generated-rust)
+   checks both Rust paths for every triple on this fixed program.
+
+**Future work.** Start with concrete byte lengths and restricted constant
+parameters. Prove the slice relation using actual lengths. Require a
+workspace proof and an independently checkable cost rule before admitting
+byte operations. Defer reusable word results until their safety conditions
+survive lowering.
 
 ## Prior art
 
@@ -332,7 +345,7 @@ meet their contracts for results, termination, and resource use.
   shows why matching array sizes still leave a runtime prefix to check.
 - [Low*][lowstar] and the [F* integer interfaces][fstar] distinguish
   modular addition from addition with a proof that the result fits.
-  Shikaku can start smaller by proving just the comparison.
+  Shikaku starts smaller by proving just the comparison.
 - [Cryptol's HMAC example][hmac] expresses the hash input length as a sum
   of byte counts. [SAWCore][saw] models finite sequences as vectors.
   These are logical shapes, independent of physical storage.

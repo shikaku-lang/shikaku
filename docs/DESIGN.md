@@ -47,8 +47,8 @@ see the [type system guide](TYPES.md).
    a `Program`. It runs the same instructions on representative values
    to check stack shape and types. This works because all v0.1 operations
    are total on their declared types, have fixed stack effects, and never
-   change which instruction executes next. Evaluation reads real tables,
-   reporting missing slots as errors. Data-dependent control flow or
+   change which instruction executes next. Evaluation checks the budget
+   and table lengths before reading any slots. Data-dependent control flow or
    a partial opcode would require revisiting this argument.
 
 The [validator proof](../lean/Shikaku/Validation.lean) makes this argument precise.
@@ -64,8 +64,14 @@ Rust records the peak depth and minimum table lengths during validation.
 Every lookup of slot i needs at least i + 1 elements. Take the maximum
 within each table, or zero if the program has no such loads. These lengths
 tell a host how much input is needed, not what it means. Validation never
-reads host inputs. Neither this Rust metadata nor the use of partial input
-tables is covered by the Lean proof over total facts.
+reads host inputs.
+
+[Preparation](../lean/Shikaku/Preparation.lean) models a failed lookup
+on finite tables. The same [length calculation](../lean/Shikaku/Codegen.lean)
+used by both code generators covers every load exactly when all three
+length checks pass. `executeFinite_eq` proves that checking these lengths
+up front preserves the result of checking individual loads as they
+execute. The Rust VM independently computes its own requirements.
 
 The compiler proof has a different job. `emit_correct` applies to any
 stack and continuation. In `(lt word:0 word:1)`, first the left subtree
@@ -132,6 +138,11 @@ It also charges at least one load per leaf. This lower bound stops
 oversized expansions early. The existing assembler checks the exact
 count and stack depth, including the second load of `facts.unix` in the
 chained certificate comparison.
+
+The [quota condition](ARITHMETIC.md) expands to nine instructions.
+Each occurrence reserves all nine during expansion. The typed helper
+`Expr.sumLe` builds existing comparison, window, and logical nodes;
+there is no new opcode or word result.
 
 Each predicate contributes one subtree. With right-associated conjunctions,
 the three calls in `status` produce `eligible AND (matches AND valid)`.
@@ -240,6 +251,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | A required out-of-range selector guard denies even a negated policy | `Surface.guardPolicy_rejects` in Lean |
 | The 24 caveat bytes implement the case distinction with any padding | `CaveatExample.checked` in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/caveat.rs) checks against those bytes |
 | Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
+| For decoded programs, finite tables add precisely the three length checks | [`requirements_iff`, `executeFinite_eq`, and `preparation_iff`](../lean/Shikaku/Preparation.lean) in Lean |
+| The quota bytes compare the mathematical sum for every triple of machine words | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) in Lean; [Kani comparison](AUDIT.md#check-the-generated-rust) for the fixed Rust program |
 | Specializing any byte stream preserves the Lean VM result, including rejection | `specialize_correct` in Lean |
 | Specializing the status bytes recovers the typed policy and agrees with the reference | `Status.specialized` and `Status.specialized_iff` |
 | The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
@@ -258,8 +271,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 
 Prove a one-instruction simulation for the Rust interpreter first. Relate
 the initialized prefix of its stack array, in reverse order, to the Lean
-list. Relate a successful lookup to the corresponding total input, and
-model absent inputs separately. Then lift the step result to a whole
+list. Relate Rust's validation counters and checked reads to the finite
+tables in `Preparation.lean`. Then lift the step result to a whole
 validated byte slice by induction on the number of instructions left.
 This requires semantics for the actual Rust implementation, including
 its validator and limits. A second handwritten Lean VM would still leave

@@ -4,6 +4,14 @@ Notable changes to the `shikaku` crate follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- `Program::evaluate` now checks all required input table lengths before
+  executing the first instruction. A short table still returns
+  `MissingInput`, and an insufficient budget still takes precedence.
+
 ## 0.1.1 (2026-12-23)
 
 ### Added

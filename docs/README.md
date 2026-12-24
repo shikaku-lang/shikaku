@@ -68,8 +68,10 @@ Pick one question and follow it across that boundary.
 | Why do two spellings give one program? | [`parse`](../lean/Shikaku/Parser.lean#L164) and [`Expr`](../lean/Shikaku/Core.lean) | [`compileSource`](../lean/Shikaku/Frontend.lean#L28) and [file comparisons](../lean/Check.lean) |
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L87) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
-| Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L188) | [`Program::validate`](../rust/src/lib.rs#L144) and [VM tests](../rust/tests/vm.rs) |
-| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`step` in Rust](../rust/src/lib.rs#L381) |
+| Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
+| Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L188) | [`Program::validate`](../rust/src/lib.rs#L145) and [VM tests](../rust/tests/vm.rs) |
+| How many inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs#L202) |
+| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) | [`step` in Rust](../rust/src/lib.rs#L396) |
 | Can an instruction panic? | [Argument and scope](AUDIT.md#check-one-rust-instruction) | [Kani harnesses](../rust/src/proofs.rs) |
 | Can I use this VM from C? | [C interface](../rust/FFI.md) and [header](../rust/include/shikaku.h) | [Grant example](../rust/examples/grant.c) and [Rust wrapper](../rust/src/ffi.rs) |
 | Who generates Rust? | [`specialize`](../lean/Shikaku/Specialize.lean#L132) and [`render`](../lean/Shikaku/Rust.lean#L85) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
@@ -85,6 +87,8 @@ Pick one question and follow it across that boundary.
   can check two leases even when their resource type disappears from the bytecode.
 - [Sum types and exhaustive matching](ENUMS.md) checks a first-party
   macaroon caveat and shows why inactive payloads cannot change the answer.
+- [Arithmetic](ARITHMETIC.md) checks a quota without overflowing a word
+  and explains how to check each invocation before execution.
 - [Grammar](GRAMMAR.md) specifies Shikaku v0.1 source (`.shk`), bytecode
   (`.shkc`), and execution limits.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies
@@ -99,8 +103,8 @@ a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
-- [Arithmetic](ARITHMETIC.md) checks a quota without overflowing a word,
-  then uses the same rule to explain byte lengths and resource bounds.
+- [Byte lengths](ARITHMETIC.md#byte-lengths) would reuse the quota rule
+  to check a slice against the actual length of an input.
 - [Shared data declarations](GENERICS.md) could let Proofbuf and Shikaku
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:

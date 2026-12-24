@@ -75,6 +75,18 @@ Using the same [type parameter](docs/GENERICS.md) twice rules out
 comparing a job lease with a window lease. The VM reads just the two
 deadlines. It never loads the resource IDs.
 
+The [quota policy](examples/quota.shk) asks whether a request fits:
+
+```rust
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+```
+
+At `u64::MAX`, a request for one more byte returns false, even if the
+limit is also `u64::MAX`. The [compiler](docs/ARITHMETIC.md) compares
+the mathematical sum without storing it in a word.
+
 For a larger example, [follow a software update](docs/TUF.md).
 The [TUF policy](examples/tuf.shk) checks which delegated role can
 supply a file and when the client can reuse cached metadata.
@@ -104,12 +116,11 @@ None of these execution paths needs Lean at runtime.
 ## Where we're headed
 
 **Every admitted authorization program must terminate with a well-defined
-result, within a statically established resource bound.** The VM already
-checks stack depth and counts instructions before execution. The
-[arithmetic proposal](docs/ARITHMETIC.md) shows how to check a quota
-even when the sum exceeds a machine word. It also asks what the host
-must check up front so a missing input or insufficient workspace cannot
-interrupt a decision.
+result, within a statically established resource bound.** The VM checks
+stack depth, instruction budget, and input table lengths before running
+a policy. The [finite-input proof](lean/Shikaku/Preparation.lean) explains
+why these checks suffice in the Lean model. Future byte operations
+will also need [workspace bounds](docs/ARITHMETIC.md#three-different-memory-bounds).
 
 **Central policy, local decisions.** A security team should be able to
 [write and publish one policy](docs/DEPLOYMENT.md) for production

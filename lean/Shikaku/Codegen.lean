@@ -20,17 +20,21 @@ structure InputShape where
   words : Nat := 0
   ids : Nat := 0
 
+/-- Take the maximum of the lengths required so far and by this load.
+Widen before adding one so that index 255 requires 256 slots. -/
+def InputShape.record (s : InputShape) : Op → InputShape
+  | .flag i => { s with flags := max s.flags (i.toNat + 1) }
+  | .word i => { s with words := max s.words (i.toNat + 1) }
+  | .ident i => { s with ids := max s.ids (i.toNat + 1) }
+  | _ => s
+
+/-- Start with empty tables. [Preparation](Preparation.lean) proves the
+result accounts for every load, even in code with no typed source. -/
+def requiredInputs (ops : List Op) : InputShape :=
+  ops.foldl InputShape.record {}
+
 /-- Reuse the compiler's traversal: every load in the tree appears once
 in the instruction list. No operation other than a load reads a table. -/
-def inputs (p : Expr .flag) : InputShape :=
-  -- An empty table suffices until we see its first index. Take the
-  -- maximum of the lengths required so far and by this load, widening
-  -- before adding one so that index 255 requires 256 slots.
-  (compile p).foldl (init := {}) fun s op =>
-    match op with
-    | .flag i => { s with flags := max s.flags (i.toNat + 1) }
-    | .word i => { s with words := max s.words (i.toNat + 1) }
-    | .ident i => { s with ids := max s.ids (i.toNat + 1) }
-    | _ => s
+def inputs (p : Expr .flag) : InputShape := requiredInputs (compile p)
 
 end Shikaku

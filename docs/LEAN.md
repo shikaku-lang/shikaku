@@ -147,8 +147,12 @@ The [Rust validator](../rust/src/lib.rs) uses the same idea when it
 substitutes zeros and false values for actual inputs.
 
 Lean's `Facts` provides a value for every index. A Rust slice can end
-early. A missing slot is a separate error that you can reproduce in
-[the first tutorial](TUTORIAL.md#put-a-clock-on-it).
+early. [`FiniteFacts`](../lean/Shikaku/Preparation.lean) models this
+with three lists. If a policy loads word 2, even once, the word list
+needs at least three entries. `requirements_iff` proves the maximum
+of these requirements per table covers exactly the loads that occur.
+`preparation_iff` adds these bounds to the conditions for a decision.
+Try a missing slot in [the first tutorial](TUTORIAL.md#put-a-clock-on-it).
 
 ## Where do the names go?
 
