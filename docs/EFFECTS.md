@@ -22,13 +22,15 @@ with 200. Checking **both** deadlines requires `now < 100` and
 `now < 200`, so the original limit holds.
 
 **Draft proposal.** Let applications define what a caveat means. Give
-Shikaku control over how caveats combine. Start with two properties
+Shikaku control over how caveats combine. Start with three properties
 that we can study without changing the [grammar or VM](GRAMMAR.md):
 
 - **Effect soundness:** a program can only use operations in its
   statically inferred set. Start by tracking which inputs it may read.
 - **Attenuation:** appending a restriction cannot authorize a request
   its parent denied. Prove this once for the composition rule.
+- **Noninterference:** a restriction must not let a reader distinguish
+  private inputs that the parent kept indistinguishable.
 
 Both versions of the service could propose only `Read`. An effect
 checker that knows just the operation name accepts both. We need the
@@ -123,11 +125,12 @@ Let `p` be the policy already attached to the credential, `c` the new
 condition, `q` the complete requested action (including its target and
 arguments), and `f` a trusted snapshot such as the authenticated subject
 and current time. Write `allows` for the policy decision after recognition
-and authentication. The verifier owns the outer conjunction:
+and authentication. The service chooses which parts of the request and
+facts the caveat sees through `view`. The verifier owns the conjunction:
 
 ~~~text
 allows(append(p, c), q, f) =
-    allows(p, q, f) && satisfied(c, q, f)
+    allows(p, q, f) && satisfied(c, view(q, f))
 ~~~
 
 A true result requires the left operand to be true. That gives us the
@@ -199,6 +202,60 @@ the strict endpoint. The third catches replacement of the earlier
 deadline. The fourth catches a change of object without a change of
 effect kind.
 
+## Attenuation does not imply confidentiality
+
+Suppose the owner's identity is private. The [status
+policy](../examples/status.shk) needs `grant.owner` to check that the
+reader is a different principal. Imagine letting a holder append this
+first-party caveat using those same inputs:
+
+~~~rust
+require grant.owner < grant.reader;
+~~~
+
+Both operands are [ordered words](TYPES.md#how-the-frontend-checks-a-predicate).
+Hold the request fixed and let all other checks pass:
+
+| Owner | Reader | Parent | With caveat |
+| --- | --- | --- | --- |
+| 1 | 2 | Allow | Allow |
+| 3 | 2 | Allow | Deny |
+
+The caveat proposes no action and only removes permission. The reader
+still learns whether the owner's number is below 2. A denial is an
+observation even when it carries no explanation.
+
+### Give each caveat its own input boundary
+
+Check `reads(c)` against the service's allowance for the caveat,
+independently of the parent's. In the status layout the verifier may
+load the reader and owner from word slots 0 and 1. A caveat allowed
+only the reader must fail validation if it loads slot 1, even through
+a helper. Pass only the approved projection to the evaluator.
+
+The host must also show that changing private inputs preserves the
+view. An allowed flag computed as `owner < reader` would disclose
+exactly the same bit without loading the owner in the caveat.
+
+### Compose the proofs
+
+Compare two runs with the same public exchanges and the same caveats.
+Assume the parent produces identical reply bytes. At admission and each
+delivery, prove that the two views agree on every slot in `reads(c)`.
+On total inputs, the proposed reads lemma gives equal caveat decisions.
+For each attempt, keep the parent's reply if the caveat passes at both
+admission and delivery. Otherwise use a fixed denial for that query.
+Induction over the caveats preserves equality of the entire transcript,
+including retries.
+
+[`reader_noninterference`](../lean/Shikaku/Reference.lean#L252-L267)
+already gives equal parent transcripts for different staged plans.
+[`history_noninterference`](../lean/Shikaku/Reference.lean#L317-L324)
+also permits private uploads between the same public exchanges.
+Both fix the grant and deadline. Neither proves owner privacy. The
+table compares different grants with identical parent decisions, a
+separate test of what the caveat can reveal.
+
 ## When does a framework need a proof?
 
 Suppose a framework wants to combine deadlines once at load time rather
@@ -259,6 +316,12 @@ a second application needs one.
    [specialization theorem](../lean/Shikaku/Specialize.lean#L137-L142)
    relates decisions on total inputs. Equality of decisions alone cannot
    prove which slots a machine touches.
+4. **Preserve reader observations.** Test the two owners above. Reject
+   the owner load, then try the allowed comparison flag above.
+   The second case must fail the view proof. For the Rust VM, also
+   account for missing inputs and budget errors. Fix the layout and
+   budget across runs and compare denials as well as successful bytes.
+   This claim excludes timing.
 
 The [enum lowering](ENUMS.md#lowering-one-match-to-shikaku-v01-bytecode)
 makes the distinction testable. `ReadOnly` ignores the deadline, yet
@@ -298,6 +361,8 @@ the language, answer two questions:
 - [Lucassen and Gifford][fx] give the conservative bound behind the
   inference rule. [Koka][koka] shows how to express polymorphism over
   effects if we eventually need it.
+- [Sabelfeld and Myers, section II.G](https://www.cs.cornell.edu/andru/papers/jsac/sm-jsac03.pdf#page=4)
+  explain noninterference as a comparison of observations across runs.
 
 [authority]: https://github.com/shikaku-lang/shikaku/pull/19
 [history]: https://www.microsoft.com/en-us/research/wp-content/uploads/2017/01/access-control-based-on-execution-history-ndss.pdf
