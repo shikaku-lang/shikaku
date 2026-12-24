@@ -370,3 +370,7 @@ passing a predicate as a value or enumerating types at runtime. They
 also say nothing about whether an argument is supplied or produced.
 That is a separate question for [modes](MODES.md). For examples of
 other choices, see [logic programming, types, and modes](INFLUENCES.md#logic-programming-types-and-modes).
+
+The [byte string proposal](BYTES.md) explores one restricted form of
+dependency: a constant can bound a field's length. Two fields with the
+same bound can still have different lengths at runtime.

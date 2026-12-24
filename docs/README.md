@@ -101,6 +101,8 @@ The following proposals explore extensions to the language:
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:
   checking a macaroon and issuing one.
+- [Byte arrays and slices](BYTES.md) shows how a borrowed input can
+  have a checked length without copying it or trusting a wire length.
 
 For maintenance, see the [build and test commands](../AGENTS.md#checks)
 and the [Rust release process](RELEASING.md).
