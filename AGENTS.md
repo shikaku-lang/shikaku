@@ -11,6 +11,14 @@ The host owns trust decisions and effects.
   over new VM operations. Define the semantics in Lean. Prove reusable
   rules for composing policies, and state the assumptions each host
   must meet. Keep evaluation bounded and inputs explicit.
+- Design toward this guarantee: **Every admitted authorization program
+  must terminate with a well-defined result, within a statically
+  established resource bound.** For each new operation, give a total
+  meaning on all admitted inputs, including inactive match arms. Show
+  how the VM can check its budget, operand depth, and temporary storage
+  before execution without trusting the compiler. Keep admission errors
+  distinct from a policy returning false. See the
+  [arithmetic proposal](docs/ARITHMETIC.md).
 - Design for one policy across [multiple hosts](docs/DEPLOYMENT.md).
   Specify each input's meaning, source, and units. Check that backends
   agree on the same policy and facts. Distinguish a denial from an
