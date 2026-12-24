@@ -101,6 +101,8 @@ The following proposals explore extensions to the language:
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:
   checking a macaroon and issuing one.
+- [A borrow checker for authority](AUTHORITY.md) asks how a client can
+  retry a launch request without giving the server a second right to launch.
 
 For maintenance, see the [build and test commands](../AGENTS.md#checks)
 and the [Rust release process](RELEASING.md).
