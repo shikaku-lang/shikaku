@@ -1,0 +1,225 @@
+// TUF 1.0.37, sections 5.1-5.7. See docs/TUF.md for the host contract.
+// The host chooses the question. Only AcceptTarget can authorize a file.
+enum Query { ReplaceTimestamp, Fresh, Reuse, Select, AcceptTarget, Provision }
+enum Role { A, C, B }
+
+struct Time(u64);
+struct Version(u64);
+struct KeyCount(u64);
+struct AccountCount(u64);
+
+struct Update {
+    start: Time,
+    root_expires: Time,
+    timestamp_expires: Time,
+    snapshot_expires: Time,
+    targets_expires: Time,
+}
+
+struct Timestamp {
+    has_previous: bool,
+    keys_rotated: bool,
+    previous: Version,
+    candidate: Version,
+    previous_snapshot: Version,
+    candidate_snapshot: Version,
+}
+
+// A and B are children of targets, in that order. C is A's only child.
+// B is last, so its terminating bit cannot affect the answer.
+struct Search {
+    top_level_verified: bool,
+    top_level_hit: bool,
+    a_terminates: bool,
+    c_terminates: bool,
+    file_verified: bool,
+}
+
+struct Delegation {
+    matches: bool,
+    lists: bool,
+    snapshot_bound: bool,
+    verified_keys: KeyCount,
+    threshold: KeyCount,
+    version: Version,
+    snapshot_version: Version,
+    expires: Time,
+}
+
+struct Provisioning {
+    accounts: AccountCount,
+    minimum: AccountCount,
+}
+
+predicate tuf(q: Query, role: Role, u: Update, ts: Timestamp, s: Search,
+              a: Delegation, c: Delegation, b: Delegation, p: Provisioning) {
+    require match q {
+        Query::ReplaceTimestamp => replace_timestamp(u, ts),
+        Query::Fresh => fresh(u),
+        Query::Reuse => reusable(role, u, a, c, b),
+        Query::Select => selected(role, u, s, a, c, b),
+        Query::AcceptTarget => accept_target(role, u, s, a, c, b),
+        Query::Provision => provisioned(p),
+    };
+}
+
+// Sections 5.3.10-11 and 5.4. A verified timestamp or snapshot key
+// rotation clears both trusted files, just as at first use.
+predicate replace_timestamp(u: Update, ts: Timestamp) {
+    require u.start < u.root_expires;
+    require u.start < u.timestamp_expires;
+    require 0 < ts.candidate;
+    require 0 < ts.candidate_snapshot;
+    require !ts.has_previous || ts.keys_rotated || advances(ts);
+}
+
+// Equal timestamps stop the refresh. A newer timestamp may name the same
+// snapshot, but cannot point back to an older one.
+predicate advances(ts: Timestamp) {
+    require ts.previous < ts.candidate;
+    require ts.previous_snapshot <= ts.candidate_snapshot;
+}
+
+// Sections 5.1-5.6. Use the final root and a single instant throughout.
+predicate fresh(u: Update) {
+    require u.start < u.root_expires;
+    require u.start < u.timestamp_expires;
+    require u.start < u.snapshot_expires;
+    require u.start < u.targets_expires;
+}
+
+// Section 5.6. Count distinct verified key IDs authorized by this parent.
+// A cache hit does not retain the previous parent's authorization.
+predicate current(u: Update, d: Delegation) {
+    require 0 < d.threshold;
+    require d.threshold <= d.verified_keys;
+    require d.snapshot_bound;
+    require 0 < d.version;
+    require d.version == d.snapshot_version;
+    require u.start < d.expires;
+}
+
+predicate reusable(role: Role, u: Update, a: Delegation, c: Delegation, b: Delegation) {
+    require match role {
+        Role::A => current(u, a),
+        Role::C => current(u, c),
+        Role::B => current(u, b),
+    };
+}
+
+// Section 5.6.7. A role must validate even to establish a miss.
+// Missing or invalid metadata cannot give a later role its turn.
+predicate hit(u: Update, d: Delegation) {
+    require d.matches;
+    require current(u, d);
+    require d.lists;
+}
+
+predicate miss(u: Update, d: Delegation) {
+    require current(u, d);
+    require !d.lists;
+}
+
+// Termination cuts off later siblings, never the matching role's children.
+predicate choose_c(u: Update, a: Delegation, c: Delegation) {
+    require a.matches;
+    require miss(u, a);
+    require hit(u, c);
+}
+
+predicate pass_c(u: Update, s: Search, c: Delegation) {
+    require !s.c_terminates;
+    require miss(u, c);
+}
+
+predicate pass_a(u: Update, s: Search, a: Delegation, c: Delegation) {
+    require !s.a_terminates;
+    require miss(u, a);
+    require !c.matches || pass_c(u, s, c);
+}
+
+predicate choose_b(u: Update, s: Search, a: Delegation, c: Delegation, b: Delegation) {
+    require !a.matches || pass_a(u, s, a, c);
+    require hit(u, b);
+}
+
+predicate selected(role: Role, u: Update, s: Search,
+                   a: Delegation, c: Delegation, b: Delegation) {
+    require !s.top_level_hit;
+    require match role {
+        Role::A => hit(u, a),
+        Role::C => choose_c(u, a, c),
+        Role::B => choose_b(u, s, a, c, b),
+    };
+}
+
+// Section 5.7. Check the bytes against the listing from the winning role.
+// A bad file cannot turn a hit into a miss and restart the search.
+predicate accept_target(role: Role, u: Update, s: Search,
+                        a: Delegation, c: Delegation, b: Delegation) {
+    require s.top_level_verified;
+    require fresh(u);
+    require selected(role, u, s, a, c, b);
+    require s.file_verified;
+}
+
+// Optional local restriction, not a TUF signature threshold.
+predicate provisioned(p: Provisioning) {
+    require 0 < p.minimum;
+    require p.minimum <= p.accounts;
+}
+
+entry tuf {
+    q = word:0 [ReplaceTimestamp, Fresh, Reuse, Select, AcceptTarget, Provision];
+    role = word:1 [A, C, B];
+
+    u.start = word:2;
+    u.root_expires = word:3;
+    u.timestamp_expires = word:4;
+    u.snapshot_expires = word:5;
+    u.targets_expires = word:6;
+
+    ts.has_previous = flag:8;
+    ts.keys_rotated = flag:9;
+    ts.previous = word:7;
+    ts.candidate = word:8;
+    ts.previous_snapshot = word:9;
+    ts.candidate_snapshot = word:10;
+
+    a.matches = flag:0;
+    s.a_terminates = flag:1;
+    a.lists = flag:2;
+    c.matches = flag:3;
+    s.c_terminates = flag:4;
+    c.lists = flag:5;
+    b.matches = flag:6;
+    b.lists = flag:7;
+
+    s.top_level_verified = flag:10;
+    s.top_level_hit = flag:11;
+    s.file_verified = flag:12;
+
+    a.snapshot_bound = flag:13;
+    a.verified_keys = word:11;
+    a.threshold = word:12;
+    a.version = word:13;
+    a.snapshot_version = word:14;
+    a.expires = word:15;
+
+    c.snapshot_bound = flag:14;
+    c.verified_keys = word:16;
+    c.threshold = word:17;
+    c.version = word:18;
+    c.snapshot_version = word:19;
+    c.expires = word:20;
+
+    b.snapshot_bound = flag:15;
+    b.verified_keys = word:21;
+    b.threshold = word:22;
+    b.version = word:23;
+    b.snapshot_version = word:24;
+    b.expires = word:25;
+
+    p.accounts = word:26;
+    p.minimum = word:27;
+}
