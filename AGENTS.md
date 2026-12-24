@@ -5,6 +5,35 @@ Start with [the grant proof](lean/Shikaku/Time.lean), [design](docs/DESIGN.md),
 Keep the policy language first-order, deterministic, and free of I/O.
 The host owns trust decisions and effects.
 
+## Design principles
+
+- Keep the trusted core small. Prefer typed libraries and compiler checks
+  over new VM operations. Define the semantics in Lean. Prove reusable
+  rules for composing policies, and state the assumptions each host
+  must meet. Keep evaluation bounded and inputs explicit.
+- Design for one policy across [multiple hosts](docs/DEPLOYMENT.md).
+  Specify each input's meaning, source, and units. Check that backends
+  agree on the same policy and facts. Distinguish a denial from an
+  evaluation error. Neither permits the requested action.
+- Distinguish naming a resource from holding authority over it. Reserve
+  "capability" for an unforgeable reference or handle whose possession
+  authorizes specific operations on a particular object. Explain how the
+  host protects and resolves it. Decoding a job ID proves no authority.
+- For a contract or protocol step, specify the permitted effects and
+  remaining authority separately for success, denial, and error.
+  Identify who commits the state change and how they resolve races.
+  In the [proposed launch protocol](README.md#where-were-headed), the
+  host must consume the pending handoff without dispatch if the final
+  check returns `false`, `MissingInput`, or `BudgetExceeded`.
+- Prove that appending a restriction cannot turn denial into permission.
+  Check confidentiality separately: even a veto can leak a bit. Give each
+  untrusted predicate its own input allowance. Check that the host does
+  not encode secrets in allowed fields. Compare observable replies
+  across runs that differ only in private facts.
+- Test claims over histories. Counting dispatches cannot tell whether
+  a failed handoff was revived. Try restoring authorization after a
+  failed final check and retrying the same operation.
+
 ## Boundaries
 
 - Keep the semantics, bytecode compiler, and proofs in `lean/`. Match the

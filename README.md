@@ -8,7 +8,8 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-Shikaku is an experimental language for writing authorization rules.
+Shikaku is an experimental language for writing, running, and verifying
+authorization policies.
 You can use a rule to model check Rust code with Kani, run bytecode in
 an embedded Rust VM, or generate a standalone Rust function or
 [WebAssembly module](docs/WASM.md).
@@ -25,7 +26,7 @@ it delivers the reply.
 
 Here is the part that handles revocation.
 
-```text
+```rust
 predicate status(grant: Grant, request: Request, facts: Facts) {
     require eligible(grant, facts);
     require matches(grant, request, facts);
@@ -49,7 +50,7 @@ the cached reply.
 
 For a rule with alternatives, [match a caveat](examples/caveat.shk):
 
-```text
+```rust
 predicate satisfied(c: Caveat, r: Request) {
     require match c {
         Caveat::ReadOnly => r.is_read,
@@ -96,9 +97,41 @@ and use the same bytes in each workflow.
 The host chooses a policy, supplies fresh facts, and acts on the result.
 None of these execution paths needs Lean at runtime.
 
-For future work, see [one policy across several services](docs/DEPLOYMENT.md),
-[language-specific backends](docs/BACKENDS.md), and
-[proving a decision in a zkVM](docs/PROVING.md).
+## Where we're headed
+
+**Central policy, local decisions.** A security team should be able to
+[write and publish one policy](docs/DEPLOYMENT.md) for production
+services written in different languages. Each service would run the VM
+locally. Given the same facts, a gateway and a worker should reach
+the same decision. The worker checks again before delivery, so it can
+withhold a reply if the grant has since been revoked.
+
+**Delegation.** An access control list (ACL) can name Alice as a reader
+of job 7. We also want to support the [object-capability
+model](docs/GENERICS.md#other-use-cases) (OCap). Alice could give a
+monitor an unforgeable handle that lets it read just that job's status.
+Passing the number 7 grants no such authority.
+
+**Smart contracts.** Today's VM returns a Boolean. We want to build a
+smart contract language on that foundation. Given the current state,
+a transaction, and explicit facts, a contract would describe the
+permitted next state and effects. The host would enforce the transition.
+
+**Denying an effect and consuming authority are independent operations.**
+For example, a request with the wrong token leaves the owner's launch
+approval intact. Once the owner commits to a launch, a failed final
+check must consume the pending handoff without dispatching the job.
+Neither case sends a command. Only the first permits a fresh attempt.
+
+**Protocol verification.** As a verification language for engineering
+authorization protocols, Shikaku should let us [reason about whole
+histories](docs/LEAN.md#from-an-answer-to-a-reply). Proving at most one
+dispatch still permits a single dispatch after a failed final check.
+We also need to prove that restoring authorization cannot revive the
+spent handoff.
+
+Other directions include [language-specific backends](docs/BACKENDS.md)
+and [proving a decision in a zkVM](docs/PROVING.md).
 
 ## Run the policy
 
