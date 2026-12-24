@@ -94,6 +94,46 @@ private def checkSurface : IO (List UInt8) := do
   unless (← requireOk source) == (← requireOk "(and flag:0 (not flag:255))") do
     throw <| IO.userError "predicate argument binding changed"
 
+  -- Pin the grouping and the scope of each negation against the core
+  -- syntax. The stack holds n pending values before the first of n - 1
+  -- right-associated ORs, so 32 alternatives fit and 33 exceed the limit.
+  let replaceBody := fun (body : String) => source.replace "live(b); require !live(a)" body
+  let choices := replaceBody "!live(a) || b.ok || !live(b)"
+  let expected := "(or (not flag:255) (or flag:0 (not flag:0)))"
+  unless (← requireOk choices) == (← requireOk expected) do
+    throw <| IO.userError "disjunction grouping or negation changed"
+  let many := fun (n : Nat) =>
+    replaceBody (String.intercalate " || " (List.replicate n "live(a)"))
+  discard <| requireOk (many 32)
+  reject (many 33)
+  for bad in ["|", "| |", "|||", "|| missing(b) ||", "|| both(a, b) ||"] do
+    reject (choices.replace "||" bad)
+  reject (replaceBody "live(a) ||")
+
+  -- A positive start and an age of at most 60 seconds use a 61-second
+  -- half-open interval. Both constants must remain in the program.
+  let window := "struct Time(u64);
+    struct Report { start: Time, now: Time }
+    predicate fresh(r: Report) {
+      require 0 < r.start;
+      require within(r.start, 61, r.now);
+    }
+    entry fresh { r.start = word:0; r.now = word:1; }"
+  let bounds := "(and (lt const:0 word:0) (within word:0 const:61 word:1))"
+  unless (← requireOk window) == (← requireOk bounds) do
+    throw <| IO.userError "literal comparison or window changed"
+  let upper := window.replace "0 < r.start" "r.start == 255"
+  unless (← requireOk upper) ==
+      (← requireOk (bounds.replace "lt const:0 word:0" "eq.word word:0 const:255")) do
+    throw <| IO.userError "right-hand literal changed"
+  for bad in ["00", "256", "-1", "1x"] do
+    reject (upper.replace "255" bad)
+    reject (window.replace "61" bad)
+  reject (window.replace "now: Time" "now: u64")
+  reject (replaceBody "live(a) || b.ok == 0")
+  let withId := (window.replace "now: Time" "now: id").replace "word:1" "id:1"
+  reject (withId.replace "within(r.start, 61, r.now)" "r.now == 1")
+
   -- Mutate a known-good module, so an unrelated syntax error in a
   -- shared wrapper cannot make a whole group of negative tests pass.
   for (before, after) in [

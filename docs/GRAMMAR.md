@@ -90,13 +90,15 @@ namedList   = named, { ",", named }, [ "," ] ;
 named       = name, ":", typeExpr ;
 predicate   = "predicate", name, [ typeParams ], "(", namedList, ")", "{",
               requirement, { requirement }, "}" ;
-requirement = "require", (condition | [ "!" ], matchExpr), ";" ;
+requirement = "require", (condition, { "||", condition } | [ "!" ], matchExpr), ";" ;
 matchExpr   = "match", name, "{", arm, { ",", arm }, [ "," ], "}" ;
 arm         = name, "::", name, [ "(", name, ")" ], "=>", condition ;
 condition   = [ "!" ], (operand | call)
-            | operand, ("==" | "!=" | "<" | "<="), operand
+            | operand, comparison, (operand | byte)
+            | byte, comparison, operand
             | operand, "<=", operand, "<", operand
-            | "within", "(", operand, ",", operand, ",", operand, ")" ;
+            | "within", "(", operand, ",", (operand | byte), ",", operand, ")" ;
+comparison  = "==" | "!=" | "<" | "<=" ;
 operand     = field | name ;
 call        = name, "(", name, { ",", name }, [ "," ], ")" ;
 field       = name, ".", name, { ".", name } ;
@@ -133,6 +135,15 @@ strict ordering. The decimal rule for `byte` is given below.
   In `within(start, width, now)`, the endpoints must have the same word
   type. The width may be any word type. The host must supply the
   correct units; the compiler does not infer units from type names.
+- A binary comparison may use a decimal byte on either side of a word
+  operand. A window width may also be a decimal byte. The compiler
+  widens the literal to a word without allocating a host slot. The
+  endpoints of a window and all operands of a chain remain paths.
+- A requirement such as `require a.ok || !b.ok || check(c);` succeeds
+  if any alternative holds. Each `!` binds only to its flag or call.
+  Group alternatives to the right and evaluate every branch in source
+  order. A match is a whole requirement. Use a helper predicate to
+  include a match or several requirements in one alternative.
 - Parameters have record or enum types. Calls pass whole parameters by
   position, with matching nominal types. Predicates cannot capture caller names.
   A module has at most 32 predicates, all reachable from the single

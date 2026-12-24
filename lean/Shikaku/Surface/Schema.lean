@@ -159,8 +159,8 @@ private def checkCondition (m : Module) (pred : Predicate) : Condition → Check
       charge ty.weight
       actual := ty :: actual
     discard <| infer target.typeParams (target.params.map Prod.snd) actual.reverse
-  | .flag a => checkPath m pred a
-  | .compare _ a b => do
+  | .flag a | .compareLit _ _ a _ => checkPath m pred a
+  | .compare _ a b | .withinLit a _ b => do
     checkPath m pred a
     checkPath m pred b
   | .chain a b c | .within a b c => do
@@ -178,6 +178,8 @@ private def checkBodies (m : Module) : Check Unit := do
       try
         match clause.test with
         | .test test => checkCondition m pred test
+        | .alternatives items =>
+          for (_, test) in items do checkCondition m pred test
         | .cases param arms =>
           let some (.app name []) := pred.params.lookup param | throw "expected an enum parameter"
           unless (m.enums.lookup name).isSome do throw s!"expected an enum, got {name}"
