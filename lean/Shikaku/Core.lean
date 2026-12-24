@@ -64,6 +64,14 @@ inductive Expr : Ty → Type where
   | le (a b : Expr .word) : Expr .flag
   | within (start width now : Expr .word) : Expr .flag
 
+/-- Lower the whole comparison `a + b <= c` on word slots. A limit
+below the first operand cannot fit. Otherwise the window contains
+the limit exactly when the sum is too large. [Quota](Quota.lean) proves
+this identity without adding an expression or instruction for a sum. -/
+def Expr.sumLe (a b c : UInt8) : Expr .flag :=
+  .and (.le (.word a) (.word c))
+       (.not (.within (.word a) (.word b) (.word c)))
+
 /-- Evaluate a tree against one set of facts. Lean infers `t` from the tree,
 so a comparison returns a `Bool` and its operands already have the types
 the comparison needs. No runtime type test or failure case is necessary. -/

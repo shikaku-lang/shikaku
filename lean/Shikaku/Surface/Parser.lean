@@ -57,6 +57,7 @@ inductive Condition where
   | compare (op : String) (lhs rhs : Path)
   | compareLit (op : String) (literalFirst : Bool) (field : Path) (value : UInt8)
   | chain (lo mid hi : Path)
+  | sumLe (used request limit : Path)
   | within (start width now : Path)
   | withinLit (start : Path) (width : UInt8) (now : Path)
   | call (name : String) (args : List String)
@@ -153,7 +154,7 @@ private def lex (source : String) : Except String (List Token) := do
           continue
     -- Adjacent '>' tokens close successive applications, as in
     -- Lease<Lease<JobId>>. Only '=>' combines them with another token.
-    unless "{}[](),.;:!=<>/|".toList.contains c do
+    unless "{}[](),.;:!=<>/|+".toList.contains c do
       throw s!"byte {pos}: unexpected character"
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
@@ -323,6 +324,17 @@ private def condition : P Condition := do
   let root ← name
   if ← accept "(" then return .call root (← separated ")" name)
   let lhs ← afterRoot root
+
+  -- A plus starts one complete Boolean test, never a word expression.
+  -- Require three fields: a bare match binder is not a field path.
+  if ← accept "+" then
+    let request ← path
+    expect "<="
+    let limit ← path
+    if lhs.2.isEmpty || request.2.isEmpty || limit.2.isEmpty then
+      throw "a + b <= c requires three fields"
+    return .sumLe lhs request limit
+
   let op := (← peek).text
   unless ["==", "!=", "<", "<="].contains op do return .flag lhs
 

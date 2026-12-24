@@ -18,7 +18,7 @@ The host owns trust decisions and effects.
   how the VM can check its budget, operand depth, and temporary storage
   before execution without trusting the compiler. Keep admission errors
   distinct from a policy returning false. See the
-  [arithmetic proposal](docs/ARITHMETIC.md).
+  [arithmetic guide](docs/ARITHMETIC.md).
 - Design for one policy across [multiple hosts](docs/DEPLOYMENT.md).
   Specify each input's meaning, source, and units. Check that backends
   agree on the same policy and facts. Distinguish a denial from an
@@ -66,6 +66,9 @@ The host owns trust decisions and effects.
 - Compare [the generic lease](examples/lease.shk) with `Lease.program`
   and the [Rust test](rust/tests/lease.rs). Keep Proofbuf dependencies
   in [the separate schema experiment](tests/proofbuf/).
+- Check [the quota](examples/quota.shk) against `Quota.program` and
+  `Quota.finite_decision`. Compare each execution path with a widened
+  sum, not another implementation of the same window rewrite.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -178,9 +181,12 @@ lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.s
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+lake env lean -DwarningAsError=true --run Main.lean specialize ../quota.shkc .lake/quota.rs
+cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
 ```
 
 Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
@@ -200,6 +206,7 @@ cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
 SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
 SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
+SHIKAKU_QUOTA_FILE=../quota.shkc cargo test --locked --test quota
 cargo test --locked --test tuf -- --include-ignored
 ```
 
@@ -220,9 +227,9 @@ For changes to the interpreter, review the [step model](docs/AUDIT.md#check-one-
 and rerun it. Check the maximum number of pops, the table reads, and
 the depth range against every opcode before relying on the result.
 
-For changes to specialization or the VM, run the [Kani comparison](docs/AUDIT.md#check-the-generated-rust)
-against the checked status bytes. Regenerate the Rust fixture with
-`specialize` and review the diff instead of editing it by hand.
+For changes to specialization or the VM, run the [Kani comparisons](docs/AUDIT.md#check-the-generated-rust)
+against the checked status and quota bytes. Regenerate the Rust fixtures
+with `specialize` and review the diff instead of editing them by hand.
 
 Only for an intentional change to the shared vectors, use
 `lake env lean --run Check.lean --write-fixtures` from `lean/` and review

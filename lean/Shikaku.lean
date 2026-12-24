@@ -2,6 +2,8 @@ import Shikaku.Caveat
 import Shikaku.Frontend
 import Shikaku.Grant
 import Shikaku.Lease
+import Shikaku.Preparation
+import Shikaku.Quota
 import Shikaku.Rust
 import Shikaku.Status
 import Shikaku.Validation
@@ -17,10 +19,14 @@ The names below give several ways to explore the language.
 * Start with an answer you can compute. [Time](Shikaku/Time.lean) defines
   `validAt64`. [Grant](Shikaku/Grant.lean) ties the corresponding interval
   to the bytes that the [Rust VM](../rust/src/lib.rs) consumes.
+  [Quota](Shikaku/Quota.lean) reuses that proof to check an exact sum
+  without computing it in a word.
 * Start with a file. [Main](Main.lean) calls `compileSource` in
   [Frontend](Shikaku/Frontend.lean). Follow `parse` to the typed tree
   and `assemble` to the bytes. [Validation](Shikaku/Validation.lean)
   explains how to check even bytes that never went through this compiler.
+  [Preparation](Shikaku/Preparation.lean) adds finite host tables and
+  proves exactly when every requested input is available.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.

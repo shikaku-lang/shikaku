@@ -104,18 +104,22 @@ After building and compiling the grant above, run from `lean/`:
 
 ```sh
 lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
+lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc
 mkdir -p .lake/wasm
-cp ../grant.shkc ../status.shkc .lake/wasm/
+cp ../grant.shkc ../status.shkc ../quota.shkc .lake/wasm/
 lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
 lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
+lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/quota.shkc .lake/wasm/quota.wasm
 lake env lean -DwarningAsError=true --run CheckWasm.lean
 cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
 ```
 
 [CheckWasm.lean](../lean/CheckWasm.lean) adds a constant policy,
 a sparse policy with the maximum signature, and a chain of 1,023
-negations. The test-only Rust crate instantiates all five modules
+negations. The test-only Rust crate instantiates all six modules
 with Wasmi and compares each answer with the independent Rust VM.
+For the [quota](../examples/quota.shk), both must agree with a
+[widened sum](../rust/tests/fixtures/quota_cases.rs) on 2,744 triples.
 The [status vectors](../rust/tests/fixtures/status.txt) also carry
 answers from [the reference policy](../lean/Shikaku/Reference.lean).
 These tests exercise generated files. They do not prove equivalence.
@@ -131,9 +135,9 @@ unchanged, and return exactly one i32, 0 or 1. If its value is `r`,
 then `execute f b n = some (r == 1)`. Proving only that a successful
 call returns the right result would let a module that always traps pass.
 
-1. **Relate arguments to facts.** For each load, prove its index is
-   covered by `inputs p`. Restrict the corresponding Lean natural numbers
-   to the u64 range. Prove extraction of each packed bit, unsigned
+1. **Relate arguments to facts.** [`requirements_iff`](../lean/Shikaku/Preparation.lean)
+   covers every load in `compile p` given the table lengths in `inputs p`.
+   For the actual Wasm arguments, prove extraction of each packed bit, unsigned
    interpretation of each word, and equality of two halves exactly when
    the original 16 bytes agree. No condition is needed on unused slots.
 2. **Prove instruction selection.** Follow [`emit_correct`](../lean/Shikaku/Compiler.lean).

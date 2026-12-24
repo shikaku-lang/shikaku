@@ -136,6 +136,7 @@ The letters `a` and `b` in a call stand for whole parameters.
 | `x == y`, `x != y` | Same source type, represented by words or identifiers | Equality, optionally followed by negation |
 | `x < y`, `x <= y` | Same source type, represented by words | Unsigned comparison |
 | `x <= y < z` | All three have the same word type | Conjoin the two comparisons, loading `y` twice |
+| `x + y <= z` | Three plain `u64` fields | Check `x <= z` and negate the window starting at `x` with width `y` and observation `z` |
 | `within(x, y, z)` | Same word type for `x` and `z`; any word type for `y` | Test `x <= z < x + y` |
 
 Here "word type" includes every nominal wrapper of `u64`. There is no
@@ -145,11 +146,16 @@ two `Principal` values can be ordered if both wrap `u64`. Even a
 author still have to agree on units. A future unit system would need
 more than the names of the wrappers.
 
+The [quota comparison](ARITHMETIC.md) deliberately requires plain
+`u64` fields. Three `Principal` fields fail even though their types
+agree and the VM would store them as words. There is no operation
+that returns the sum as a word.
+
 Alternatives in `require r.clear || r.enrolled;` must each be Boolean.
 Every alternative is evaluated. Use multiple requirements for conjunction.
 
 In `require 0 < r.start;` the literal has the word type of `r.start`.
-A comparison can take one literal on either side. A literal width in
+A binary comparison can take one literal on either side. A literal width in
 `within(r.start, 61, r.now)` uses the units of the endpoints. These
 decimal constants range from 0 to 255 and take no host slots.
 

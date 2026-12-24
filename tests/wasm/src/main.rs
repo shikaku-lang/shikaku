@@ -9,11 +9,14 @@ use shikaku::{Facts, Program};
 use std::{env, fs, path::PathBuf};
 use wasmi::{Engine, Func, Instance, Module, Store, Val};
 
+#[path = "../../../rust/tests/fixtures/quota_cases.rs"]
+mod quota_cases;
+
 fn main() {
     let dir = PathBuf::from(env::args_os().nth(1).expect("expected artifact directory"));
     let engine = Engine::default();
 
-    for name in ["grant", "status", "literals", "high", "deep"] {
+    for name in ["grant", "quota", "status", "literals", "high", "deep"] {
         let bytes = fs::read(dir.join(format!("{name}.shkc"))).unwrap();
         let program = Program::validate(&bytes).unwrap();
 
@@ -34,6 +37,15 @@ fn main() {
         };
         match name {
             "grant" => grant(&mut pair),
+            // Both backends use the window identity. Check their
+            // common answer against the mathematical sum as well.
+            "quota" => quota_cases::for_each(|words, expected| {
+                let facts = Facts {
+                    words: &words,
+                    ..Facts::default()
+                };
+                assert_eq!(pair.check(facts), expected, "{words:?}");
+            }),
             "status" => status(&mut pair),
             "literals" => {
                 pair.check(Facts::default());

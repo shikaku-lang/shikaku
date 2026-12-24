@@ -24,6 +24,12 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 -- which statements require successful compilation and which quantify
 -- over arbitrary bytes, including programs the compiler never emits.
 #check Shikaku.validAt64_eq
+#check Shikaku.Quota.fits_iff
+#check Shikaku.Quota.fits64_iff
+#check Shikaku.Quota.lower_eq
+#check Shikaku.Quota.assembled
+#check Shikaku.Quota.decision
+#check Shikaku.Quota.finite_decision
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
@@ -42,6 +48,9 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.CaveatExample.checked
 #check Shikaku.CaveatExample.assembled
 #check Shikaku.validation_iff
+#check Shikaku.requirements_iff
+#check Shikaku.executeFinite_eq
+#check Shikaku.preparation_iff
 #check Shikaku.specialize_correct
 #check Shikaku.Wasm.within_eq
 
@@ -58,6 +67,12 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 -- Display the transitive axiom dependencies of the same selection, so a
 -- reviewer can inspect each theorem even when the full audit passes.
 #print axioms Shikaku.validAt64_eq
+#print axioms Shikaku.Quota.fits_iff
+#print axioms Shikaku.Quota.fits64_iff
+#print axioms Shikaku.Quota.lower_eq
+#print axioms Shikaku.Quota.assembled
+#print axioms Shikaku.Quota.decision
+#print axioms Shikaku.Quota.finite_decision
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
@@ -76,6 +91,9 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.CaveatExample.checked
 #print axioms Shikaku.CaveatExample.assembled
 #print axioms Shikaku.validation_iff
+#print axioms Shikaku.requirements_iff
+#print axioms Shikaku.executeFinite_eq
+#print axioms Shikaku.preparation_iff
 #print axioms Shikaku.specialize_correct
 #print axioms Shikaku.Wasm.within_eq
 #print axioms Shikaku.Status.specialized

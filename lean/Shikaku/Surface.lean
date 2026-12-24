@@ -213,6 +213,15 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     let c ← getField now
     sameType a c
     return .within (← word a) (.lit width) (← word c)
+  | .sumLe used request limit =>
+    -- A nominal timestamp also lives in the word table. Require the
+    -- source type u64 on all three paths before discarding their types.
+    let a ← getField used
+    let b ← getField request
+    let c ← getField limit
+    unless a.ty == "u64" && b.ty == "u64" && c.ty == "u64" do
+      throw "a + b <= c requires three plain u64 fields"
+    return .sumLe a.index b.index c.index
   | .chain lo mid hi =>
     let a ← getField lo
     let b ← getField mid
@@ -336,7 +345,9 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         let nested ← bind scope target.params args
         expand m slots (key :: active) callee nested depth
       | _ =>
-        reserve 1
+        -- A sum comparison emits five loads, two tests, NOT, and AND.
+        -- Charge all nine at every use, even in inactive match arms.
+        reserve (match test with | .sumLe .. => 9 | _ => 1)
         liftM (lowerTest (resolve slots scope payload) test)
 
     -- Joining n nonempty subtrees uses n - 1 ANDs. Charge them before

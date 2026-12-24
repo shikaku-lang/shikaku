@@ -3,7 +3,7 @@ import Shikaku
 /-!
 # Generate boundary cases for the [Wasm comparison](../tests/wasm/src/main.rs)
 
-The CLI produces the grant and status modules. Add three boundary
+The CLI produces the grant, status, and quota modules. Add three boundary
 scenarios here. Each pair contains exactly the bytes the Rust VM will
 read and the standalone Wasm module specialized from those same bytes.
 Run from `lean/` as described in [the guide](../docs/WASM.md).
