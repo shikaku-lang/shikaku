@@ -169,6 +169,7 @@ lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.sh
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
@@ -191,6 +192,7 @@ cargo run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 cargo run --locked --example status -- ../status.shkc
 SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
 SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
+cargo test --locked --test tuf -- --include-ignored
 ```
 
 For the [Proofbuf examples](docs/GENERICS.md#proofbuf-substitute-before-choosing-a-wire-type),

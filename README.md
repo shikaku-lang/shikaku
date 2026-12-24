@@ -75,6 +75,10 @@ Using the same [type parameter](docs/GENERICS.md) twice rules out
 comparing a job lease with a window lease. The VM reads just the two
 deadlines. It never loads the resource IDs.
 
+For a larger example, [follow a software update](docs/TUF.md).
+The [TUF policy](examples/tuf.shk) checks which delegated role can
+supply a file and when the client can reuse cached metadata.
+
 **New to logic languages?** [Follow one lost reply](docs/TUTORIAL.md)
 from a Rust truth table to the four instructions that check a grant's
 lifetime. You'll also see why a retry can get a different answer from

@@ -8,6 +8,8 @@
    a Rust function, or use a policy only when model checking with Kani.
 3. [What does a proof buy me?](LEAN.md) Run a Lean definition, read a
    theorem, and follow the result all the way to a reader's reply.
+4. [Which role can supply an update?](TUF.md) Check a TUF delegation
+   search, including what happens when the first role has no match.
 
 Have Rust and no Lean installation? Start with the [12-byte example](../rust/README.md#quick-start).
 For the full demo, [compile and run the status policy](../README.md#run-the-policy).

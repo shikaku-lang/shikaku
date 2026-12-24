@@ -63,6 +63,8 @@ jobs:
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
           lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
+      - name: Compile the TUF client example
+        run: lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
       - name: Reproduce the Rust predicate from the checked bytecode
         run: |
           lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
@@ -82,6 +84,7 @@ jobs:
           cargo +stable run --locked --example status -- ../status.shkc
           SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo +stable test --locked --test caveat
           SHIKAKU_LEASE_FILE=../lease.shkc cargo +stable test --locked --test lease
+          cargo +stable test --locked --test tuf -- --include-ignored
 
   rust:
     runs-on: ubuntu-24.04
