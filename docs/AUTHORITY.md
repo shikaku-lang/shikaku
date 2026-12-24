@@ -20,8 +20,11 @@ transition commit(request, now) {
 
 transition handoff(current, now) {
     consume pending(plan);
-    require live(plan, current, now);
-    emit dispatch(plan);
+    if live(plan, current, now) {
+        emit dispatch(plan);
+    } else {
+        suppress;
+    }
 }
 ```
 
@@ -35,14 +38,20 @@ is a fresh view of the grant, approvals, policy generation, binding, and
 supervisor acknowledgment. `live` checks them and the deadline against
 the original plan at handoff.
 
-Nothing takes effect while evaluating a rule. If a requirement fails,
-the rule proposes no change. A successful `commit` leaves two things:
+Nothing takes effect while evaluating a rule. A failed `require` rejects
+the transition without changing state. A wrong token therefore leaves
+the approval available. A successful `commit` leaves two things:
 
 - A **spent record** lets an authorized retry recover the job identity.
   It neither contains the command nor certifies that it ran.
 - A **pending handoff** belongs only to the invocation that won the
   commit. It can be used once or abandoned. Recovery cannot recreate
   it from the spent record.
+
+Without the pending handoff, `handoff` is rejected. For its holder,
+**both branches succeed**. Both consume the handoff and keep the spent
+record. The terminal `if` selects only the effect: `emit` permits a send,
+while `suppress` permits none. No resource moves inside the branches.
 
 `emit` describes one attempt to send the plan. It does no I/O. The
 host must enforce the transition before acting on it. Copying an effect
@@ -168,6 +177,27 @@ a successful trace with a lost reply and an authorized retry. This is
 an at-most-once claim per operation, not a promise that a command runs
 or that its external effects happen exactly once.
 
+### A failed final check is terminal
+
+Suppose we wrote `require live(plan, current, now);` before an unconditional
+`emit`. Compare the counts for one operation:
+
+| Event | With `require`: (H, D) | With `suppress`: (H, D) |
+| --- | --- | --- |
+| Commit | (1, 0) | (1, 0) |
+| Final check returns false | (1, 0) | (0, 0) |
+| Authorization becomes valid again | (1, 0) | (0, 0) |
+| Retry handoff | (0, 1) | (0, 0) |
+
+Both histories satisfy the count bound. Even requiring `live` at every
+send misses the bug: the retry happens when `live` is true.
+
+Prove a separate property for each operation ID. When the holder invokes
+`handoff` with `live = false`, the step must send nothing and leave the
+operation spent with `U = A = H = D = 0`. No later step can dispatch it.
+Prove this by induction on the remaining steps: none can create a holding
+from zero, and a send requires `H = 1`.
+
 ### Connect a trace to a running host
 
 The host must make each race look like one ordering of these steps:
@@ -178,8 +208,9 @@ The host must make each race look like one ordering of these steps:
    Treat a recovered decision as evidence for lookup only. Never restore
    an older approval or let a second guard act on a copied snapshot.
 3. After any blocking work, serialize the final live check and nonblocking
-   handoff with cancellation and revocation. If the check fails, take
-   the suppression step. A failed check cannot undo the earlier commit.
+   handoff with cancellation and revocation. The host must consume the
+   handoff as part of that decision. It cannot discard a false result
+   and try again with fresh facts. If interrupted, never restore it.
 
 For example, commit at tick 39 and finish writing the journal at tick 40,
 the exclusive deadline. The operation stays spent with zero dispatches.
@@ -248,7 +279,10 @@ it leaves anything for the next request.
    The projection includes the spent record and any outstanding handoff.
    Observe attempts at the worker boundary, including failures. Use Kani
    on a bounded Rust model for two racing starts, expiry during commit,
-   and retry after suppression.
+   and the retry history above. Use the pending right and the facts at
+   the handoff call to identify a failed final check. Do not rely on the
+   host reporting suppression. A host that rejects the call and keeps
+   the right must fail this test even though it passes the count bound.
    [A fixed-program check](DESIGN.md#which-parts-are-checked) would not
    establish refinement for arbitrary concurrent histories.
 
