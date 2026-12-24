@@ -97,6 +97,8 @@ a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
+- [Effects and attenuation](EFFECTS.md) asks how to let a holder add a
+  caveat without granting access to a new request.
 - [Shared data declarations](GENERICS.md) could let Proofbuf and Shikaku
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:
