@@ -99,6 +99,8 @@ a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
+- [Arithmetic](ARITHMETIC.md) checks a quota without overflowing a word,
+  then uses the same rule to explain byte lengths and resource bounds.
 - [Shared data declarations](GENERICS.md) could let Proofbuf and Shikaku
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:

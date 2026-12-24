@@ -103,6 +103,14 @@ None of these execution paths needs Lean at runtime.
 
 ## Where we're headed
 
+**Every admitted authorization program must terminate with a well-defined
+result, within a statically established resource bound.** The VM already
+checks stack depth and counts instructions before execution. The
+[arithmetic proposal](docs/ARITHMETIC.md) shows how to check a quota
+even when the sum exceeds a machine word. It also asks what the host
+must check up front so a missing input or insufficient workspace cannot
+interrupt a decision.
+
 **Central policy, local decisions.** A security team should be able to
 [write and publish one policy](docs/DEPLOYMENT.md) for production
 services written in different languages. Each service would run the VM

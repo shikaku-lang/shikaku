@@ -388,7 +388,7 @@ produce a missing discharge.
 | `Signed<Grant>` | A reusable envelope with a concrete payload. | Authenticated purpose, key selection, and verification. Compare [RFC 8725, sections 3.11 and 3.12][purpose]. |
 | `Redactable<T>` and `Disclosure<T>` | A salted original and a later choice of opening or commitment. | Prove the same commitment for a valid opening. A hidden subtree alone cannot establish that all critical fields were understood. |
 | `Instant<Clock>`, `Duration<Clock>` | A phantom argument could distinguish Unix seconds from monotonic ticks without storing another value. | Generic scalar wrappers and a shared-clock rule for `within`. [Today's rule](TYPES.md#how-the-frontend-checks-a-predicate) accepts any word as width. |
-| `Bytes<16>`, `BoundedList<C, 32>` | Exact length versus maximum count. | Start with schema bounds. Defer general arithmetic in types and specify the cost of traversal before adding it to policies. |
+| `[u8; 16]`, `[u8; 0..=32]` | Exactly 16 bytes versus at most 32. | The [arithmetic proposal](ARITHMETIC.md#byte-lengths) starts with byte strings. General collections need their own traversal bounds. |
 | `Signed<T, Scheme>` | Distinguish algorithms and tie key and signature types together. | A choice of algorithm must determine the related types. A signing method also needs the corresponding key and a correctness law. |
 | `Capability<R, A>` and C-lists | Describe the resource and allowed operations on a host-issued handle. A closed sum can describe a fixed set of handle types. | The host protects references and resolves them in the right C-list. A decoded record grants no authority. Open-ended collections might later need existential types. |
 
