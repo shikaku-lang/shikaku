@@ -98,6 +98,10 @@ Pick one question and follow it across that boundary.
 
 ## Background and proposals
 
+Start with the [RFC index](../rfcs/README.md) for proposed language changes,
+including [unsigned integer widths](../rfcs/0001-unsigned-integers.md).
+The [grammar](GRAMMAR.md) describes what the compiler accepts today.
+
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
 a service should accept, and for what purpose.
 
