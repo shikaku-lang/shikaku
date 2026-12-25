@@ -46,6 +46,7 @@ Neither layout dictates the other.
 | --- | --- |
 | What could the projects share? | Named scalars, nested records, and fixed-arity type constructors. |
 | What can replace `T`? | A scalar, a fully applied record, or an enclosing type parameter. No bare constructors or defaults. |
+| What can replace `const N: nat`? | A decimal word literal or an enclosing constant parameter. A width must be 1 through 64. |
 | When are types equal? | Same declaration and recursively equal arguments. Matching layouts are insufficient. |
 | How much inference? | Check generic predicates once for arbitrary types. Infer substitutions only at calls. Require concrete entry points. |
 | What survives on the wire? | Proofbuf field numbers, criticality, and concrete wire types. Neither type arguments nor Shikaku slot numbers are serialized as metadata. |
@@ -182,6 +183,50 @@ around `Principal` would serve no layout constraint here.
 | The schema records parameter bindings in a [`Brand`][brand], including inherited scopes. | **Simplify.** Track declaration identity plus ordered arguments in the compiler. Start with top-level declarations only. |
 | Omitted arguments stand for `AnyPointer`. | **Reject.** A bare `Lease` is a type error. Inference at a predicate call must still determine every parameter. |
 
+## Constant parameters
+
+The [counter policy](../examples/counter.shk) asks whether a device
+reported more events in the second snapshot. The two samples must use
+the same counter width:
+
+```rust
+struct Sample<const N: nat> { count: u<N> }
+
+predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
+    require before.count < after.count;
+}
+
+predicate check(a: Sample<8>, b: Sample<8>) {
+    require advanced(a, b);
+}
+```
+
+Here `N` stands for a natural number and `u<N>` stands for a type.
+The field requires `1 <= N <= 64`. A caller passing its own constant
+on to `Sample` inherits that constraint. A declaration containing
+`Sample<65>` fails even if no requirement reads the field. The bound
+comes from the use as a width, not from `nat` itself. The compiler
+accepts natural constants up to `2^64 - 1` in positions with no
+stricter constraint.
+
+At the call, matching `Sample<N>` against `Sample<8>` fixes the
+predicate's `N` to 8. The second parameter must agree. Changing
+only `b` to `Sample<16>` fails: comparing integers of different
+widths by value does not make their enclosing record types equal.
+`Sample<u8>` is also invalid because `u8` is a type, not a number.
+
+Inside `advanced`, the compiler knows the two fields are unsigned,
+but their common width is still unknown. A comparison to 1 would work
+at every width. A comparison to 2 would fail at one bit. The latter
+is a type error even if the only call supplies eight-bit inputs.
+
+At the concrete entry, the host supplies two words and no width
+argument. The comparison needs two loads and a test. Each of the
+two [range checks](ARITHMETIC.md#narrow-inputs) adds four instructions,
+for `3 + 2 * 4 = 11` total. Inputs 254 and 255 allow. Inputs 255 and
+256 deny: the comparison succeeds, but the second word exceeds 255.
+This is ordinary ordering, not a wraparound counter.
+
 ## What the type checker must establish
 
 ```rust
@@ -194,9 +239,9 @@ predicate invalid<T>(a: Lease<T>, b: Lease<T>) {
 
 A type parameter denotes one complete type, fixed but unknown inside the
 definition. The first line assumes equality, which v0.2 only supplies for
-words and identifiers of matching nominal types. The second assumes a
-field. Neither assumption follows from `T`, even if every caller happens
-to use a suitable type.
+[compatible words and identifiers](TYPES.md#how-the-frontend-checks-a-predicate).
+The second assumes a field. Neither assumption follows from `T`,
+even if every caller happens to use a suitable type.
 
 1. **Resolve declarations.** Give each parameter a local identity. Check
    names, arities, and field types before layout. Permit `Lease<Lease<JobId>>`,

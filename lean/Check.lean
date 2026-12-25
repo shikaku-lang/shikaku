@@ -233,7 +233,7 @@ private def checkGenerics : IO Unit := do
     let some entry := m.predicates.lookup m.entry | throw <| IO.userError "missing lease entry"
     let .ok leaves := Surface.Schema.check m entry | throw <| IO.userError "invalid lease schema"
     let expected := ["x", "y"].flatMap fun root =>
-      [((root, field), ty), ((root, "until"), "Timestamp")]
+      [((root, field), Surface.TypeExpr.app ty []), ((root, "until"), .app "Timestamp" [])]
     unless leaves == expected && (← requireOk policy) == Lease.program do
       throw <| IO.userError s!"unexpected lease layout for {ty}"
 
@@ -287,6 +287,193 @@ private def checkGenerics : IO Unit := do
     throw <| IO.userError "wrong last leaf of a full flag table"
   reject (tree 1)
   reject (tree 23)
+
+/-- Compare the bytes from [narrow.shk](../examples/narrow.shk) with
+the fixed vector in the proof. The Rust and Wasm tests use the same
+input ranges, but compute the expected sum independently in u128. -/
+private def checkNarrowQuota : IO Unit := do
+  let source ← IO.FS.readFile "../examples/narrow.shk"
+  let bytes ← requireOk source
+
+  -- The body has one sum comparison. Each field adds one outer AND.
+  -- Rotate the bindings without changing any slot assignments.
+  let core := "(and (and (and (sum.le word:0 word:1 word:2)
+    (le word:0 const:15)) (le word:1 const:15)) (le word:2 const:31))"
+  let reordered := (source.replace "q.used = word:0;" "").replace "q.limit = word:2;"
+    "q.limit = word:2; q.used = word:0;"
+  unless bytes == Widths.quotaProgram && bytes == (← requireOk core) &&
+      bytes == (← requireOk reordered) do
+    throw <| IO.userError "width checks differ from the proved quota vector"
+
+  -- Exhaust 16 x 16 x 32 valid triples, then include each field's
+  -- first invalid word and the largest host word in each position.
+  -- Compare in Nat even when the mathematical sum needs 65 bits.
+  let counters := List.range 17 ++ [2^64 - 1]
+  for a in counters do
+    for b in counters do
+      for c in List.range 33 ++ [2^64 - 1] do
+        let facts : FiniteFacts := { words := [a.toUInt64, b.toUInt64, c.toUInt64] }
+        let expected := decide (a < 16 ∧ b < 16 ∧ c < 32 ∧ a + b ≤ c)
+        unless executeFinite facts bytes 16 == some expected do
+          throw <| IO.userError s!"narrow quota disagrees at {a}, {b}, {c}"
+  unless executeFinite { words := [16, 0] } bytes 16 == none &&
+      executeFinite { words := [16, 0, 16] } bytes 15 == none do
+    throw <| IO.userError "a width denial hid missing input or an insufficient budget"
+
+/-- A constraint on the entry must survive even if the policy ignores
+the value or negates the only test on it. Use one raw word so the
+input and cost changes from narrowing are visible. -/
+private def checkWidths : IO Unit := do
+  let policy := fun ty test =>
+    "struct R { ok: bool, n: " ++ ty ++ " }
+     predicate p(r: R) { require " ++ test ++ "; }
+     entry p { r.ok = flag:0; r.n = word:0; }"
+
+  -- The same 64-bit comparison needs no guard. At widths 9 through
+  -- 63 the maximum needs a wide literal but still costs one step.
+  for n in [1, 4, 8, 9, 13, 16, 32, 63, 64] do
+    let ty := s!"u<{n}>"
+    let last : Nat := 2^n - 1
+    let src := policy ty "r.n == r.n"
+    let bytes ← requireOk src
+    let steps := if n == 64 then 3 else 7
+    let size := 4 + 2 * steps + (if n > 8 && n < 64 then 8 else 0)
+    let allows := fun (x : Nat) => executeFinite { words := [x.toUInt64] } bytes steps
+    unless bytes.length == size && allows 0 == some true && allows last == some true &&
+        (n == 64 || allows (last + 1) == some false) do
+      throw <| IO.userError s!"incorrect bound or cost for {ty}"
+    if [8, 16, 32, 64].contains n then
+      unless bytes == (← requireOk (policy s!"u{n}" "r.n == r.n")) do
+        throw <| IO.userError s!"alias changed {ty}"
+  for ty in ["u<0>", "u<65>", "u<01>", "u<18446744073709551616>", "u<N>",
+             "u<1 + 1>", "u<r.n>", "u", "u<>", "u<4,5>", "u8<4>", "u13"] do
+    reject (policy ty "r.ok")
+  reject (policy "u<1>" "r.n")
+
+  -- A check inside empty would become a grant under negation. A check
+  -- in just one branch would miss the true alternative. The last body
+  -- never reads r.n at all.
+  let negated := policy "u<4>" "!empty(r)" ++
+    " predicate empty(r: R) { require r.n == 0; }"
+  for src in [negated, policy "u<4>" "r.ok || r.n == 1", policy "u<4>" "r.ok"] do
+    let bytes ← requireOk src
+    let eval := fun words => executeFinite { flags := [true], words := words } bytes 1024
+    unless eval [15] == some true && eval [16] == some false && (eval []).isNone do
+      throw <| IO.userError "missing or malformed input escaped a width check"
+
+  -- Inactive payloads still need in-range public padding. An arm can
+  -- use its binder in a bit test, but the mask must fit that payload.
+  let arms := "enum E { Skip, Mask(u<3>) }
+    predicate p(e: E) { require match e {
+      E::Skip => 0 + 0 == 0, E::Mask(n) => contains_bits(n, 4) }; }
+    entry p { e = word:0 [Skip, Mask]; e.Mask = word:1; }"
+  let code ← requireOk arms
+  let apply := fun words => executeFinite { words := words } code 1024
+  unless apply [0, 0] == some true && apply [0, 8] == some false &&
+      apply [1, 4] == some true && apply [1, 3] == some false &&
+      apply [2, 0] == some false && (apply [0]).isNone do
+    throw <| IO.userError "bad selector or narrow arm payload"
+  reject (arms.replace "n, 4" "n, 8")
+  reject (arms.replace "Mask(n) => contains_bits(n, 4)" "Mask(u8) => contains_bits(u8, 4)")
+
+/-- Width equality is stricter than comparability. In a generic
+declaration, a literal must fit every substitution, and two names
+need not be equal just because the entry happens to instantiate both
+at the same width. -/
+private def checkWidthTypes : IO Unit := do
+  let sample ← IO.FS.readFile "../examples/counter.shk"
+  let count ← requireOk sample
+  unless count == (← requireOk "(and (and (lt word:0 word:1)
+      (le word:0 const:255)) (le word:1 const:255))") do
+    throw <| IO.userError "wrong counter instantiation"
+  reject (sample.replace "b: Sample<8>" "b: Sample<16>")
+  reject (sample.replace "Sample<8>" "Sample<u8>")
+  let body := "before.count < after.count"
+  discard <| requireOk (sample.replace body "contains_bits(before.count, 1)")
+  for invalid in ["before.count < 2", "2 < after.count", "contains_bits(before.count, 2)",
+                  "intersects_bits(4, after.count)"] do
+    reject (sample.replace body invalid)
+
+  -- Forward the width through another declaration. The intermediate
+  -- type can be used only as a phantom argument and still needs checking.
+  let outer := "struct Outer<const M: nat> { inner: Sample<M> }
+    struct Phantom<T, const L: nat> { ok: bool }"
+  discard <| requireOk (sample ++ outer ++ "struct Good { p: Phantom<Outer<1>, 65> }")
+  for bad in ["struct Bad { i: Outer<65> }", "struct Bad { p: Phantom<Outer<0>, 8> }",
+              "struct Bad<N> { i: Sample<N> }", "struct Bad<const N: nat> { a: N }",
+              "struct Bad { p: Phantom<4, 1> }", "struct Bad { p: Phantom<u16, u8> }",
+              "struct Bad<const N: nat, N> { n: u<N> }", "struct Bad<u8> { ok: bool }",
+              "struct Bad { i: Sample<18446744073709551616> }", "struct Bad(u<65>);",
+              "enum Bad { A(u<0>) }", "struct u { x: bool }", "struct u8(id);"] do
+    reject (sample ++ outer ++ bad)
+
+  -- Infer a width inside a type argument and normalize its alias
+  -- before matching. In a generic body, distinct N and M remain
+  -- distinct even if both actual arguments are u8 at the entry.
+  let boxed := "struct Box<T> { x: T }
+    predicate pair<const N: nat>(a: Box<u<N>>, b: Box<u<N>>) {
+      require contains_bits(a.x, b.x);
+    }
+    predicate relay<const N: nat, const M: nat>(a: Box<u<N>>, b: Box<u<M>>) {
+      require a.x <= b.x;
+    }
+    predicate check(a: Box<u8>, b: Box<u<8>>) { require pair(a,b); require relay(a,b); }
+    entry check { a.x = word:0; b.x = word:1; }"
+  discard <| requireOk boxed
+  for bad in ["pair(a,b)", "contains_bits(a.x, b.x)", "within(a.x, 1, b.x)"] do
+    reject (boxed.replace "a.x <= b.x" bad)
+  reject (boxed.replace "pair<const N: nat>" "pair<const N: nat, const X: nat>")
+
+  -- Comparisons widen only plain integers. A wrapped four-bit field
+  -- keeps its own name and still rejects raw 16 and the literal 16.
+  let fields := "struct Version(u<4>); struct Length(u<4>);
+    struct R { a: Version, b: Length, c: u<4>, d: u8 }
+    predicate p(r: R) { require r.a == 4; require 5 <= r.b; require r.c < r.d; }
+    entry p { r.a = word:0; r.b = word:1; r.c = word:2; r.d = word:3; }"
+  let code ← requireOk fields
+  unless executeFinite { words := [4, 5, 15, 16] } code 1024 == some true &&
+      executeFinite { words := [4, 16, 15, 16] } code 1024 == some false do
+    throw <| IO.userError "lost a nominal field's range"
+  for bad in ["r.a == r.b", "r.a < r.c", "r.b < 16", "16 <= r.c",
+              "contains_bits(r.c, r.d)", "contains_bits(r.a, 1)",
+              "r.c + r.a <= r.d", "within(r.c, 1, r.d)"] do
+    reject (fields.replace "r.c < r.d" bad)
+  discard <| requireOk (fields.replace "r.c < r.d" "r.c <= r.d < r.c")
+  discard <| requireOk (fields.replace "r.c < r.d" "r.c + 16 <= r.d")
+
+/-- Normalizing the spelling of a scalar must not make a previously
+valid type too deep. Conversely, even unused narrow fields must be
+included in the preflight cost of the emitted program. -/
+private def checkWidthLimits : IO Unit := do
+  -- 31 record constructors and one scalar fill the depth budget.
+  -- Type and constant arguments share the 32-position list limit.
+  let nestedType := fun depth ty => String.join (List.replicate depth "Box<") ++
+    ty ++ String.join (List.replicate depth ">")
+  let phantom := fun ty =>
+    "struct Box<T> { ok: bool } predicate p(x: " ++ ty ++
+    ") { require x.ok; } entry p { x.ok = flag:0; }"
+  for ty in ["u64", "u<64>"] do
+    unless (← requireOk (phantom (nestedType 31 ty))) == [83, 72, 75, 1, 1, 0] do
+      throw <| IO.userError "width changed the depth of a scalar"
+    reject (phantom (nestedType 32 ty))
+  let params := String.intercalate "," ((List.range 31).map fun i => s!"T{i}")
+  let tag := fun last => "struct Tag<" ++ params ++ ",const N: nat" ++ last ++ "> { x: u<N> }"
+  discard <| requireOk (phantom "Box<u8>" ++ tag "")
+  reject (phantom "Box<u8>" ++ tag ",T")
+
+  -- The quota body needs four instructions. Another 255 x 4
+  -- instructions fit exactly; a 256th guard would exceed 1,024.
+  let many := fun n =>
+    let fields := (List.range n).map fun i => s!"n{i}: u<4>"
+    let bindings := (List.range n).map fun i => s!"x.n{i} = word:{i};"
+    "struct R { " ++ String.intercalate "," fields ++
+      " } predicate p(x: R) { require x.n0 + x.n1 <= x.n2; } entry p {" ++
+      String.join bindings ++ "}"
+  let full ← requireOk (many 255)
+  unless full.length == 4 + 2 * 1024 &&
+      executeFinite { words := List.replicate 255 0 } full 1024 == some true do
+    throw <| IO.userError "narrow input guards exhausted the stack or cost too much"
+  reject (many 256)
 
 /-- Exercise the actual text parser as well as the arithmetic identity.
 Keep the three slots fixed when changing the spelling of the condition. -/
@@ -718,6 +905,10 @@ def main (args : List String) : IO Unit := do
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
   checkQuota
+  checkNarrowQuota
+  checkWidths
+  checkWidthTypes
+  checkWidthLimits
   checkWords
   checkGenerics
   checkExpansion

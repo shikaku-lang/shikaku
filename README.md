@@ -89,6 +89,22 @@ the mathematical sum without storing it in a word. You can also check
 an exact state change with `before + credit == after`, or check a debit
 with `after + debit == before`. Neither can silently wrap.
 
+The [same rule](examples/narrow.shk) works with four-bit counters
+and a five-bit limit:
+
+```rust
+struct Quota {
+    used: u<4>,
+    request: u<4>,
+    limit: u<5>,
+}
+```
+
+With 15 bytes used, one more fits a limit of 16. Supplying 16 as
+the four-bit counter itself [denies the request](docs/ARITHMETIC.md#narrow-inputs).
+The host still passes ordinary words. A [generic predicate](examples/counter.shk)
+can take the width as a compile-time parameter.
+
 An [upload policy](examples/upload.shk) can require every requested
 permission, forbid either of two operations even if granted, and cap
 the size without asking the host to supply the limit:

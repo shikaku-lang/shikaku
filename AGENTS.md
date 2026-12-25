@@ -75,6 +75,10 @@ The host owns trust decisions and effects.
 - Check [the quota](examples/quota.shk) against `Quota.program` and
   `Quota.finite_decision`. Compare each execution path with a widened
   sum. Keep both encodings and the `Quota.window_eq_sum` proof.
+- For [the narrow quota](examples/narrow.shk), compare the complete
+  host words against the declared ranges. Keep invalid words in the
+  [shared cases](rust/tests/fixtures/narrow_cases.rs): a valid sum
+  does not excuse an out-of-range counter.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -188,11 +192,14 @@ lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.s
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 lake env lean -DwarningAsError=true --run Main.lean specialize ../quota.shkc .lake/quota.rs
 cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
+lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
+cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
 ```
 
 Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
@@ -213,6 +220,7 @@ cargo run --locked --example status -- ../status.shkc
 SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
 SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
 SHIKAKU_QUOTA_FILE=../quota.shkc cargo test --locked --test quota
+SHIKAKU_NARROW_FILE=../narrow.shkc cargo test --locked --test narrow
 cargo test --locked --test tuf -- --include-ignored
 ```
 

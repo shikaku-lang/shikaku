@@ -14,11 +14,13 @@ set_option autoImplicit false
 
 namespace Shikaku.Surface
 
-/-- Distinguish a parameter of the current declaration from a named
-constructor. Even a scalar such as `JobId` is an application, with
-zero arguments. The declaration checker verifies argument counts. -/
+/-- In `Sample<N>` and `Sample<8>` the argument is a variable or a
+natural literal. Give literals their own constructor: a substitution
+can replace `N` but must never rewrite 8. The declaration checker
+distinguishes type variables from constant variables by position. -/
 inductive TypeExpr where
   | var (key : String)
+  | num (value : Nat)
   | app (key : String) (args : List TypeExpr)
 
 namespace TypeExpr
@@ -29,6 +31,7 @@ namespace TypeExpr
 mutual
 private def same : TypeExpr → TypeExpr → Bool
   | .var a, .var b => a == b
+  | .num a, .num b => a == b
   | .app f xs, .app g ys => f == g && sameArgs xs ys
   | _, _ => false
 
@@ -61,6 +64,7 @@ instance : LawfulBEq TypeExpr where
 `Lease<JobId>` and `Lease<WindowId>` remains visible. -/
 def render : TypeExpr → String
   | .var key => key
+  | .num n => toString n
   | .app key [] => key
   | .app key args => key ++ "<" ++ String.intercalate ", " (args.map render) ++ ">"
 
@@ -71,6 +75,7 @@ scope: if it contains a variable also named `T`, do not substitute
 that variable a second time. -/
 def subst (s : String → TypeExpr) : TypeExpr → TypeExpr
   | .var key => s key
+  | .num n => .num n
   | .app key args => .app key (args.map (subst s))
 
 /-- First replacing a helper's parameters with `s`, then the caller's
@@ -81,6 +86,7 @@ theorem subst_comp (s t : String → TypeExpr) (x : TypeExpr) :
   cases x with
   -- A variable is the definition of the composed replacement.
   | var key => simp only [subst]
+  | num n => simp only [subst]
   | app key args =>
     -- Substitution preserves the constructor. Combine successive maps
     -- to compare the two computations on each smaller argument.
@@ -89,12 +95,19 @@ theorem subst_comp (s t : String → TypeExpr) (x : TypeExpr) :
     apply List.map_congr_left
     exact fun a _ => subst_comp s t a
 
-/-- Count a constructor as one node, then combine its arguments'
-measurements with `join`. Varying `cost` lets us charge each occurrence
-of a parameter for the entire type that will replace it. -/
+/-- A record contributes one node in addition to its arguments.
+An unsigned scalar stores a single constant leaf: count its width,
+but do not charge again for the `u` tag. Thus `u64` retains its cost
+of one even when normalized to `u<64>` for structural matching. The
+parser and schema checker permit no nested type under this tag. -/
+private def headCost (key : String) : Nat := if key == "u" then 0 else 1
+
+/-- Combine argument measurements with `join`. Varying `cost` lets
+us charge each parameter for the type or constant replacing it. -/
 private def measure (join : List Nat → Nat) (cost : String → Nat) : TypeExpr → Nat
   | .var key => cost key
-  | .app _ args => 1 + join (args.map (measure join cost))
+  | .num _ => 1
+  | .app key args => headCost key + join (args.map (measure join cost))
 
 /-- Measuring each replacement at the point where it will be inserted
 gives exactly the measurement of the expanded tree. This holds for
@@ -103,17 +116,18 @@ private theorem measure_subst (join : List Nat → Nat) (s : String → TypeExpr
     measure join (fun key => measure join (fun _ => 1) (s key)) x =
       measure join (fun _ => 1) (x.subst s) := by
   -- At a parameter, both sides measure the same replacement. At an
-  -- application, both add one to the same function of the argument
+  -- application, both add the same head cost to the argument
   -- measurements. Apply the theorem to each strictly smaller argument.
   cases x with
   | var key => simp only [subst, measure]
+  | num n => simp only [subst, measure]
   | app key args =>
     simp only [subst, measure, List.map_map]
-    apply congrArg (fun xs => 1 + join xs)
+    apply congrArg (fun xs => headCost key + join xs)
     apply List.map_congr_left
     exact fun a _ => measure_subst join s a
 
-/-- Number of constructor and variable occurrences, counting repeats.
+/-- Number of named types, variables, and constants, counting repeats.
 For example, `Pair<JobId, JobId>` has weight three, not two. -/
 def weight (x : TypeExpr) : Nat := measure List.sum (fun _ => 1) x
 

@@ -10,6 +10,8 @@ use shikaku::{Facts, Program};
 use std::{env, fs, path::PathBuf};
 use wasmi::{Engine, Func, Instance, Module, Store, Val};
 
+#[path = "../../../rust/tests/fixtures/narrow_cases.rs"]
+mod narrow_cases;
 #[path = "../../../rust/tests/fixtures/quota_cases.rs"]
 mod quota_cases;
 
@@ -20,6 +22,7 @@ fn main() {
     for name in [
         "grant",
         "quota",
+        "narrow",
         "below",
         "exact",
         "over",
@@ -53,6 +56,15 @@ fn main() {
         match name {
             "grant" => grant(&mut pair),
             "quota" => quota(&mut pair, |sum, limit| sum <= limit),
+            // Use the original host words, including malformed ones.
+            // Truncating to four bits here would turn 16 into zero.
+            "narrow" => narrow_cases::for_each(|words, expected| {
+                let facts = Facts {
+                    words: &words,
+                    ..Facts::default()
+                };
+                assert_eq!(pair.check(facts), expected, "{words:?}");
+            }),
             "below" => quota(&mut pair, |sum, limit| sum < limit),
             "exact" => quota(&mut pair, |sum, limit| sum == limit),
             "over" => quota(&mut pair, |sum, limit| limit < sum),

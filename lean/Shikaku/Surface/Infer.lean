@@ -8,7 +8,7 @@ have type `Lease<T>`. At a call, `Lease<JobId>` binds `T` to `JobId`.
 A second argument of type `Lease<WindowId>` must fail even though both
 resources would use the same VM table.
 
-The frontend supplies the callee's type parameter names and two lists
+The frontend supplies the callee's generic parameter names and two lists
 of [type trees](TypeExpr.lean). The formal trees contain the variables
 we can bind. The actual trees belong to the caller and remain fixed.
 Matching returns a fresh substitution, with no slot numbers attached.
@@ -32,7 +32,7 @@ private def bindVar (vars : List String) (env : Bindings) (key : String) (actual
       if known == actual then .ok env
       else .error s!"conflicting types for '{key}': {known} and {actual}"
     | none => .ok ((key, actual) :: env)
-  else .error s!"undeclared type parameter '{key}'"
+  else .error s!"undeclared generic parameter '{key}'"
 
 -- An application must have the same constructor on both sides.
 -- Descend into its arguments together, consuming exactly one formal
@@ -42,10 +42,12 @@ private def bindVar (vars : List String) (env : Bindings) (key : String) (actual
 mutual
 private def matchType (vars : List String) (env : Bindings) : TypeExpr → TypeExpr → MatchResult
   | .var key, arg => bindVar vars env key arg
+  | .num n, .num m =>
+    if n == m then .ok env else .error s!"expected {n}, got {m}"
   | .app f xs, .app g ys =>
     if f == g then matchTypes vars env xs ys
     else .error s!"expected {f}, got {g}"
-  | .app f _, .var k => .error s!"expected {f}, got type parameter '{k}'"
+  | x, y => .error s!"expected {x}, got {y}"
 
 private def matchTypes (vars : List String) (env : Bindings) : List TypeExpr → List TypeExpr → MatchResult
   | [], [] => .ok env
@@ -65,7 +67,7 @@ def infer (vars : List String) (formal actual : List TypeExpr) : Except String (
   | .error msg => .error msg
   | .ok env =>
     match vars.find? (fun k => (env.lookup k).isNone) with
-    | some key => .error s!"cannot infer type parameter '{key}'"
+    | some key => .error s!"cannot infer generic parameter '{key}'"
     | none => .ok env
 
 /-- Later matches may extend the environment, but cannot change a
@@ -126,11 +128,23 @@ private theorem matchType_sound (vars : List String) (env : Bindings) (x y : Typ
     refine ⟨keeps, ?_⟩
     intro more h
     simp [TypeExpr.subst, replace, h k y found]
+  | num n =>
+    -- The only successful match of a constant leaves the environment
+    -- unchanged and fixes the very same constant on the caller side.
+    cases y with
+    | num m =>
+      rw [matchType] at ok
+      split at ok
+      · rename_i equal
+        cases ok
+        exact ⟨fun _ _ h => h, fun _ _ => by simp [TypeExpr.subst, beq_iff_eq.mp equal]⟩
+      · contradiction
+    | _ => simp [matchType] at ok
   | app f xs =>
     -- Equal constructors and matching arguments suffice because
     -- substitution maps over the arguments and preserves the name.
     cases y with
-    | var _ => simp [matchType] at ok
+    | var _ | num _ => simp [matchType] at ok
     | app g ys =>
       rw [matchType] at ok
       split at ok
@@ -188,7 +202,7 @@ theorem infer_sound (vars : List String) (formal actual : List TypeExpr)
     · cases ok
       exact (matchTypes_sound vars [] formal actual env success).2 env (fun _ _ h => h)
 
-/-- Every declared type parameter has a binding on success. -/
+/-- Every declared type or constant parameter has a binding on success. -/
 theorem infer_determined (vars : List String) (formal actual : List TypeExpr)
     (env : List (String × TypeExpr)) (ok : infer vars formal actual = .ok env) :
     ∀ k ∈ vars, ∃ v, env.lookup k = some v := by

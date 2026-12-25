@@ -69,6 +69,7 @@ Pick one question and follow it across that boundary.
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L92) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
+| Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |
 | Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs#L152) and [VM tests](../rust/tests/vm.rs) |
 | How many inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs#L213) |
 | Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) | [`step` in Rust](../rust/src/lib.rs#L414) |
@@ -85,10 +86,12 @@ Pick one question and follow it across that boundary.
   Try changing a job ID to a window ID to see what the compiler catches.
 - [Generics](GENERICS.md) shows how [one predicate](TYPES.md#parameterized-data-and-predicates)
   can check two leases even when their resource type disappears from the bytecode.
+- [Constant parameters](GENERICS.md#constant-parameters) let a helper
+  compare two [samples](../examples/counter.shk) of the same counter width.
 - [Sum types and exhaustive matching](ENUMS.md) checks a first-party
-  macaroon caveat and shows why inactive payloads cannot change the answer.
+  macaroon caveat and shows why valid padding cannot change the answer.
 - [Arithmetic](ARITHMETIC.md) checks a quota without overflowing a word
-  and explains how to check each invocation before execution.
+  and traces the [range checks](ARITHMETIC.md#narrow-inputs) on narrow fields.
 - [Grammar](GRAMMAR.md) specifies Shikaku v0.2 source (`.shk`), bytecode
   (`.shkc`), and execution limits.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies
@@ -98,8 +101,8 @@ Pick one question and follow it across that boundary.
 
 ## Background and proposals
 
-Start with the [RFC index](../rfcs/README.md) for proposed language changes,
-including [unsigned integer widths](../rfcs/0001-unsigned-integers.md).
+Start with the [RFC index](../rfcs/README.md) for language design
+decisions, including [unsigned integer widths](../rfcs/0001-unsigned-integers.md).
 The [grammar](GRAMMAR.md) describes what the compiler accepts today.
 
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word

@@ -144,18 +144,20 @@ After building and compiling the grant above, run from `lean/`:
 ```sh
 lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc
 lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc
+lake env lean --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
 mkdir -p .lake/wasm
-cp ../grant.shkc ../status.shkc ../quota.shkc .lake/wasm/
+cp ../grant.shkc ../status.shkc ../quota.shkc ../narrow.shkc .lake/wasm/
 lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
 lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
 lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/quota.shkc .lake/wasm/quota.wasm
+lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/narrow.shkc .lake/wasm/narrow.wasm
 lake env lean -DwarningAsError=true --run CheckWasm.lean
 cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
 ```
 
 [CheckWasm.lean](../lean/CheckWasm.lean) adds quota variants, literal
 and mask tests, a sparse policy with the maximum signature, and a
-chain of 1,023 negations to the three modules built by the CLI.
+chain of 1,023 negations to the four modules built by the CLI.
 The [Rust driver](../tests/wasm/src/main.rs) instantiates each module
 with Wasmi and compares each answer with the Rust VM.
 
@@ -165,6 +167,12 @@ counts to `u128` before adding and checks both implementations on
 [2,744 triples](../rust/tests/fixtures/quota_cases.rs). The `over255`
 module fixes the request at 255 bytes. Six pairs test the two remaining
 inputs, including the first sum above the word range.
+
+The [narrow quota](ARITHMETIC.md#narrow-inputs) uses the same three
+word parameters. The driver checks Wasm and the Rust VM against a
+widened sum and the three input bounds. The [shared cases](../rust/tests/fixtures/narrow_cases.rs)
+exhaust all 8,192 in-range triples and include 2,824 with at least one
+invalid word.
 
 The `wide` module checks six constants against independent arguments,
 including both sides of the sign boundary and the largest word.

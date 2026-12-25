@@ -1,6 +1,7 @@
 import Shikaku.Surface.Coverage
 import Shikaku.Surface.Selector
 import Shikaku.Surface.Schema
+import Shikaku.Widths
 
 /-!
 # Lowering a named policy to the typed core
@@ -15,7 +16,7 @@ policy such as the one above, the remaining steps are the same:
 1. `layout` records that `request.job` reads `id:0` and `grant.job` reads `id:1`.
 2. For `matches(grant, request, facts)`, `bind` makes `q` stand for `request`
    and `g` for `grant`. `resolve` can now find both fields in that layout.
-3. `lowerTest` checks that the field types agree (both are `JobId`).
+3. The schema pass has already established that both fields are `JobId`.
    It builds the same tree as `(eq.id id:0 id:1)` in
    [status.core.shk](../../examples/status.core.shk).
 
@@ -59,7 +60,7 @@ private def lookup {α : Type} (xs : List (String × α)) (key kind : String) : 
 /-- Keep both answers to "what kind of value is this?" For `request.job`,
 `ty` is `JobId`, while `table` and `index` tell the VM to read `id:0`. -/
 private structure Field where
-  ty : String
+  ty : TypeExpr
   table : String
   index : UInt8
 
@@ -74,6 +75,7 @@ private structure Layout where
   fields : List (Path × Field) := []
   choices : List (String × Choice) := []
   checks : List (Expr .flag) := []
+  widths : List (UInt8 × Nat) := []
 
 /-- A single address space per table covers record fields, selectors,
 and payloads, including those that are mutually exclusive at runtime.
@@ -104,7 +106,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
         pure (Selector.bit index)
       | "word" => pure (Selector.ordinal index)
       | _ => throw s!"{root}: expected a flag or word selector"
-    slots ← insertSlot slots (root, "") ⟨ty, table, index⟩
+    slots ← insertSlot slots (root, "") ⟨.app ty [], table, index⟩
     slots := { slots with choices := (root, ⟨ty, selector, order⟩) :: slots.choices }
 
     -- Use <= last so even a 256-way selector uses a compact literal.
@@ -120,6 +122,14 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     let expected ← Schema.tableFor m ty
     unless table == expected do throw s!"{path.1}.{path.2}: expected a {expected} slot"
     slots ← insertSlot slots path ⟨ty, table, index⟩
+
+    -- Collect a guard at the binding, not the use. A narrow field
+    -- may be unused, read multiple times, or belong to an inactive
+    -- arm. Only the closed entry has a concrete width for every slot.
+    if table == "word" then
+      let .app "u" [.num n] := Schema.representation m ty
+        | throw s!"unresolved width for {path.1}.{path.2}"
+      if n < 64 then slots := { slots with widths := (index, n) :: slots.widths }
 
   -- Reverse the search to catch omissions. Require all bindings, even
   -- though only actual loads contribute to the VM's requirements.
@@ -163,19 +173,16 @@ private def word (f : Field) : Result (Expr .word) := do
   unless f.table == "word" do throw "expected a word"
   return .word f.index
 
-private def sameType (x y : Field) : Result Unit := do
-  unless x.ty == y.ty do throw s!"cannot compare {x.ty} and {y.ty}"
-
 /-- Sums and bit tests accept plain words. Inspect the source type
 before erasure: a nominal timestamp is also a VM word. -/
 private def plainWord (getField : Path → Result Field) : Operand → Result (Expr .word)
   | .lit n => pure (.lit n)
   | .path p => do
     let f ← getField p
-    unless f.ty == "u64" do throw s!"expected plain u64, got {f.ty}"
+    let .app "u" [_] := f.ty | throw s!"expected a plain unsigned integer, got {f.ty}"
     return .word f.index
 
-/-- Check nominal types before erasing them to v0.2 loads. `getField` uses
+/-- Erase the checked scalar types to v0.2 loads. `getField` uses
 the current scope and entry layout after `expand` handles calls. Every
 branch must produce an `Expr .flag`, so a bare word cannot act as a Boolean. -/
 private def lowerTest (getField : Path → Result Field) (test : Condition) :
@@ -189,10 +196,8 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     let a ← getField p
     let b ← getField q
 
-    -- A shared table alone would allow comparing JobId with WindowId.
-    -- Check names first. Equal types have one representation, so either
-    -- operand then tells us which equality instruction to use.
-    sameType a b
+    -- The declaration checker already matched nominal types. When
+    -- plain widths differ the same word load preserves both values.
     match op with
     | "<" => return .lt (← word a) (← word b)
     | "<=" => return .le (← word a) (← word b)
@@ -220,7 +225,6 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     -- half-open interval. Use the same VM instruction as a dynamic width.
     let a ← getField start
     let c ← getField now
-    sameType a c
     return .within (← word a) (.lit width) (← word c)
   | .sumCmp op negated a b c =>
     let read := plainWord getField
@@ -234,8 +238,6 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     let a ← getField lo
     let b ← getField mid
     let c ← getField hi
-    sameType a b
-    sameType b c
 
     -- In status, the certificate is valid at valid_from and expires at
     -- valid_until. Both comparisons read facts.unix (word:4). Facts stay
@@ -251,7 +253,6 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     -- (Duration) may be any word type. The host still has to supply
     -- the width in ticks. See validAt_iff in Time.lean for the interval
     -- test that avoids adding the width to a machine word.
-    sameType a c
     return .within (← word a) (← word b) (← word c)
   | .call .. => throw "unexpanded predicate call"
 
@@ -288,7 +289,7 @@ private def bindPayload (m : Module) (slots : Layout) (scope : Scope)
   | some value, some key =>
     if (scope.lookup key).isSome || (m.predicates.lookup key).isSome ||
         (m.scalars.lookup key).isSome || (m.records.lookup key).isSome ||
-        (m.enums.lookup key).isSome || ["bool", "u64", "id"].contains key then
+        (m.enums.lookup key).isSome || builtin key then
       throw s!"payload binder '{key}' shadows an existing name"
     return some (key, value)
 
@@ -346,7 +347,7 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         -- each argument before allocating its scope. Plain calls alone
         -- cost at most 32 per leaf (the bound on predicate depth), so
         -- old policies with at most 1,024 leaves still fit.
-        let cost := if target.typeParams.isEmpty then 1 else 1 + args.length
+        let cost := if target.generics.keys.isEmpty then 1 else 1 + args.length
         let s ← get
         if cost > s.callBudget then throw "call expansion budget exceeded"
         set { s with callBudget := s.callBudget - cost }
@@ -407,12 +408,21 @@ def parse (source : String) : Except String (Expr .flag) := do
   -- At the entry, every name stands for itself. Subsequent scopes
   -- rename only those roots, leaving the slot assignments fixed.
   let scope := entry.params.map fun (root, _) => (root, root)
-  let (policy, state) ← (expand m slots [] m.entry scope m.predicates.length).run {}
+  -- Each generated width check adds two loads, LE, and AND. Reserve
+  -- the work before expanding the body; assemble still checks the
+  -- entire emitted program independently of this early lower bound.
+  let checks := slots.widths.mergeSort fun a b => a.1 <= b.1
+  let build : Build (Expr .flag) := do
+    reserve (4 * checks.length)
+    expand m slots [] m.entry scope m.predicates.length
+  let (policy, state) ← build.run {}
 
   for (key, _) in m.predicates do
     unless state.visited.contains key do throw s!"unreachable predicate '{key}'"
   -- Hoist all word range checks outside calls and negations. A failed
   -- check must deny even when the caller negates the entire match.
-  return guardPolicy slots.checks policy
+  -- Keep a single accumulated Boolean live below each comparison.
+  -- Sorting by word index makes source binding order immaterial.
+  return Widths.protect checks (guardPolicy slots.checks policy)
 
 end Shikaku.Surface

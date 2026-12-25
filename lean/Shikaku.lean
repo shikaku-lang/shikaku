@@ -8,6 +8,7 @@ import Shikaku.Rust
 import Shikaku.Status
 import Shikaku.Validation
 import Shikaku.Wasm
+import Shikaku.Widths
 
 /-!
 # Shikaku for a Rust reader
@@ -32,7 +33,9 @@ The names below give several ways to explore the language.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
 * Start with a type. [Inference](Shikaku/Surface/Infer.lean) checks
   that two leases agree on a resource type. [Lease](Shikaku/Lease.lean)
-  shows why only their deadlines need to reach the VM.
+  shows why only their deadlines need to reach the VM. [Widths](Shikaku/Widths.lean)
+  proves that an entry can check narrow counters without changing the
+  meaning of the mathematical sum.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.
