@@ -107,7 +107,7 @@ The integration point matters:
   selected endpoint and use the same resolved resource for the effect.
 
 The name `jobs.status.read` selects the policy in this example. It is
-not a string operation inside Shikaku v0.1. The host maps the resource
+not a string operation inside Shikaku v0.2. The host maps the resource
 to an exact 16-byte job identifier under the agreed contract. If two
 routes reach the same protected action, both must go through the check.
 A worker that bypasses the web framework needs the same enforcement at

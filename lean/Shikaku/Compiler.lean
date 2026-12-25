@@ -26,7 +26,9 @@ namespace Shikaku
 operator such as `lt` obtains both arguments from the operand stack. -/
 inductive Op where
   | bool (b : Bool) | flag (i : UInt8) | word (i : UInt8) | ident (i : UInt8)
-  | lit (n : UInt8) | not | and | or | eqWord | eqId | lt | le | within
+  | lit (n : UInt64) | not | and | or | eqWord | eqId | lt | le | within
+  | sumCmp (op : SumCmp)
+  | bits (op : BitTest)
 
 /-- A tagged value, like a Rust enum. A heterogeneous stack needs the tag
 so an instruction can check what it is about to consume. -/
@@ -64,11 +66,14 @@ def step (f : Facts) : Op → Stack → Option Stack
   | .eqId, .ident b :: .ident a :: s => some (.flag (decide (a = b)) :: s)
   | .lt, .word b :: .word a :: s => some (.flag (decide (a < b)) :: s)
   | .le, .word b :: .word a :: s => some (.flag (decide (a ≤ b)) :: s)
+  | .bits op, .word b :: .word a :: s => some (.flag (op.test a b) :: s)
 
   -- Reject now < start before using age. For machine-word inputs with
   -- now >= start, the age fits even when start + width would overflow.
   | .within, .word now :: .word width :: .word start :: s =>
     some (.flag (validAt start width now) :: s)
+  | .sumCmp op, .word c :: .word b :: .word a :: s =>
+    some (.flag (op.test a b c) :: s)
 
   -- Underflow and a wrong tag both stop execution. A valid comparison
   -- that yields false has already returned some with a flag on top.
@@ -103,10 +108,12 @@ def emit : {t : Ty} → Expr t → List Op → List Op
   | _, .eqId a b, k => emit a (emit b (.eqId :: k))
   | _, .lt a b, k => emit a (emit b (.lt :: k))
   | _, .le a b, k => emit a (emit b (.le :: k))
+  | _, .bits op a b, k => emit a (emit b (.bits op :: k))
 
   -- The same rule for three operands leaves c on top of b on top of a,
   -- exactly the now, width, start order expected by step.
   | _, .within a b c, k => emit a (emit b (emit c (.within :: k)))
+  | _, .sumCmp op a b c, k => emit a (emit b (emit c (.sumCmp op :: k)))
 
 /-- Use the original grant theorem to justify the machine's age check.
 The expression semantics use the mathematical endpoint instead. -/

@@ -1,4 +1,4 @@
-# Shikaku v0.1
+# Shikaku v0.2
 
 For a first program, [walk through a retry](TUTORIAL.md). To find
 the implementation of a rule, use the [source map](README.md#follow-the-code).
@@ -11,9 +11,10 @@ bytecode. The named syntax is experimental. See the [type system](TYPES.md)
 for a worked example of type checking and erasure.
 
 The language and [bytecode](#bytecode) share the major and minor
-versions of the [`shikaku` crate](../rust/Cargo.toml). For the 0.1.x
-series, both are Shikaku v0.1. The compiler reads `status.shk` and
-writes `status.shkc`. The interpreter checks the header, not the filename.
+versions of the [`shikaku` crate](../rust/Cargo.toml). **Shikaku v0.2
+is in development.** This document describes `0.2.0-pre`. Breaking changes
+are still possible. The compiler reads `status.shk` and writes `status.shkc`.
+The interpreter checks the header, not the filename.
 
 ## Text
 
@@ -87,6 +88,26 @@ predicate fits(q: Quota) {
 }
 ```
 
+The opposite question, whether the request would exceed the limit, is
+`q.limit < q.used + q.request`. Both comparisons have a Boolean answer
+even when the exact sum needs 65 bits.
+
+The [upload policy](../examples/upload.shk) checks that a request
+uses at least one bit, uses only granted bits, excludes two specific
+bits, and fits a size limit:
+
+```rust
+require r.requested != 0;
+require contains_bits(r.granted, r.requested);
+require !intersects_bits(r.requested, 12);
+require r.bytes <= 4096;
+```
+
+The mask 12 selects bits 2 and 3, counting from bit 0 at the low end:
+12 = 4 + 8. Even if both are granted, requesting either one fails
+the third requirement. The size limit is part of the policy, so the
+host supplies only the actual byte count.
+
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
 record      = "struct", name, [ typeParams ], "{", namedList, "}" ;
@@ -102,13 +123,17 @@ predicate   = "predicate", name, [ typeParams ], "(", namedList, ")", "{",
 requirement = "require", (condition, { "||", condition } | [ "!" ], matchExpr), ";" ;
 matchExpr   = "match", name, "{", arm, { ",", arm }, [ "," ], "}" ;
 arm         = name, "::", name, [ "(", name, ")" ], "=>", condition ;
-condition   = [ "!" ], (operand | call)
-            | operand, comparison, (operand | byte)
-            | byte, comparison, operand
+condition   = [ "!" ], (operand | call | bitTest)
+            | operand, comparison, term
+            | literal, comparison, operand
             | operand, "<=", operand, "<", operand
-            | field, "+", field, "<=", field
-            | "within", "(", operand, ",", (operand | byte), ",", operand, ")" ;
+            | sum, comparison, term
+            | term, comparison, sum
+            | "within", "(", operand, ",", term, ",", operand, ")" ;
 comparison  = "==" | "!=" | "<" | "<=" ;
+sum         = term, "+", term ;
+bitTest     = ("contains_bits" | "intersects_bits"), "(", term, ",", term, [ "," ], ")" ;
+term        = operand | literal ;
 operand     = field | name ;
 call        = name, "(", name, { ",", name }, [ "," ], ")" ;
 field       = name, ".", name, { ".", name } ;
@@ -124,10 +149,14 @@ or underscores, up to 64 bytes total. Reserve `struct`, `predicate`,
 `require`, `entry`, and `within`. The words `enum` and `match` are contextual:
 `enum` introduces a declaration and `match` followed by a parameter name
 introduces a match. A field `enum.match` and a call `match(r)` remain
-valid. Punctuation separates tokens. Both characters of a two-character
+valid. The names `contains_bits` and `intersects_bits` denote bit tests
+when an argument is a field, a decimal literal, or a local payload
+binder. A call with only whole parameters still names a user predicate.
+Punctuation separates tokens. Both characters of a two-character
 operator, including `::` and `=>`, must be adjacent. In a type expression,
 `>>` closes two nested applications. In a requirement, `<` still means
-strict ordering. The decimal rule for `byte` is given below.
+strict ordering. The decimal rules for `byte` and `literal` are
+[shared with the core](#core-expressions).
 
 - Declarations may appear in any order. Record, scalar, enum, and predicate
   names share a namespace with the built-in types. Field names are
@@ -145,19 +174,22 @@ strict ordering. The decimal rule for `byte` is given below.
   In `within(start, width, now)`, the endpoints must have the same word
   type. The width may be any word type. The host must supply the
   correct units; the compiler does not infer units from type names.
-- A binary comparison may use a decimal byte on either side of a word
-  operand. A window width may also be a decimal byte. The compiler
-  widens the literal to a word without allocating a host slot. The
-  endpoints of a window and all operands of a chain remain paths.
-- `a + b <= c` compares the mathematical sum with an inclusive bound.
-  All three operands must be plain `u64` record fields, including
-  nested fields. Literals, match binders, and nominal words are not
-  allowed here. The entire condition is Boolean; there is no standalone
-  sum, chaining, or other comparison operator for a sum. It can appear in
-  an alternative or match arm. To negate it, negate a predicate call.
-  See [the nine-instruction lowering](ARITHMETIC.md#check-the-cost).
+- A binary comparison may use a decimal word literal on either side
+  of a word operand. A window width may also be a word literal. Neither
+  needs a host slot. Window endpoints and all operands of a chain
+  remain paths.
+- A sum comparison has exactly one `+`, on either side of `==`, `!=`,
+  `<`, or `<=`. Each of the three terms can be a plain `u64` field
+  (including a nested field), a plain `u64` payload bound in the current
+  arm, or a decimal word literal. Even three literals are legal here. Nominal
+  words are excluded. A sum cannot stand alone, appear in a chain, or
+  supply another sum or a window argument. The complete comparison can
+  appear in a requirement, alternative, or match arm. To apply `!`, put
+  the comparison in a predicate and negate the call.
+- A bit test takes exactly two terms, with the same plain `u64` rule as
+  a sum comparison. Its Boolean result can be negated directly with `!`.
 - A requirement such as `require a.ok || !b.ok || check(c);` succeeds
-  if any alternative holds. Each `!` binds only to its flag or call.
+  if any alternative holds. Each `!` binds only to its flag, call, or bit test.
   Group alternatives to the right and evaluate every branch in source
   order. A match is a whole requirement. Use a helper predicate to
   include a match or several requirements in one alternative.
@@ -281,30 +313,33 @@ policy  = flag, EOF ;
 flag    = "true" | "false" | "flag:", byte
         | "(", "not", flag, ")"
         | "(", ("and" | "or"), flag, flag, ")"
-        | "(", ("eq.word" | "lt" | "le"), word, word, ")"
+        | "(", ("eq.word" | "lt" | "le" | "bits.contains" | "bits.intersects"), word, word, ")"
         | "(", "eq.id", id, id, ")"
-        | "(", "within", word, word, word, ")" ;
-word    = "word:", byte | "const:", byte ;
+        | "(", ("within" | "sum.eq" | "sum.lt" | "sum.le"), word, word, word, ")" ;
+word    = "word:", byte | "const:", literal ;
 id      = "id:", byte ;
 byte    = "0" | nonzero, [ digit, [ digit ] ] ;
+literal = "0" | nonzero, { digit } ;
 digit   = "0" | nonzero ;
 nonzero = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 ```
 
-A `byte` must also have numeric value at most 255. For example, `flag:0`
-is valid. `flag:00`, `flag: 0`, `word:-1`, and `const:256` are errors.
-A slot index starts at zero within its own table. A constant is a literal,
-not a slot. There are no implicit conversions.
+A `byte` is a slot index from 0 to 255 within its own table. A `literal`
+has at most 20 digits and a value at most 18446744073709551615
+(`2^64 - 1`). Neither allows leading zeros. Thus `const:256` is valid,
+but `word:256`, `flag:00`, `flag: 0`, `word:-1`, and
+`const:18446744073709551616` are errors. The longest core token has
+26 bytes: the six-byte `const:` prefix and 20 digits.
 
 ## Inputs and evaluation
 
 | Sort | Rust value | Permitted operations |
 | --- | --- | --- |
 | `flag` | `bool` | Logical negation, conjunction, and disjunction |
-| `word` | `u64` | Unsigned equality, ordering, and window membership |
+| `word` | `u64` | Unsigned equality, ordering, window membership, sum comparisons, and bit tests |
 | `id` | `[u8; 16]` | Equality of all 16 bytes |
 
-Evaluate arguments from left to right, including both sides of `and` and
+Evaluate core arguments from left to right, including both sides of `and` and
 `or`. A missing fact prevents execution even if the other operand determines
 the result. Inputs are borrowed for one evaluation. No instruction can
 read a clock, follow a pointer in input data, or call a host function.
@@ -314,14 +349,49 @@ mathematical addition. A zero width is always false. To implement this
 without overflow, first reject `now < start`, then test
 `now - start < width`. No time unit is implicit.
 
+For a [sum comparison](ARITHMETIC.md), load the two addends `a` and `b`
+in that order, then the other term `c`, even when `c` comes first in
+the named source. Compare the mathematical sum with `c`. If the sum
+exceeds `u64::MAX`, all three core comparisons return false. Negation
+then works as usual: for example, `c < a + b` is true in that case.
+
+| Named condition | Core comparison | Negate result? | Instructions |
+| --- | --- | --- | ---: |
+| `a + b == c` or `c == a + b` | `sum.eq` | No | 4 |
+| `a + b != c` or `c != a + b` | `sum.eq` | Yes | 5 |
+| `a + b < c` | `sum.lt` | No | 4 |
+| `a + b <= c` | `sum.le` | No | 4 |
+| `c < a + b` | `sum.le` | Yes | 5 |
+| `c <= a + b` | `sum.lt` | Yes | 5 |
+
+Each comparison uses three loads or literals and one test. The optional
+`not` replaces the result in place. The peak is three values above the
+starting stack depth in every case.
+
+For a bit test, load `a` then `b`. Their bitwise AND, written `a & b`
+below, selects just the bits set in both words. The instruction pushes
+only a Boolean. Both tests cost three instructions including their
+operands, with a peak of two words above the starting depth.
+
+| Named condition | Core test | True when | When `b = 0` |
+| --- | --- | --- | --- |
+| `contains_bits(a, b)` | `bits.contains` | `(a & b) == b` | True |
+| `intersects_bits(a, b)` | `bits.intersects` | `(a & b) != 0` | False |
+
+For example, 5 and 3 have just bit 0 in common. They intersect, but
+5 does not contain 3. An empty request mask would satisfy both the
+containment and the veto in the upload policy. The separate check
+`require r.requested != 0;` excludes it.
+
 ## Bytecode
 
-Shikaku v0.1 bytecode begins with `53 48 4b 01` (hex). This is ASCII
+Shikaku v0.2 bytecode begins with `53 48 4b 01` (hex). This is ASCII
 `SHK` followed by the fixed format marker `01`. The marker does not
 encode the crate version.
 
-Each instruction has a one-byte opcode and a one-byte operand. There are
-no variable-length fields, padding, terminators, or trailing data.
+Each instruction starts with a one-byte opcode and a one-byte operand.
+Opcode 14 alone consumes eight additional bytes, a little-endian `u64`.
+There is no padding, terminator, or trailing data.
 The opcode column is **decimal**. In a stack effect, the rightmost input
 is on top. Lower values are preserved. Every instruction pushes exactly
 one value.
@@ -332,7 +402,7 @@ one value.
 | 1 | i | `flag:i` | none | flags[i] |
 | 2 | i | `word:i` | none | words[i] |
 | 3 | i | `id:i` | none | ids[i] |
-| 4 | n | `const:n` | none | n widened to a word |
+| 4 | n | `const:n` | none | n from 0 to 255, widened to a word |
 | 5 | 0 | `not` | flag | Negation |
 | 6 | 0 | `and` | flag, flag | Conjunction |
 | 7 | 0 | `or` | flag, flag | Disjunction |
@@ -341,14 +411,36 @@ one value.
 | 10 | 0 | `lt` | word a, word b | a < b |
 | 11 | 0 | `le` | word a, word b | a <= b |
 | 12 | 0 | `within` | word start, word width, word now | Window membership |
+| 13 | 0 | `sum.eq` | word a, word b, word c | a + b == c |
+| 13 | 1 | `sum.lt` | word a, word b, word c | a + b < c |
+| 13 | 2 | `sum.le` | word a, word b, word c | a + b <= c |
+| 14 | 0 | `const:n` | none | n from 256 to 2^64 - 1, in the next eight bytes |
+| 15 | 0 | `bits.contains` | word a, word b | All bits of b occur in a |
+| 15 | 1 | `bits.intersects` | word a, word b | At least one bit occurs in both |
+
+Indices `i` range from 0 through 255. Every literal has one encoding:
+255 is `04 ff`, and 256 is `0e 00 00 01 00 00 00 00 00 00` in hex.
+Reject a truncated wide instruction or one encoding a value below 256.
+Reject every unlisted opcode and operand pair, including `14 1` and
+`15 2` in decimal. No extension encoding is assigned here.
+
+In v0.3 we'll review how well the core serves real policies and decide whether to
+freeze the opcode and operand assignments, stack effects, semantics,
+and costs. That decision is separate from the bytecode container format
+and the design of opt-in extensions.
+
+Valid v0.1 bytecode keeps its meaning and instruction count.
+A v0.1 interpreter rejects opcodes 13, 14, and 15. Recompiling the [quota policy](../examples/quota.shk)
+with v0.2 replaces the nine-instruction window expansion with four
+instructions: `02 00 02 01 02 02 0d 02` in hex after the header.
 
 For example, `(lt word:0 word:1)` encodes as
 `53 48 4b 01 02 00 02 01 0a 00` in hex. For inputs 12 and 20 it returns
 true. Reversing the loads changes the comparison.
 
-Read the table alongside [`Op.encode` and `Op.decode`](../lean/Shikaku/Wire.lean),
-then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L50) with
-[`step` in Rust](../rust/src/lib.rs#L396). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
+Read the table alongside [`Op.encode` and `decodeBody`](../lean/Shikaku/Wire.lean),
+then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) with
+[`step` in Rust](../rust/src/lib.rs#L414). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
 uses opcodes 2 and 12.
 
 ## Validation and budget
@@ -356,9 +448,17 @@ uses opcodes 2 and 12.
 Start with an empty stack. Reject any bad header, partial instruction,
 unknown opcode, unexpected operand, stack underflow, type mismatch, or
 stack deeper than 32 values. The only valid final stack contains one
-Boolean. There must be 1 to 1,024 instructions, so the longest program
-is 2,052 bytes including the header. Each atom and operator in the
-expanded core expression contributes one instruction.
+Boolean. There must be 1 to 1,024 instructions. Each atom and operator
+in the expanded core expression contributes one instruction, including
+a wide literal.
+
+For N instructions including W wide literals, the byte length is
+`4 + 2 * N + 8 * W`: four header bytes, two per instruction, and
+eight extra per wide literal. Since W cannot exceed N, a decoder can
+reject anything larger than `4 + 10 * 1024 = 10244` bytes up front.
+This is a conservative bound. A sequence of only wide literals would
+fail the stack checks. Count decoded instructions separately: a short
+file can still exceed 1,024 instructions.
 
 The Rust API exposes the required table lengths and peak operand depth
 through `Program::requirements()`. A program that loads only `word:255`

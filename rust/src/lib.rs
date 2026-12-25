@@ -1,7 +1,7 @@
 //! Run a compiled authorization policy inside a Rust application.
 //!
 //! A **predicate** answers a yes/no question about one set of inputs. The
-//! [Lean compiler] turns a policy (`.shk`) into v0.1 bytecode (`.shkc`). This
+//! [Lean compiler] turns a policy (`.shk`) into v0.2 bytecode (`.shkc`). This
 //! `no_std` crate runs those bytes without an allocator or a Lean runtime.
 //! The host chooses the policy, samples the inputs, and enforces the answer.
 //!
@@ -80,6 +80,12 @@ use core::fmt;
 /// Maximum number of instructions, independent of the caller's budget.
 pub const MAX_INSTRUCTIONS: usize = 1024;
 
+/// Byte limit including the four-byte header. A wide literal is the
+/// longest instruction: two bytes of opcode and operand, then eight
+/// bytes for the word. Shorter instructions still count toward the
+/// independent limit of [`MAX_INSTRUCTIONS`] steps.
+pub const MAX_PROGRAM_BYTES: usize = 4 + 10 * MAX_INSTRUCTIONS;
+
 /// Maximum number of values simultaneously on the operand stack.
 pub const MAX_STACK_DEPTH: usize = 32;
 
@@ -121,7 +127,7 @@ pub struct Requirements {
     pub stack_depth: usize,
 }
 
-/// A validated view of a complete Shikaku v0.1 bytecode program.
+/// A validated view of a complete Shikaku v0.2 bytecode program.
 ///
 /// The program borrows the original bytes for `'a`. Keep them alive across
 /// calls to [`evaluate`](Self::evaluate). Each call uses a fresh stack and
@@ -129,6 +135,7 @@ pub struct Requirements {
 #[derive(Clone, Copy, Debug)]
 pub struct Program<'a> {
     code: &'a [u8],
+    instructions: usize,
     requirements: Requirements,
 }
 
@@ -143,11 +150,11 @@ impl<'a> Program<'a> {
     /// Returns an [`Error`] if the bytes fail to describe a complete program
     /// within both limits that leaves exactly one Boolean on the stack.
     pub fn validate(bytes: &'a [u8]) -> Result<Self, Error> {
-        // Only the body counts toward the budget. A pair is an opcode and
-        // one operand, even for operators whose operand must be zero. Reject
-        // a spare byte here so the pair iterator cannot silently drop it.
+        // Check the byte bound before walking the stream. Both instruction
+        // widths are even. Reject a spare byte so it cannot disappear at
+        // the end of the loop that reads opcode and operand pairs.
         let code = bytes.strip_prefix(b"SHK\x01").ok_or(Error::InvalidHeader)?;
-        if code.len() > 2 * MAX_INSTRUCTIONS {
+        if bytes.len() > MAX_PROGRAM_BYTES {
             return Err(Error::TooLong);
         }
         if code.len() % 2 != 0 {
@@ -160,8 +167,12 @@ impl<'a> Program<'a> {
         // next operator sees the same stack types in either run. See
         // step_erase and validation_iff in lean/Shikaku/Validation.lean.
         let mut requirements = Requirements::default();
-        run(code, &mut requirements)?;
-        Ok(Self { code, requirements })
+        let (_, instructions) = run(code, &mut requirements)?;
+        Ok(Self {
+            code,
+            instructions,
+            requirements,
+        })
     }
 
     /// Return the requirements computed at validation, without reading facts.
@@ -171,10 +182,10 @@ impl<'a> Program<'a> {
 
     /// Exact cost of a successful evaluation, in instructions.
     ///
-    /// A 72-byte policy costs `(72 - 4) / 2 = 34` instructions. The count
-    /// says nothing about CPU cycles or the time spent preparing facts.
+    /// A wide literal and a short one each cost one instruction. The
+    /// count says nothing about CPU cycles or time spent preparing facts.
     pub fn instruction_count(&self) -> usize {
-        self.code.len() / 2
+        self.instructions
     }
 
     /// Check the budget and table lengths before executing any instruction.
@@ -215,7 +226,7 @@ impl<'a> Program<'a> {
             return Err(Error::MissingInput);
         }
 
-        run(self.code, &mut facts)
+        run(self.code, &mut facts).map(|(answer, _)| answer)
     }
 }
 
@@ -225,13 +236,13 @@ impl<'a> Program<'a> {
 pub enum Error {
     /// Missing magic or unsupported bytecode marker.
     InvalidHeader,
-    /// The instruction stream exceeds the static size limit.
+    /// The program exceeds the byte or instruction limit.
     TooLong,
-    /// The last instruction is missing its operand.
+    /// The last instruction is missing an operand or literal bytes.
     TruncatedInstruction,
-    /// The opcode has no v0.1 definition.
+    /// The opcode has no v0.2 definition.
     UnknownOpcode,
-    /// A Boolean literal is not 0 or 1, or a reserved operand is nonzero.
+    /// A noncanonical literal, invalid selector, or nonzero reserved operand.
     InvalidOperand,
     /// The next push would exceed the stack depth limit.
     StackOverflow,
@@ -250,8 +261,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidHeader => "invalid Shikaku v0.1 bytecode header",
-            Self::TooLong => "program exceeds instruction limit",
+            Self::InvalidHeader => "invalid Shikaku v0.2 bytecode header",
+            Self::TooLong => "program exceeds byte or instruction limit",
             Self::TruncatedInstruction => "truncated instruction",
             Self::UnknownOpcode => "unknown opcode",
             Self::InvalidOperand => "invalid operand",
@@ -377,23 +388,36 @@ fn read<T: Copy>(table: &[T], index: u8) -> Result<T, Error> {
 /// `lean/Shikaku/Compiler.lean` and the opcode table in `docs/GRAMMAR.md`.
 /// After each instruction the stack holds the values of completed
 /// subexpressions that a later operator still needs to consume.
-fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<bool, Error> {
+fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<(bool, usize), Error> {
     let mut stack = Stack {
         slots: [Value::Flag(false); MAX_STACK_DEPTH],
         len: 0,
     };
 
+    // Each step consumes a pair and possibly one eight-byte payload.
+    // Count instructions here because byte length alone no longer gives
+    // their number. The limit also bounds the increment below.
+    let mut count = 0;
     while let Some((&[op, arg], rest)) = code.split_first_chunk::<2>() {
-        code = rest;
-        step(&mut stack, inputs, op, arg)?;
+        if count == MAX_INSTRUCTIONS {
+            return Err(Error::TooLong);
+        }
+        code = step(&mut stack, inputs, op, arg, rest)?;
+        count += 1;
     }
 
-    finish(stack)
+    Ok((finish(stack)?, count))
 }
 
 // Separate one transition from the loop so that Kani can start with
 // arbitrary live values, without generating an instruction prefix.
-fn step(stack: &mut Stack, inputs: &mut impl Inputs, op: u8, arg: u8) -> Result<(), Error> {
+fn step<'a>(
+    stack: &mut Stack,
+    inputs: &mut impl Inputs,
+    op: u8,
+    arg: u8,
+    mut rest: &'a [u8],
+) -> Result<&'a [u8], Error> {
     // The first five opcodes introduce leaves of the expression.
     // A load interprets arg as a table index. A literal uses it as
     // the value itself, so only 0 and 1 encode Boolean literals.
@@ -451,9 +475,53 @@ fn step(stack: &mut Stack, inputs: &mut impl Inputs, op: u8, arg: u8) -> Result<
             Value::Flag(now.checked_sub(start).is_some_and(|age| age < width))
         }
 
+        (13, 0..=2) => {
+            // Compare a + b with c in the same units. For a quota,
+            // the limit is on top of the request and the amount used.
+            let c = stack.word()?;
+            let b = stack.word()?;
+            let a = stack.word()?;
+
+            // If c < a, even a zero request makes all three tests
+            // false. Otherwise subtract a from both sides. The remaining
+            // allowance fits in a word even when a + b needs 65 bits.
+            Value::Flag(c.checked_sub(a).is_some_and(|remaining| match arg {
+                0 => b == remaining,
+                1 => b < remaining,
+                _ => b <= remaining,
+            }))
+        }
+
+        (14, 0) => {
+            // The eight payload bytes are data, never instructions.
+            // Values below 256 already have an encoding with opcode 4.
+            let (bytes, tail) = rest
+                .split_first_chunk::<8>()
+                .ok_or(Error::TruncatedInstruction)?;
+            let word = u64::from_le_bytes(*bytes);
+            if word <= u64::from(u8::MAX) {
+                return Err(Error::InvalidOperand);
+            }
+            rest = tail;
+            Value::Word(word)
+        }
+
+        (15, 0 | 1) => {
+            // The intersection keeps exactly the requested bits present
+            // in the first word. An empty request is contained in every
+            // word but intersects none.
+            let requested = stack.word()?;
+            let common = stack.word()? & requested;
+            Value::Flag(if arg == 0 {
+                common == requested
+            } else {
+                common != 0
+            })
+        }
+
         // Distinguish a known opcode with a noncanonical operand
         // from an instruction outside this version of the format.
-        (0..=12, _) => return Err(Error::InvalidOperand),
+        (0..=15, _) => return Err(Error::InvalidOperand),
         _ => return Err(Error::UnknownOpcode),
     };
 
@@ -461,7 +529,7 @@ fn step(stack: &mut Stack, inputs: &mut impl Inputs, op: u8, arg: u8) -> Result<
     // one. A new peak can occur only after this push.
     stack.push(value)?;
     inputs.pushed(stack.len);
-    Ok(())
+    Ok(rest)
 }
 
 fn finish(mut stack: Stack) -> Result<bool, Error> {

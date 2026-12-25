@@ -55,7 +55,7 @@ parameters 10 through 13 and the window comparison reads 14 through 17.
 The caller must know this layout: the signature alone cannot distinguish
 the last word from the first half of an ID.
 
-Packing gives at most 8 + 256 + 512 = 776 parameters for any v0.1
+Packing gives at most 8 + 256 + 512 = 776 parameters for any v0.2
 policy. One parameter per flag could require 1,024, exceeding the
 [WebAssembly JS API limit](https://webassembly.github.io/spec/js-api/#implementation-defined-limits)
 of 1,000. Only referenced flag bits affect the result. The host should
@@ -91,12 +91,51 @@ AND still denies. After the start, the age fits even if the endpoint
 does not. [`Wasm.within_eq`](../lean/Shikaku/Wasm.lean) proves this
 identity on all machine words using [`validAt64_eq`](../lean/Shikaku/Time.lean).
 
+The [quota](../examples/quota.shk) has the same Wasm signature but a
+different question: does `used + request <= limit`? With parameters
+0, 1, and 2 in that order, first check `used <= limit`. If so, the
+remaining allowance is exactly `limit - used`. Place the request
+**below** the difference so the second comparison asks whether the
+request fits, including equality:
+
+```wat
+local.get 0
+local.get 2
+i64.le_u
+local.get 1
+local.get 2
+local.get 0
+i64.sub
+i64.le_u
+i32.and
+```
+
+For 90 bytes used and a limit of 100, the second comparison accepts
+10 but rejects 11. At 101 bytes used, the difference wraps to the
+largest word, but the first comparison already forced the answer to
+false. The same guard works for strict ordering and equality: replace
+only the second `i64.le_u` with `i64.lt_u` or `i64.eq`, respectively.
+To test `limit < used + request`, negate the **whole** inclusive test
+with `i32.eqz` after `i32.and`. [`Wasm.sumCmp_eq`](../lean/Shikaku/Wasm.lean)
+proves the guarded arithmetic for all three selectors and all triples
+of machine words. It does not prove the emitted instructions.
+
+For `contains_bits(held, requested)`, compute the common bits with
+`i64.and`, load `requested` again, and compare with `i64.eq`. For
+`intersects_bits(held, requested)`, compare the same common bits
+with zero using `i64.ne`. With an empty request, containment is true
+and intersection is false. [`Wasm.bits_eq`](../lean/Shikaku/Wasm.lean)
+proves both word operations agree with the predicates on naturals.
+
 The encoder writes the type, function, export, and code sections of a
 [Core 1 binary](https://www.w3.org/TR/wasm-core-1/#binary-format).
 It uses unsigned LEB128 for counts and indices, but signed LEB128 for
 constants. For example, the byte `40` denotes index 64 but constant
--64. Positive constant 64 needs `c0 00`. No instruction calls out,
-branches, reads memory, or mutates state.
+-64. Positive constant 64 needs `c0 00`. To keep the high bit of a
+`u64`, encode words at or above 2^63 as the signed value obtained by
+subtracting 2^64. For example, `u64::MAX` becomes `i64.const -1` and
+still compares as the largest word under `i64.lt_u`. No instruction
+calls out, branches, reads memory, or mutates state.
 
 ## Check the binaries
 
@@ -114,12 +153,24 @@ lake env lean -DwarningAsError=true --run CheckWasm.lean
 cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
 ```
 
-[CheckWasm.lean](../lean/CheckWasm.lean) adds a constant policy,
-a sparse policy with the maximum signature, and a chain of 1,023
-negations. The test-only Rust crate instantiates all six modules
-with Wasmi and compares each answer with the independent Rust VM.
-For the [quota](../examples/quota.shk), both must agree with a
-[widened sum](../rust/tests/fixtures/quota_cases.rs) on 2,744 triples.
+[CheckWasm.lean](../lean/CheckWasm.lean) adds quota variants, literal
+and mask tests, a sparse policy with the maximum signature, and a
+chain of 1,023 negations to the three modules built by the CLI.
+The [Rust driver](../tests/wasm/src/main.rs) instantiates each module
+with Wasmi and compares each answer with the Rust VM.
+
+For each of `quota` (at most), `below` (strictly less), `exact`
+(equal), and `over` (strictly greater), the driver widens the two
+counts to `u128` before adding and checks both implementations on
+[2,744 triples](../rust/tests/fixtures/quota_cases.rs). The `over255`
+module fixes the request at 255 bytes. Six pairs test the two remaining
+inputs, including the first sum above the word range.
+
+The `wide` module checks six constants against independent arguments,
+including both sides of the sign boundary and the largest word.
+Flipping the high bit of any one argument must change the decision.
+For each mask predicate, the driver checks 49 pairs of sets against
+an independent count of their common bits.
 The [status vectors](../rust/tests/fixtures/status.txt) also carry
 answers from [the reference policy](../lean/Shikaku/Reference.lean).
 These tests exercise generated files. They do not prove equivalence.
@@ -145,8 +196,10 @@ call returns the right result would let a module that always traps pass.
    instruction suffix. Show that a word operand produces the specified
    i64 and an ID denotes its two parameter indices. A flag sequence
    preserves the prefix and pushes its evaluation as a canonical i32.
-   Use `within_eq` for the eager age check. Establish typing and a step
-   bound as well as equality; the Wasm count differs from the VM count.
+   Use `within_eq` for the eager age check, `sumCmp_eq` for the
+   three sum comparisons, and `bits_eq` for both mask predicates.
+   Establish typing and a step bound as well as
+   equality; the Wasm count differs from the VM count.
 3. **Check the module and bytes.** Prove that decoding the encoder
    recovers the intended instructions, parameter types, export, and
    section boundaries. Bound the integer encodings and their lengths;

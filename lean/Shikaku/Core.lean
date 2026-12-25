@@ -45,6 +45,31 @@ structure Facts where
   words : UInt8 → Nat
   ids : UInt8 → Identifier
 
+/-- Compare a mathematical sum to one bound. The other orientations
+use symmetry of equality or the Boolean complement of an ordering. -/
+inductive SumCmp where
+  | eq | lt | le
+
+/-- State the specification over naturals. The sum of two machine
+words may take 65 bits; only the Boolean goes on the operand stack. -/
+def SumCmp.test (op : SumCmp) (a b c : Nat) : Bool :=
+  match op with
+  | .eq => decide (a + b = c)
+  | .lt => decide (a + b < c)
+  | .le => decide (a + b ≤ c)
+
+/-- Compare sets of bits. A request for no bits is always contained
+and never intersects another set. Neither test returns a new word. -/
+inductive BitTest where
+  | contains | intersects
+
+/-- The common bits of a grant and a request are their intersection.
+Containment means the intersection is the entire request. -/
+def BitTest.test (op : BitTest) (a b : Nat) : Bool :=
+  match op with
+  | .contains => decide (a &&& b = b)
+  | .intersects => decide (a &&& b ≠ 0)
+
 /-- Think of an enum whose variants can constrain their own result type.
 The index `t` in `Expr t` records that type at each node. For example,
 `.lt` requires two `Expr .word` children and produces an `Expr .flag`.
@@ -54,7 +79,7 @@ inductive Expr : Ty → Type where
   | flag (i : UInt8) : Expr .flag
   | word (i : UInt8) : Expr .word
   | ident (i : UInt8) : Expr .ident
-  | lit (n : UInt8) : Expr .word
+  | lit (n : UInt64) : Expr .word
   | not (a : Expr .flag) : Expr .flag
   | and (a b : Expr .flag) : Expr .flag
   | or (a b : Expr .flag) : Expr .flag
@@ -62,12 +87,12 @@ inductive Expr : Ty → Type where
   | eqId (a b : Expr .ident) : Expr .flag
   | lt (a b : Expr .word) : Expr .flag
   | le (a b : Expr .word) : Expr .flag
+  | bits (op : BitTest) (a b : Expr .word) : Expr .flag
   | within (start width now : Expr .word) : Expr .flag
+  | sumCmp (op : SumCmp) (a b c : Expr .word) : Expr .flag
 
-/-- Lower the whole comparison `a + b <= c` on word slots. A limit
-below the first operand cannot fit. Otherwise the window contains
-the limit exactly when the sum is too large. [Quota](Quota.lean) proves
-this identity without adding an expression or instruction for a sum. -/
+/-- Express an inclusive sum bound with a window test. [Quota](Quota.lean)
+proves this expansion agrees with the direct sum comparison. -/
 def Expr.sumLe (a b c : UInt8) : Expr .flag :=
   .and (.le (.word a) (.word c))
        (.not (.within (.word a) (.word b) (.word c)))
@@ -76,8 +101,8 @@ def Expr.sumLe (a b c : UInt8) : Expr .flag :=
 so a comparison returns a `Bool` and its operands already have the types
 the comparison needs. No runtime type test or failure case is necessary. -/
 def Expr.eval (f : Facts) : {t : Ty} → Expr t → t.Val
-  -- Distinguish the index in word:2 from the value in const:2. Only
-  -- the latter widens the byte itself to a word.
+  -- A slot index is one byte. A literal denotes a whole word even
+  -- when its value has a compact encoding.
   | _, .bool b => b
   | _, .flag i => f.flags i
   | _, .word i => f.words i
@@ -96,10 +121,12 @@ def Expr.eval (f : Facts) : {t : Ty} → Expr t → t.Val
   | _, .eqId a b => decide (a.eval f = b.eval f)
   | _, .lt a b => decide (a.eval f < b.eval f)
   | _, .le a b => decide (a.eval f ≤ b.eval f)
+  | _, .bits op a b => op.test (a.eval f) (b.eval f)
 
   -- The interval includes start and excludes start + width. We can add
   -- without overflow here because both operands are natural numbers.
   | _, .within start width now =>
     decide (start.eval f ≤ now.eval f ∧ now.eval f < start.eval f + width.eval f)
+  | _, .sumCmp op a b c => op.test (a.eval f) (b.eval f) (c.eval f)
 
 end Shikaku

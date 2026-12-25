@@ -2,6 +2,7 @@
 //! Run both artifacts on the same facts, e.g. a grant at tick 39 or 40.
 //! Wasmi checks the binary and executes it without the Lean compiler.
 //! The status cases also have answers from the independent Lean policy.
+//! Compare each v0.2 sum relation against addition in a wider integer.
 
 #![forbid(unsafe_code)]
 
@@ -16,7 +17,21 @@ fn main() {
     let dir = PathBuf::from(env::args_os().nth(1).expect("expected artifact directory"));
     let engine = Engine::default();
 
-    for name in ["grant", "quota", "status", "literals", "high", "deep"] {
+    for name in [
+        "grant",
+        "quota",
+        "below",
+        "exact",
+        "over",
+        "over255",
+        "status",
+        "literals",
+        "wide",
+        "contains",
+        "intersects",
+        "high",
+        "deep",
+    ] {
         let bytes = fs::read(dir.join(format!("{name}.shkc"))).unwrap();
         let program = Program::validate(&bytes).unwrap();
 
@@ -37,22 +52,21 @@ fn main() {
         };
         match name {
             "grant" => grant(&mut pair),
-            // Both backends use the window identity. Check their
-            // common answer against the mathematical sum as well.
-            "quota" => quota_cases::for_each(|words, expected| {
-                let facts = Facts {
-                    words: &words,
-                    ..Facts::default()
-                };
-                assert_eq!(pair.check(facts), expected, "{words:?}");
-            }),
+            "quota" => quota(&mut pair, |sum, limit| sum <= limit),
+            "below" => quota(&mut pair, |sum, limit| sum < limit),
+            "exact" => quota(&mut pair, |sum, limit| sum == limit),
+            "over" => quota(&mut pair, |sum, limit| limit < sum),
+            "over255" => over255(&mut pair),
             "status" => status(&mut pair),
             "literals" => {
-                pair.check(Facts::default());
+                assert!(pair.check(Facts::default()));
             }
+            "wide" => wide(&mut pair),
+            "contains" => bits(&mut pair, |common, requested| common == requested),
+            "intersects" => bits(&mut pair, |common, _| common > 0),
             "high" => high(&mut pair),
             "deep" => {
-                // One load and 1,023 negations fill the v0.1 budget.
+                // One load and 1,023 negations fill the v0.2 budget.
                 assert_eq!(program.instruction_count(), 1024);
                 for flag in [false, true] {
                     assert_eq!(
@@ -120,6 +134,84 @@ impl Pair<'_> {
             .unwrap();
         assert_eq!(result[0].i32(), Some(i32::from(expected)));
         expected
+    }
+}
+
+fn quota(pair: &mut Pair<'_>, compare: fn(u128, u128) -> bool) {
+    // Reuse the quota triples, but compute the exact sum for each
+    // comparison. The original yes/no answer cannot distinguish a
+    // request that fits exactly from one that leaves room.
+    quota_cases::for_each(|words @ [used, request, limit], _| {
+        let sum = u128::from(used) + u128::from(request);
+        let facts = Facts {
+            words: &words,
+            ..Facts::default()
+        };
+        let expected = compare(sum, u128::from(limit));
+        assert_eq!(pair.check(facts), expected, "{words:?}");
+    });
+}
+
+fn over255(pair: &mut Pair<'_>) {
+    // At MAX - 255 the last 255 bytes fit exactly. Starting one byte
+    // later crosses the word boundary. Widen before adding in the oracle.
+    let max = u64::MAX;
+    for words @ [used, limit] in [
+        [0, 254],
+        [0, 255],
+        [0, 256],
+        [max - 255, max],
+        [max - 254, max],
+        [max, 0],
+    ] {
+        let expected = u128::from(limit) < u128::from(used) + 255;
+        let facts = Facts {
+            words: &words,
+            ..Facts::default()
+        };
+        assert_eq!(pair.check(facts), expected, "{words:?}");
+    }
+}
+
+fn wide(pair: &mut Pair<'_>) {
+    // Exact words, then a one-bit mismatch at each position. Bit 63
+    // distinguishes a wrong sign even if every lower bit was preserved.
+    let max = u64::MAX;
+    let words = [256, i64::MAX as u64, 1 << 63, max - 64, max - 63, max];
+    let mut accepts = |words: &[u64]| {
+        pair.check(Facts {
+            words,
+            ..Facts::default()
+        })
+    };
+    assert!(accepts(&words));
+    for i in 0..words.len() {
+        let mut changed = words;
+        changed[i] ^= 1 << 63;
+        assert!(!accepts(&changed), "word {i}");
+    }
+}
+
+fn bits(pair: &mut Pair<'_>, expected: fn(u32, u32) -> bool) {
+    // Empty, disjoint, overlapping, and nested sets. Include the sign
+    // bit both alone and paired with a low bit to expose truncation.
+    let sets = [0, 1, 2, 3, 1 << 63, (1 << 63) | 1, u64::MAX];
+    for held in sets {
+        for requested in sets {
+            let facts = Facts {
+                words: &[held, requested],
+                ..Facts::default()
+            };
+            // Count common bits by inclusion-exclusion: |A intersect B|
+            // = |A| + |B| - |A union B|. This oracle needs no AND.
+            let common =
+                held.count_ones() + requested.count_ones() - (held | requested).count_ones();
+            assert_eq!(
+                pair.check(facts),
+                expected(common, requested.count_ones()),
+                "{held} {requested}"
+            );
+        }
     }
 }
 

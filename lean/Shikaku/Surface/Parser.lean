@@ -1,4 +1,5 @@
 import Std
+import Shikaku.Core
 import Shikaku.Surface.TypeExpr
 
 /-!
@@ -49,17 +50,24 @@ structure Record where
   typeParams : List String
   fields : List Named
 
+/-- Each operand is a single path or a decimal word. A sum is never
+itself an operand, so the syntax cannot demand a word for its result. -/
+inductive Operand where
+  | path (p : Path)
+  | lit (n : UInt64)
+
 /-- The alternatives in a simple requirement or a match arm.
 `compare` still carries the spelling `"=="`. Only the type checker
 can tell whether to compare two words or two identifiers. -/
 inductive Condition where
   | flag (field : Path)
   | compare (op : String) (lhs rhs : Path)
-  | compareLit (op : String) (literalFirst : Bool) (field : Path) (value : UInt8)
+  | compareLit (op : String) (literalFirst : Bool) (field : Path) (value : UInt64)
   | chain (lo mid hi : Path)
-  | sumLe (used request limit : Path)
+  | sumCmp (op : SumCmp) (negated : Bool) (a b c : Operand)
+  | bits (op : BitTest) (a b : Operand)
   | within (start width now : Path)
-  | withinLit (start : Path) (width : UInt8) (now : Path)
+  | withinLit (start : Path) (width : UInt64) (now : Path)
   | call (name : String) (args : List String)
 
 /-- Keep every pattern, even duplicates, until the checker knows the
@@ -278,20 +286,64 @@ private def variants : P (List (String × Option String)) := do
     seen := seen.insert key
   return xs
 
-/-- Slot indices and word literals both occupy one operand byte.
-Check the natural number before conversion can wrap modulo 256.
-Round-trip the spelling to reject leading zeros. -/
-private def byteValue : P UInt8 := do
+/-- Slot indices still occupy one operand byte. Reject long tokens
+before conversion and check the range before narrowing to a byte. -/
+def parseIndex (s : String) (offset : Nat) : Except String UInt8 := do
+  if s.utf8ByteSize ≤ 3 then
+    if let some n := s.toNat? then
+      if n ≤ 255 && toString n == s then return n.toUInt8
+  throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
+
+/-- Both grammars admit exactly the decimal spellings of unsigned words.
+Since 2^64 - 1 has 20 digits, reject longer tokens before parsing a Nat.
+Check the range before conversion can wrap, and round-trip the spelling
+to exclude leading zeros. -/
+def parseWordLiteral (s : String) (offset : Nat) : Except String UInt64 := do
+  if s.utf8ByteSize ≤ 20 then
+    if let some n := s.toNat? then
+      if n < 2^64 && toString n == s then return n.toUInt64
+  throw s!"byte {offset}: expected a decimal u64 without leading zeros"
+
+private def wordValue : P UInt64 := do
   let t ← takeToken
-  let some n := t.text.toNat? | throw s!"byte {t.offset}: expected a decimal byte"
-  unless n ≤ 255 && toString n == t.text do
-    throw s!"byte {t.offset}: expected decimal 0..255 without leading zeros"
-  return n.toUInt8
+  liftM (parseWordLiteral t.text t.offset)
 
 private def startsNumber : P Bool := do
   return (← peek).text.toList.head?.any Char.isDigit
 
-private def condition : P Condition := do
+private def operand : P Operand := do
+  if ← startsNumber then return .lit (← wordValue)
+  return .path (← path)
+
+/-- The instruction always compares `a + b` with `c`. Equality is
+symmetric. For a sum on the right, `c < a + b` excludes `a + b <= c`,
+and `c <= a + b` excludes `a + b < c`. Negate the Boolean result
+instead of adjusting an endpoint that might already be maximal. -/
+private def sumComparison (op : Token) (sumFirst : Bool) (a b c : Operand) : P Condition := do
+  match op.text, sumFirst with
+  | "==", _ => return .sumCmp .eq false a b c
+  | "!=", _ => return .sumCmp .eq true a b c
+  | "<", true => return .sumCmp .lt false a b c
+  | "<=", true => return .sumCmp .le false a b c
+  | "<", false => return .sumCmp .le true a b c
+  | "<=", false => return .sumCmp .lt true a b c
+  | _, _ => throw s!"byte {op.offset}: expected a comparison"
+
+/-- The bit tests take scalars, whereas user predicates take whole
+parameters. Preserve calls such as `contains_bits(r)` even for a helper
+declared later. Inside an arm, a bare payload name is a scalar too. -/
+private def call (key : String) (binder : Option String) : P Condition := do
+  unless key == "contains_bits" || key == "intersects_bits" do
+    return .call key (← separated ")" name)
+  let args ← separated ")" operand
+  let parameter : Operand → Option String
+    | .path (root, "") => if binder == some root then none else some root
+    | _ => none
+  if let some names := args.mapM parameter then return .call key names
+  let [a, b] := args | throw s!"'{key}' requires two scalar operands"
+  return .bits (if key == "contains_bits" then .contains else .intersects) a b
+
+private def condition (binder : Option String) : P Condition := do
   -- The built-in window test takes three scalars. An ordinary predicate
   -- call takes whole parameters, so recognize the reserved word first.
   if ← accept "within" then
@@ -300,7 +352,7 @@ private def condition : P Condition := do
     expect ","
     -- The policy may fix the window width independently of host facts.
     if ← startsNumber then
-      let width ← byteValue
+      let width ← wordValue
       expect ","
       let now ← path
       expect ")"
@@ -311,51 +363,43 @@ private def condition : P Condition := do
     expect ")"
     return .within start width now
 
-  -- A literal on the left needs a field on the right to supply its type.
-  if ← startsNumber then
-    let value ← byteValue
-    let op ← takeToken
-    unless ["==", "!=", "<", "<="].contains op.text do
-      throw s!"byte {op.offset}: expected a comparison"
-    return .compareLit op.text true (← path) value
-
-  -- After a name, '(' selects a call. A bare name or field path
-  -- forms a complete Boolean test if no comparison follows it.
-  let root ← name
-  if ← accept "(" then return .call root (← separated ")" name)
-  let lhs ← afterRoot root
-
-  -- A plus starts one complete Boolean test, never a word expression.
-  -- Require three fields: a bare match binder is not a field path.
+  -- Only a bare name can introduce a call. Otherwise read at most
+  -- one plus, before or after the comparison, with no recursion.
+  let lhs ← operand
+  if let .path (key, "") := lhs then
+    if ← accept "(" then return ← call key binder
   if ← accept "+" then
-    let request ← path
-    expect "<="
-    let limit ← path
-    if lhs.2.isEmpty || request.2.isEmpty || limit.2.isEmpty then
-      throw "a + b <= c requires three fields"
-    return .sumLe lhs request limit
+    let second ← operand
+    let op ← takeToken
+    return ← sumComparison op true lhs second (← operand)
 
-  let op := (← peek).text
-  unless ["==", "!=", "<", "<="].contains op do return .flag lhs
-
-  -- Only the half-open interval can extend a binary comparison.
-  -- Keep the middle operand once until all three types are known.
+  let op ← peek
+  unless ["==", "!=", "<", "<="].contains op.text do
+    let .path p := lhs | throw s!"byte {op.offset}: expected a comparison"
+    return .flag p
   discard takeToken
-  if ← startsNumber then
-    return .compareLit op false lhs (← byteValue)
-  let rhs ← path
-  if op == "<=" then
-    if ← accept "<" then return .chain lhs rhs (← path)
-  return .compare op lhs rhs
+  let rhs ← operand
+  if ← accept "+" then return ← sumComparison op false rhs (← operand) lhs
+
+  -- Without a sum, a literal still needs a path to supply its type.
+  -- Only a comparison between paths can start a half-open interval.
+  match lhs, rhs with
+  | .path a, .path b =>
+    if op.text == "<=" then
+      if ← accept "<" then return .chain a b (← path)
+    return .compare op.text a b
+  | .lit n, .path p => return .compareLit op.text true p n
+  | .path p, .lit n => return .compareLit op.text false p n
+  | .lit _, .lit _ => throw s!"byte {op.offset}: expected a path in a binary comparison"
 
 /-- Check the shape after parsing the whole condition. This keeps
 leading '!' unambiguous without a precedence rule for comparisons. -/
-private def simple (negated : Bool) : P Condition := do
+private def simple (negated : Bool) (binder : Option String := none) : P Condition := do
   let start ← peek
-  let test ← condition
+  let test ← condition binder
   if negated then
     match test with
-    | .flag _ | .call .. => pure ()
+    | .flag _ | .call .. | .bits .. => pure ()
     | _ => throw s!"byte {start.offset}: '!' expects a flag or predicate call"
   return test
 
@@ -367,7 +411,7 @@ private def arm : P Arm := do
   if binder == some "_" then throw "wildcard payload patterns are not supported"
   expect "=>"
   let negated ← accept "!"
-  return ⟨owner, variant, binder, negated, ← simple negated⟩
+  return ⟨owner, variant, binder, negated, ← simple negated binder⟩
 
 private def requirement (negated : Bool) : P Requirement := do
   -- Only a name immediately following the token 'match' starts a
@@ -422,7 +466,8 @@ private def entryBindings (m : Module) : P Module := do
     expect "="
     let table ← name
     expect ":"
-    let index ← byteValue
+    let t ← takeToken
+    let index ← liftM (parseIndex t.text t.offset)
 
     -- A whole enum binding fixes the order of the selector values,
     -- independently of declaration order. Its payloads are individual

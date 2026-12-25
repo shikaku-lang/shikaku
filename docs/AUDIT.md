@@ -30,6 +30,13 @@ Converting a wrapped sum afterward would specify the wrong answer for
 `MAX + 1 <= MAX`. The theorem starts with the literal bytes. The
 [frontend tests](../lean/Check.lean) check the source against those bytes.
 
+For a word literal, read [`Op.roundtrip`](../lean/Shikaku/Wire.lean).
+Encoding 255 takes two bytes, but 256 takes ten. In either case,
+decoding the instruction followed by any suffix is equivalent to
+decoding the suffix and prepending that instruction on success.
+This also covers a suffix that fails to decode. Each literal costs
+one instruction regardless of width.
+
 ## Review the status policy
 
 In [Status.lean](../lean/Shikaku/Status.lean), `decision_iff` says, for **every**
@@ -115,9 +122,10 @@ checks the exported terms without relying on Lean's kernel to judge them.
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
-  Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision \
+  Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
-  Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
+  Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
+  Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
   Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
   Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
   Shikaku.Surface.infer_sound Shikaku.Surface.infer_determined \
@@ -190,7 +198,7 @@ verify the host's mapping of real requests to slots. Review that mapping
 against [the entry block](../examples/status.shk) and `Status.facts`.
 
 The [quota harness](../rust/tests/quota.rs) compares each Rust path
-with a separate `u128` sum. CI checks the file against the same 22
+with a separate `u128` sum. CI checks the file against the same 12
 literal bytes and runs concrete tests. From `rust/`, check all 192
 input bits symbolically with optimized MIR:
 
@@ -200,9 +208,11 @@ RUSTFLAGS="-Zmir-opt-level=3" cargo kani --tests --harness fixed_quota_matches_s
 ```
 
 Expect both covers: an allowed request and a denied sum above
-`u64::MAX`. The unwind bound of ten includes the loop exit after
-nine instructions. This checks one program, with three words and a
-budget of nine. It does not prove the parser or the Wasm backend.
+`u64::MAX`. The unwind bound of five includes the loop exit after
+four instructions. Kani checks three fixed programs (equality, strict
+order, and inclusive order) for all triples of words. It also checks the
+generated Rust for the inclusive quota. This does not prove the parser,
+arbitrary programs, or the Wasm encoder.
 
 ## Check one Rust instruction
 
@@ -211,7 +221,7 @@ Can a malformed instruction panic the interpreter? For example,
 even if both are `u64::MAX`. A literal at depth 32 must also fail
 without writing past the stack. Both cases are possible in the
 [Kani harnesses](../rust/src/proofs.rs). These call the same
-[`step`](../rust/src/lib.rs#L396) as validation and evaluation.
+[`step`](../rust/src/lib.rs#L414) as validation and evaluation.
 
 From `rust/`, use Kani 0.68.0 on x86-64 with optimized MIR:
 
@@ -219,21 +229,31 @@ From `rust/`, use Kani 0.68.0 on x86-64 with optimized MIR:
 RUSTFLAGS="-Zmir-opt-level=3" cargo kani --output-format terse
 ```
 
-Expect 33 depth checks, `step_00` through `step_32`, and one
-`final_result` check. To lower peak memory, run the command separately
+Expect 33 depth checks, `step_00` through `step_32`, plus `wide_literal`
+and `final_result`. To lower peak memory, run the command separately
 with each of `--harness step_0`, `--harness step_1`, `--harness step_2`,
-`--harness step_3`, and `--harness final_result`. Check for no failures
-and both covers at each depth: a successful step and a missing input.
-The last harness must reach allow, deny, and error. These witnesses
+`--harness step_3`, `--harness wide_literal`, and `--harness final_result`.
+Check for no failures and both covers at each depth: a successful
+step and a missing input. The `wide_literal` covers exercise a short
+payload, a full payload, and one followed by another instruction.
+`final_result` must reach allow, deny, and error. These witnesses
 help detect an overconstrained model. They are separate from the
 universal checks for panics and the stack bound.
 
+The `wide_literal` harness starts with an empty stack and the pair
+`14, 0`. It checks every `u64` encoded little-endian: fewer than eight
+payload bytes must fail as truncated, and a complete word below 256
+must fail as noncanonical. Otherwise the step must push exactly that
+word and return the remaining bytes unchanged. The harness uses
+zero, one, or two trailing bytes after a complete payload.
+
 Review the following argument when changing the VM:
 
-1. [`run`](../rust/src/lib.rs#L380) starts at depth zero. The invariant
+1. [`run`](../rust/src/lib.rs#L391) starts at depth zero. The stack invariant
    is just `len <= MAX_STACK_DEPTH`. No well-typed prefix is assumed.
-2. At each possible depth, Kani varies both instruction bytes, including
-   unknown opcodes and invalid operands. The top three live values can
+2. At each possible depth, Kani varies the opcode, operand, and up to
+   ten arbitrary following bytes. Only opcode 14 can read past the pair,
+   and it reads at most eight bytes. The top three live values can
    have any tags and payloads. This suffices because the [opcode
    table](GRAMMAR.md) has no operation that reads below those values.
    Once exposed, a deeper value is arbitrary in the next step's model.
@@ -243,8 +263,10 @@ Review the following argument when changing the VM:
    observe a longer table or distinguish it from its first 256 entries.
 4. A step must return without panicking and preserve the depth bound,
    even on error. An error ends the run. On success the loop consumes
-   two bytes, so the argument repeats on a strictly shorter slice.
-   [`finish`](../rust/src/lib.rs#L467) checks the final result for an
+   two bytes for the pair plus eight for a wide literal. The remaining
+   slice is strictly shorter and still even in length. The loop counts
+   each instruction once and checks the limit before incrementing.
+   [`finish`](../rust/src/lib.rs#L535) checks the final result for an
    arbitrary bounded depth, including an empty stack and a lone ID.
 
 Kani checks the transition and final result. The argument that these

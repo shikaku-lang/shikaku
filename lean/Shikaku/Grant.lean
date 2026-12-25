@@ -22,7 +22,7 @@ namespace Shikaku.Grant
 `word:2` the current tick. The host supplies all three in the same unit. -/
 def policy : Expr .flag := .within (.word 0) (.word 1) (.word 2)
 
-/-- Handwritten [v0.1 bytecode](../../docs/GRAMMAR.md#bytecode). After
+/-- Handwritten [v0.2 bytecode](../../docs/GRAMMAR.md#bytecode). After
 the four header bytes come three pairs of opcode 2 and a slot number,
 then opcode 12 (`within`) with its required zero operand. -/
 def program : List UInt8 := [0x53, 0x48, 0x4b, 1, 2, 0, 2, 1, 2, 2, 12, 0]

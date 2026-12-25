@@ -3,7 +3,7 @@
 A service has accepted 90 bytes against a quota of 100. It should
 accept 10 more, but not 11. The host supplies the number already used,
 the requested count, and the limit, all in bytes. Here is the complete
-[quota policy](../examples/quota.shk) in [Shikaku v0.1](GRAMMAR.md).
+[quota policy](../examples/quota.shk) in [Shikaku v0.2](GRAMMAR.md).
 
 ```rust
 struct Quota {
@@ -27,8 +27,8 @@ After `lake build`, try both requests from `lean/`:
 
 ```sh
 lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc
-cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,10,100 --budget 9
-cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,11,100 --budget 9
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,10,100 --budget 4
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../quota.shkc --words 90,11,100 --budget 4
 ```
 
 The first prints `allow` and exits with status 0. The second prints
@@ -51,90 +51,92 @@ Saturating would allow it by comparing `MAX` with itself. Trapping would
 lose the answer. The sum needs 65 bits, but the comparison needs only
 one. It is false, and `!fits(q)` is true by ordinary Boolean negation.
 
-## One new condition, no new opcode
+## Compare a proposed state change
 
-The only new form is `a + b <= c`, a Boolean condition. Each operand
-must resolve to a plain `u64` field. The compiler checks all three
-before erasing [the source types](TYPES.md#source-types-and-representations). A
-principal stored as a word does not thereby support addition. Nor are
-two timestamps necessarily quantities one should add. The host still
-has to supply plain words in the agreed units.
-
-The [named grammar](GRAMMAR.md#named-policies) allows the condition in
-requirements, alternatives, and match arms. This form excludes chained
-sums, a bare sum, literals, and payload binders. To negate the comparison,
-put it in a predicate and negate the call.
-
-### Reuse the window proof
-
-Write `u`, `r`, and `l` for `used`, `request`, and `limit`, interpreted
-as natural numbers. The existing [window theorem](../lean/Shikaku/Time.lean)
-`validAt_iff` says that `within(u, r, l)` tests whether the limit lies
-in the half-open interval starting at `u` with width `r`:
-
-```text
-within(u, r, l)  iff  u <= l and l < u + r
-```
-
-If `u > l`, the sum cannot fit, even for a zero request. Otherwise the
-window test says exactly that the limit is strictly below the sum.
-Negating that test includes equality. Combining the two cases gives:
-
-```text
-u + r <= l  iff  u <= l and not within(u, r, l)
-```
-
-The first conjunct matters: `within(101, 0, 100)` is false. Negating
-it alone would accept an account that is already over quota.
-
-Here is the equivalent spelling with **existing** named constructs.
-Substitute these predicates for `fits` above, keeping the record and
-entry. A helper lets us negate a call in v0.1.
+A host can supply the balance before and after a transfer. The policy
+checks the relation between those values. The host still has to commit
+the checked transition against the same snapshot.
 
 ```rust
-predicate crosses_limit(q: Quota) {
-    require within(q.used, q.request, q.limit);
+struct Transfer {
+    before: u64,
+    amount: u64,
+    after: u64,
 }
 
-predicate fits(q: Quota) {
-    require q.used <= q.limit;
-    require !crosses_limit(q);
+predicate debit(t: Transfer) {
+    require t.after + t.amount == t.before;
+}
+
+entry debit {
+    t.before = word:0;
+    t.amount = word:1;
+    t.after = word:2;
 }
 ```
 
-The [machine-word theorem](../lean/Shikaku/Time.lean) `validAt64_eq`
-justifies the second step. Inside `within`, first check `u <= l`. Only
-then subtract `u` from both sides of `l < u + r` to get `l - u < r`.
-The difference fits in a word. The [Rust instruction](../rust/src/lib.rs)
-uses `checked_sub` and returns false if the subtraction is impossible.
-The preceding `require` is **not** what makes the subtraction safe.
+The equation implies `amount <= before` because `after` is nonnegative.
+For a balance of 10 and a debit of 11 there is no acceptable new balance.
+Even the wrapped answer `MAX` fails: `MAX + 11` is greater than 10.
+To check a credit, write `t.before + t.amount == t.after`. Neither
+predicate determines who may move the money.
 
-The backends implement the same window in different ways. The
-[generated Rust](../rust/tests/fixtures/quota.rs) widens both operands
-to `u128` before adding. [Wasm](WASM.md#from-a-typed-expression-to-bytes)
-can wrap the subtraction when the limit is below the start, but the
-unsigned lower-bound check then forces the window to be false. Neither
-backend exposes an intermediate sum to the policy.
+The [grammar](GRAMMAR.md#bytecode) allows exactly one sum, on either
+side of `==`, `!=`, `<`, or `<=`. Each input is a plain `u64` field,
+a plain `u64` payload in scope, or a decimal literal from 0 through
+18446744073709551615. The compiler rejects larger literals. A literal
+above 255 costs eight extra bytes but still takes one instruction.
+A nominal word could stand for a time or an object ID. It does not
+acquire arithmetic just because the VM stores it in a word.
+
+### Three comparisons suffice
+
+Let `a` and `b` be the addends and `c` the other operand. The VM tests
+`a + b == c`, `a + b < c`, or `a + b <= c`. The compiler swaps equality
+operands freely and negates equality for `!=`. By total order,
+`c < a + b` negates `a + b <= c`, and `c <= a + b` negates `a + b < c`.
+No endpoint needs incrementing. In particular, when the sum exceeds
+`MAX`, all three direct tests are false and all three complements true.
+
+The [Rust VM](../rust/src/lib.rs) first tries to subtract `a` from `c`.
+If `a > c`, even adding zero exceeds `c`. Otherwise the remaining
+capacity is representable, and subtracting the same `a` on both sides
+preserves each comparison:
+
+```text
+a + b <= c   iff   a <= c and b <= c - a
+a + b <  c   iff   a <= c and b <  c - a
+a + b == c   iff   a <= c and b == c - a
+```
+
+[Generated Rust](../lean/Shikaku/Rust.lean) instead widens both addends
+to `u128` before adding. [Wasm](WASM.md) computes the difference eagerly,
+but its first test masks any wrapped difference. Lean proves this
+arithmetic identity for all three selectors in `Wasm.sumCmp_eq`.
 
 ### Check the cost
 
-[`Expr.sumLe`](../lean/Shikaku/Core.lean) builds the same typed tree
-as the explicit window spelling. For the three slots in `entry fits`,
-the [bytecode table](GRAMMAR.md#bytecode)
-gives this test vector. Bytes are hexadecimal. Depth starts at zero
-and counts live operand values after each instruction.
+The [quota](../examples/quota.shk) emits the following bytes in hex:
 
-| Work | Bytes | Depths |
-| --- | --- | --- |
-| Header | `53 48 4b 01` | |
-| Load used and limit, compare | `02 00 02 02 0b 00` | 1, 2, 1 |
-| Load used, request, and limit, test the window | `02 00 02 01 02 02 0c 00` | 2, 3, 4, 2 |
-| Negate the window result, conjoin | `05 00 06 00` | 2, 1 |
+| Bytes | Action | Live values afterward |
+| --- | --- | ---: |
+| `53 48 4b 01` | Read the fixed header | 0 |
+| `02 00` | Load used | 1 |
+| `02 01` | Load request | 2 |
+| `02 02` | Load limit | 3 |
+| `0d 02` | Test the inclusive bound | 1 |
 
-The first answer stays live under the three window operands. The peak
-is four values. There are nine instructions, so the program occupies
-`4 + 2 * 9 = 22` bytes. The two repeated loads see the same snapshot.
-Only three word slots are needed. No flag or ID inputs are required.
+That is four instructions, three live values at peak, and 12 bytes
+including the header. A complement adds one instruction and two bytes,
+with the same peak. The same rule can be expressed with a window test.
+First require `used <= limit`. That rules out a limit below the window.
+Excluding the window then means `used + request <= limit`.
+
+The window expansion costs nine instructions, four live values at peak,
+and 22 bytes. [`Quota.window_eq_sum`](../lean/Shikaku/Quota.lean) proves
+that the two encodings return the same decision at their respective
+budgets. Update readers before shipping new bytecode: v0.1 rejects
+opcodes 13 through 15.
 
 ## When the program needs a number
 
@@ -177,7 +179,9 @@ For a genuinely conditional result, require a total operation with an
 explicit failure case, or prove that every path to the emitted operation
 checks its precondition first. A standalone bytecode validator cannot assume
 a source refinement that has been erased. Until that boundary is
-specified, defer instructions that produce arithmetic results.
+specified, defer word results. The v0.2 instruction set is still under
+review. A proposal for a word result should explain why a relation
+over the inputs and a proposed result cannot express the policy.
 
 ### Keep the proof language small
 
@@ -266,11 +270,11 @@ request and again before sending the reply.
 2. **Prepare each invocation.** Before executing any instruction,
    `Program::evaluate` checks the instruction budget, then compares the
    lengths of the flag, word, and ID tables with the validated minima.
-   With two words and a budget of eight the quota example returns
-   `BudgetExceeded`. Raising the budget to nine gives `MissingInput`.
-   Even if the first comparison is false, the VM needs all three words.
+   With two words and a budget of three the quota example returns
+   `BudgetExceeded`. Raising the budget to four gives `MissingInput`.
+   All three loads are unconditional.
 3. **Return a decision.** With the third word supplied and a budget
-   of nine, the quota returns a Boolean. A false predicate is a
+   of four, the quota returns a Boolean. A false predicate is a
    completed decision.
    A failed admission produces no decision. Neither permits the requested
    action. The host still owns state changes, including suppression of a
@@ -309,7 +313,7 @@ maxima, or validated input lengths when available at preparation.
 A length discovered only by running a decoder cannot be a prerequisite
 for budgeting that decoder. Count all eagerly evaluated arms. Reject
 unknown costs, missing primitive contracts, and unrepresentable bounds.
-This adds no new metering scheme to v0.1.
+This adds no new metering scheme to v0.2.
 
 The proof target is a bound at **every step**, including work internal
 to an instruction, for every input the preparation checks accept. It
@@ -320,17 +324,18 @@ meet their contracts for results, termination, and resource use.
 ## What the checks establish
 
 1. [`Quota.lower_eq`](../lean/Shikaku/Quota.lean) proves equality with
-   the mathematical comparison for any three word slots, even aliases.
-   `Quota.finite_decision` connects the 22 literal bytes to that answer
+   the mathematical comparison for the window expansion, even with
+   aliased inputs. `Quota.finite_decision` connects the 12 literal bytes to that answer
    for every triple of `UInt64` inputs. See the [proof audit](AUDIT.md).
-2. [Compiler tests](../lean/Check.lean) compare both source spellings
-   with those bytes. They check type errors, expansion limits, negation,
+2. [Compiler tests](../lean/Check.lean) check all eight spellings
+   against literal byte vectors. They check type errors, expansion limits, negation,
    alternatives, and eager evaluation of inactive match arms. This
    connection from text to the typed tree is tested, not proved.
 3. The [Rust VM and generated Rust](../rust/tests/quota.rs) and
    [generated Wasm](../tests/wasm/src/main.rs) must agree with an
    independent `u128` sum on 2,744 triples. The [Kani harness](AUDIT.md#check-the-generated-rust)
-   checks both Rust paths for every triple on this fixed program.
+   checks all three fixed VM comparisons and the generated Rust quota
+   function for every triple.
 
 **Future work.** Start with concrete byte lengths and restricted constant
 parameters. Prove the slice relation using actual lengths. Require a

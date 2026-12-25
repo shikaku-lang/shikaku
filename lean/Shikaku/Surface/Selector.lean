@@ -22,8 +22,8 @@ inductive Selector where
   | bit (index : UInt8)
   | ordinal (index : UInt8)
 
-/-- A flag distinguishes two cases. A word can store many more, but
-each position must also fit in a single bytecode literal. -/
+/-- A flag distinguishes two cases. Word selectors keep the 256-case
+limit so all positions still fit in a compact literal. -/
 def Selector.capacity : Selector → Nat
   | .bit _ => 2
   | .ordinal _ => 256
@@ -38,7 +38,7 @@ def Selector.position (s : Selector) (f : Facts) : Nat :=
 private def testAt (s : Selector) (n : Nat) : Expr .flag :=
   match s with
   | .bit index => if n == 0 then .flag index else .not (.flag index)
-  | .ordinal index => .eqWord (.word index) (.lit n.toUInt8)
+  | .ordinal index => .eqWord (.word index) (.lit n.toUInt64)
 
 /-- On representable positions, the emitted test identifies exactly
 the position the host supplied. -/
@@ -53,10 +53,11 @@ private theorem testAt_iff (s : Selector) (n : Nat) (f : Facts) (fits : n < s.ca
     rcases two with rfl | rfl <;> cases h : f.flags index <;>
       simp [testAt, Selector.position, Expr.eval, h]
   | ordinal index =>
-    -- Converting 256 to a byte would alias position zero. The bound
-    -- makes reduction modulo 256 the identity here.
+    -- A legal selector fits in eight bits, so converting its position
+    -- to a 64-bit literal preserves the original natural number.
     change n < 256 at fits
-    simp [testAt, Selector.position, Expr.eval, Nat.toUInt8, Nat.mod_eq_of_lt fits]
+    have enc : n < 2^64 := by omega
+    simp [testAt, Selector.position, Expr.eval, Nat.toUInt64, Nat.mod_eq_of_lt enc]
 
 /-- Pair each body in a suffix with its test. Start at `base` so that
 removing a head never renumbers the bodies that follow it. -/
@@ -108,7 +109,7 @@ private theorem selected (s : Selector) (f : Facts) (base offset : Nat)
       · exact ih (base + 1) offset (by omega) (by omega) found
       exact fun h => (Nat.ne_of_gt (by omega : s.position f > base)) (test.mp h)
 
-/-- Lower a nonempty match to the typed v0.1 core using the host's
+/-- Lower a nonempty match to the typed v0.2 core using the host's
 explicit order. `first` gets position zero, so the rest start at one. -/
 def select (s : Selector) (first : Expr .flag) (rest : List (Expr .flag)) : Expr .flag :=
   lowerMatch (testAt s 0, first) (numberArms s 1 rest)
@@ -146,21 +147,20 @@ theorem select_padding (s : Selector) (first : Expr .flag) (rest : List (Expr .f
   rw [bytecode_correct left _ _ _ built enough, bytecode_correct right _ _ _ built enough,
     select_correct _ _ _ _ _ fits found, select_correct _ _ _ _ _ fits other, sameBody]
 
-/-- Guard a word selector at the root of the entry policy. With 256
-variants, the count would wrap to zero in a byte. Compare against the
-last position instead, which is at most 255 for every valid layout. -/
+/-- Guard a word selector at the root of the entry policy. Even for
+256 variants, the last position fits in the compact literal encoding. -/
 def ordinalGuard (index : UInt8) (count : Nat) : Expr .flag :=
-  .le (.word index) (.lit (count - 1).toUInt8)
+  .le (.word index) (.lit (count - 1).toUInt64)
 
-/-- The byte comparison admits precisely the positions in the entry's
+/-- The word comparison admits precisely the positions in the entry's
 nonempty selector list, including the last legal position. -/
 theorem ordinalGuard_iff (index : UInt8) (count : Nat) (f : Facts)
     (positive : 0 < count) (fits : count ≤ 256) :
     (ordinalGuard index count).eval f = true ↔ f.words index < count := by
   -- The upper bound prevents wrapping. The lower bound rules out
   -- truncated subtraction, so x <= count - 1 is exactly x < count.
-  have last : count - 1 < 256 := by omega
-  simp [ordinalGuard, Expr.eval, Nat.toUInt8, Nat.mod_eq_of_lt last]
+  have last : count - 1 < 2^64 := by omega
+  simp [ordinalGuard, Expr.eval, Nat.toUInt64, Nat.mod_eq_of_lt last]
   exact Nat.le_sub_one_iff_lt positive
 
 /-- Enclose the policy, including any user-written negation, in all

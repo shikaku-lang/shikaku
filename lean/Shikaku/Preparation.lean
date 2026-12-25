@@ -137,10 +137,10 @@ slots are jointly necessary and sufficient for a Boolean answer. -/
 theorem preparation_iff (f : FiniteFacts) (bytes : List UInt8) (budget : Nat)
     (ops : List Op) (decoded : deserialize bytes = some ops) :
     (executeFinite f bytes budget).isSome = true ↔
-      validate bytes = true ∧ bytes.length ≤ 4 + 2 * budget ∧ f.covers (requiredInputs ops) = true := by
+      validate bytes = true ∧ ops.length ≤ budget ∧ f.covers (requiredInputs ops) = true := by
   -- The table check is independent of the budget. Once it passes,
   -- validation_iff accounts for all remaining causes of failure.
   rw [executeFinite_eq f bytes budget ops decoded]
-  cases f.covers (requiredInputs ops) <;> simp [validation_iff]
+  cases f.covers (requiredInputs ops) <;> simp [validation_iff, instructionCount, decoded]
 
 end Shikaku

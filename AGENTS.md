@@ -1,12 +1,18 @@
 # Working on Shikaku
 
 Start with [the grant proof](lean/Shikaku/Time.lean), [design](docs/DESIGN.md),
-[type system](docs/TYPES.md), and [Shikaku v0.1 grammar](docs/GRAMMAR.md).
+[type system](docs/TYPES.md), and [Shikaku v0.2 grammar](docs/GRAMMAR.md).
 Keep the policy language first-order, deterministic, and free of I/O.
 The host owns trust decisions and effects.
 
 ## Design principles
 
+- [v0.2](docs/GRAMMAR.md#bytecode) is in development. Breaking changes
+  are still possible. Revisit whether to freeze the core in v0.3.
+  Before adding an opcode, show a policy that needs it and compare
+  the best lowering to existing instructions. Account for validation,
+  resource bounds, proofs, and backend support. Explore specialized
+  operations through opt-in extensions. Reject unknown encodings.
 - Keep the trusted core small. Prefer typed libraries and compiler checks
   over new VM operations. Define the semantics in Lean. Prove reusable
   rules for composing policies, and state the assumptions each host
@@ -68,7 +74,7 @@ The host owns trust decisions and effects.
   in [the separate schema experiment](tests/proofbuf/).
 - Check [the quota](examples/quota.shk) against `Quota.program` and
   `Quota.finite_decision`. Compare each execution path with a widened
-  sum, not another implementation of the same window rewrite.
+  sum. Keep both encodings and the `Quota.window_eq_sum` proof.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -157,7 +163,7 @@ the generator and regenerate fixtures instead of annotating them by hand.
 
 - Use `.shk` for source and `.shkc` for compiled bytecode. Use the crate's
   major and minor versions for both the language and bytecode (Shikaku
-  v0.1). The final header byte is a format marker, not a release number.
+  v0.2). The final header byte is a format marker, not a release number.
 - Lead the README with a short example of Shikaku's named syntax.
   Show the code before installation instructions or compiler details.
 - Introduce each language feature with an example, then explain what

@@ -107,7 +107,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     slots ← insertSlot slots (root, "") ⟨ty, table, index⟩
     slots := { slots with choices := (root, ⟨ty, selector, order⟩) :: slots.choices }
 
-    -- Use <= last rather than < count: 256 would wrap to zero.
+    -- Use <= last so even a 256-way selector uses a compact literal.
     -- Even a negated call or an unused enum must not admit a bad ordinal.
     if table == "word" then
       let valid := ordinalGuard index order.length
@@ -166,7 +166,16 @@ private def word (f : Field) : Result (Expr .word) := do
 private def sameType (x y : Field) : Result Unit := do
   unless x.ty == y.ty do throw s!"cannot compare {x.ty} and {y.ty}"
 
-/-- Check nominal types before erasing them to v0.1 loads. `getField` uses
+/-- Sums and bit tests accept plain words. Inspect the source type
+before erasure: a nominal timestamp is also a VM word. -/
+private def plainWord (getField : Path → Result Field) : Operand → Result (Expr .word)
+  | .lit n => pure (.lit n)
+  | .path p => do
+    let f ← getField p
+    unless f.ty == "u64" do throw s!"expected plain u64, got {f.ty}"
+    return .word f.index
+
+/-- Check nominal types before erasing them to v0.2 loads. `getField` uses
 the current scope and entry layout after `expand` handles calls. Every
 branch must produce an `Expr .flag`, so a bare word cannot act as a Boolean. -/
 private def lowerTest (getField : Path → Result Field) (test : Condition) :
@@ -213,15 +222,14 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     let c ← getField now
     sameType a c
     return .within (← word a) (.lit width) (← word c)
-  | .sumLe used request limit =>
-    -- A nominal timestamp also lives in the word table. Require the
-    -- source type u64 on all three paths before discarding their types.
-    let a ← getField used
-    let b ← getField request
-    let c ← getField limit
-    unless a.ty == "u64" && b.ty == "u64" && c.ty == "u64" do
-      throw "a + b <= c requires three plain u64 fields"
-    return .sumLe a.index b.index c.index
+  | .sumCmp op negated a b c =>
+    let read := plainWord getField
+    let result := Expr.sumCmp op (← read a) (← read b) (← read c)
+    return if negated then .not result else result
+  | .bits op a b =>
+    -- Containment is directional: the second operand is the mask.
+    let read := plainWord getField
+    return .bits op (← read a) (← read b)
   | .chain lo mid hi =>
     let a ← getField lo
     let b ← getField mid
@@ -345,9 +353,12 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         let nested ← bind scope target.params args
         expand m slots (key :: active) callee nested depth
       | _ =>
-        -- A sum comparison emits five loads, two tests, NOT, and AND.
-        -- Charge all nine at every use, even in inactive match arms.
-        reserve (match test with | .sumLe .. => 9 | _ => 1)
+        -- Each word costs one instruction, including a wide literal.
+        -- Charge the test and any negation even in inactive arms.
+        reserve (match test with
+          | .sumCmp _ negated .. => if negated then 5 else 4
+          | .bits .. => 3
+          | _ => 1)
         liftM (lowerTest (resolve slots scope payload) test)
 
     -- Joining n nonempty subtrees uses n - 1 ANDs. Charge them before

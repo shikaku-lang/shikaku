@@ -71,14 +71,19 @@ private def mnemonic : Op → String
   | .lt => "lt"
   | .le => "le"
   | .within => "within"
+  | .sumCmp .eq => "sum.eq"
+  | .sumCmp .lt => "sum.lt"
+  | .sumCmp .le => "sum.le"
+  | .bits .contains => "bits.contains"
+  | .bits .intersects => "bits.intersects"
 
 /-- Trace the same typed stack effects as validation. Report only
 depths, never the dummy results used to check the instruction types. -/
 private def inspectProgram (path : String) : IO Unit := do
-  -- Four header bytes plus two bytes for each of at most 1,024
+  -- Four header bytes plus at most ten bytes for each of at most 1,024
   -- instructions. Decode separately so a bad encoding and an invalid
   -- stack produce different diagnostics.
-  let bytes := (← readBounded path 2052).toList
+  let bytes := (← readBounded path maxProgramBytes).toList
   let some ops := deserialize bytes
     | throw <| IO.userError s!"{path}: invalid header or instruction encoding"
   unless validate bytes do
@@ -95,8 +100,8 @@ private def inspectProgram (path : String) : IO Unit := do
     IO.println s!"{pc}  {stack.length} -> {next.length}  {mnemonic op}"
     stack := next
 
-/-- `compile` reads Shikaku v0.1 source (`.shk`). The other commands
-start from v0.1 bytecode (`.shkc`), so they can inspect or specialize
+/-- `compile` reads Shikaku v0.2 source (`.shk`). The other commands
+start from v0.2 bytecode (`.shkc`), so they can inspect or specialize
 a file without its original source. -/
 def main (args : List String) : IO Unit := do
   match args with
@@ -114,13 +119,13 @@ def main (args : List String) : IO Unit := do
   | [target, input, output] =>
     unless target == "specialize" || target == "wasm" do
       throw <| IO.userError s!"unknown command: {target}"
-    let bytes := (← readBounded input 2052).toList
+    let bytes := (← readBounded input maxProgramBytes).toList
 
-    -- The v0.1 limit covers every valid program. A failed specialization
+    -- The v0.2 limit covers every valid program. A failed specialization
     -- therefore means the bytes are invalid. Only a complete typed predicate
     -- reaches either backend.
     let some p := specialize bytes 1024
-      | throw <| IO.userError s!"{input}: invalid Shikaku v0.1 bytecode"
+      | throw <| IO.userError s!"{input}: invalid Shikaku v0.2 bytecode"
     if target == "wasm" then
       IO.FS.writeBinFile output (Wasm.render p)
       let s := inputs p

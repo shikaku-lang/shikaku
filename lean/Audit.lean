@@ -30,6 +30,9 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Quota.assembled
 #check Shikaku.Quota.decision
 #check Shikaku.Quota.finite_decision
+#check Shikaku.Quota.window_eq_sum
+#check Shikaku.Op.roundtrip
+#check Shikaku.decoded_size
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
@@ -53,6 +56,8 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.preparation_iff
 #check Shikaku.specialize_correct
 #check Shikaku.Wasm.within_eq
+#check Shikaku.Wasm.sumCmp_eq
+#check Shikaku.Wasm.bits_eq
 
 -- Apply the general results to particular programs. The last statements
 -- move from a single decision to the packets visible over many requests.
@@ -73,6 +78,9 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Quota.assembled
 #print axioms Shikaku.Quota.decision
 #print axioms Shikaku.Quota.finite_decision
+#print axioms Shikaku.Quota.window_eq_sum
+#print axioms Shikaku.Op.roundtrip
+#print axioms Shikaku.decoded_size
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
@@ -96,6 +104,8 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.preparation_iff
 #print axioms Shikaku.specialize_correct
 #print axioms Shikaku.Wasm.within_eq
+#print axioms Shikaku.Wasm.sumCmp_eq
+#print axioms Shikaku.Wasm.bits_eq
 #print axioms Shikaku.Status.specialized
 #print axioms Shikaku.Status.specialized_iff
 #print axioms Shikaku.Grant.decision_iff

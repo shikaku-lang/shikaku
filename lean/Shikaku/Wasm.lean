@@ -23,13 +23,13 @@ def flagParams (s : InputShape) : Nat := (s.flags + 31) / 32
 
 /-- The entire instruction vocabulary, excluding the fixed function end.
 In particular there are no calls, memory operations, jumps, or signed
-comparisons. Both constants are nonnegative and fit in a byte. -/
+comparisons. Flag constants and shift counts fit in a byte. -/
 private inductive Instr where
   | get (index : Nat)
   | const32 (n : UInt8)
-  | const64 (n : UInt8)
+  | const64 (n : UInt64)
   | eqz32 | and32 | or32 | shrU32
-  | eq64 | ltU64 | leU64 | sub64
+  | eq64 | ne64 | ltU64 | leU64 | sub64 | and64
 
 /-- The typed tree also tells us how much code a subtree needs.
 A word takes a single instruction. An ID is a pair of consecutive
@@ -61,6 +61,22 @@ private def lower (s : InputShape) : {t : Ty} → Expr t → Operand t
   | _, .eqWord a b => fun k => lower s a :: lower s b :: .eq64 :: k
   | _, .lt a b => fun k => lower s a :: lower s b :: .ltU64 :: k
   | _, .le a b => fun k => lower s a :: lower s b :: .leU64 :: k
+  | _, .bits op a b => fun k =>
+    -- AND leaves just the common bits. An empty mask is contained
+    -- in every value but intersects none, including itself.
+    let mask := lower s b
+    let test := match op with
+      | .contains => mask :: .eq64 :: k
+      | .intersects => .const64 0 :: .ne64 :: k
+    lower s a :: mask :: .and64 :: test
+  | _, .sumCmp op a b c => fun k =>
+    -- The exact condition is a ≤ c AND b op (c - a). If a > c
+    -- the eager i64 subtraction wraps, but the first test masks it.
+    -- Keep b below the difference so the second test compares in
+    -- the right direction. Each word operand is a load or a literal.
+    let cmp := match op with | .eq => Instr.eq64 | .lt => .ltU64 | .le => .leU64
+    lower s a :: lower s c :: .leU64 :: lower s b ::
+      lower s c :: lower s a :: .sub64 :: cmp :: .and32 :: k
   | _, .eqId a b => fun k =>
     -- Both halves must agree. Comparing just the first would make
     -- two identifiers differing only in byte 15 indistinguishable.
@@ -85,6 +101,36 @@ theorem within_eq (start width now : UInt64) :
   rw [Bool.eq_iff_iff, decide_eq_true_eq, ← validAt_iff, ← validAt64_eq]
   by_cases h : start ≤ now <;> simp [validAt64, h]
 
+/-- For each selector the two machine comparisons implement one exact
+sum comparison. This covers the arithmetic, not the binary encoder. -/
+theorem sumCmp_eq (op : SumCmp) (a b c : UInt64) :
+    (decide (a ≤ c) && match op with
+      | .eq => decide (b = c - a)
+      | .lt => decide (b < c - a)
+      | .le => decide (b ≤ c - a)) = op.test a.toNat b.toNat c.toNat := by
+  -- Only move subtraction through toNat when it is representable.
+  -- Now both the comparison and its specification are over naturals.
+  by_cases h : a ≤ c
+  · have bound := UInt64.le_iff_toNat_le.mp h
+    rw [Bool.eq_iff_iff, Bool.and_eq_true]
+    cases op <;> simp only [SumCmp.test, decide_eq_true_eq,
+      UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
+      ← UInt64.toNat_inj, UInt64.toNat_sub_of_le c a h] <;> omega
+  -- When a alone exceeds c, no nonnegative b can make the sum fit.
+  · have bound := mt UInt64.le_iff_toNat_le.mpr h
+    cases op <;> simp [h, SumCmp.test] <;> omega
+
+/-- Testing the common bits at word width gives the same answer as
+the reference set predicates on naturals, including the high bit. -/
+theorem bits_eq (op : BitTest) (a b : UInt64) :
+    (match op with
+      | .contains => decide (a &&& b = b)
+      | .intersects => decide (a &&& b ≠ 0)) = op.test a.toNat b.toNat := by
+  -- Converting an AND to naturals preserves each bit, including zeros
+  -- above bit 63. Equality is reflected because toNat is injective.
+  cases op <;> simp only [BitTest.test, Ne, ← UInt64.toNat_inj,
+    UInt64.toNat_and, UInt64.toNat_zero]
+
 /-! ## Binary encoding
 
 See [WebAssembly Core 1, sections 5.1-5.5](https://www.w3.org/TR/wasm-core-1/#binary-format).
@@ -105,26 +151,39 @@ where
       if value < 128 then [value.toUInt8]
       else (128 + value % 128).toUInt8 :: groups left (value / 128)
 
-/-- Wasm constants instead take *signed* LEB128. A final byte with bit
-6 set means negative, so 64 needs 0xc0 0x00, not 0x40. All our values
-are in 0..255, hence a second group of at most 1 always suffices. -/
-private def positive (n : UInt8) : List UInt8 :=
-  if n < 64 then [n] else [128 + n % 128, n / 128]
+/-- Wasm constants use signed LEB128. Interpret a word with bit 63
+set as a negative integer by subtracting 2^64, preserving all bits.
+After nine groups of seven bits, only the sign remains (0 or -1). -/
+private def signedWord (n : UInt64) : List UInt8 :=
+  let value : Int := n.toNat
+  groups 9 (if value < 2^63 then value else value - 2^64)
+where
+  groups : Nat → Int → List UInt8
+    | 0, value => [(value % 128).toNat.toUInt8]
+    | left + 1, value =>
+      -- The last group's bit 6 is the sign, so 64 needs another
+      -- group but -64 fits. Euclidean division extends the sign
+      -- while the remainder always gives the low seven bits.
+      let bits := (value % 128).toNat.toUInt8
+      if -64 ≤ value ∧ value < 64 then [bits]
+      else (128 + bits) :: groups left (value / 128)
 
 /-- Core 1 sections 5.4.3 and 5.4.5: local access and numeric instructions.
 The opcode determines which kind of immediate, if any, follows it. -/
 private def encode : Instr → List UInt8
   | .get i => 0x20 :: unsigned i
-  | .const32 n => 0x41 :: positive n
-  | .const64 n => 0x42 :: positive n
+  | .const32 n => 0x41 :: signedWord n.toUInt64
+  | .const64 n => 0x42 :: signedWord n
   | .eqz32 => [0x45]
   | .and32 => [0x71]
   | .or32 => [0x72]
   | .shrU32 => [0x76]
   | .eq64 => [0x51]
+  | .ne64 => [0x52]
   | .ltU64 => [0x54]
   | .leU64 => [0x58]
   | .sub64 => [0x7d]
+  | .and64 => [0x83]
 
 /-- A section or function body's length excludes the length itself. -/
 private def sized (bytes : List UInt8) : List UInt8 := unsigned bytes.length ++ bytes

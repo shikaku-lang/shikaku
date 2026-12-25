@@ -1,0 +1,20 @@
+// The host supplies the grant and maps each supported operation to a bit.
+// Bits 2 and 3 (mask 12) are never available on this upload endpoint.
+struct Upload {
+    granted: u64,
+    requested: u64,
+    bytes: u64,
+}
+
+predicate upload(r: Upload) {
+    require r.requested != 0;
+    require contains_bits(r.granted, r.requested);
+    require !intersects_bits(r.requested, 12);
+    require r.bytes <= 4096;
+}
+
+entry upload {
+    r.granted = word:0;
+    r.requested = word:1;
+    r.bytes = word:2;
+}

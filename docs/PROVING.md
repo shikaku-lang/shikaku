@@ -48,7 +48,7 @@ For private inputs, change the statement before hiding the words:
    challenge, and tick. The guest verifies an issuer-authenticated grant
    and checks its scope against that request. It takes the start and
    lifetime from the very bytes it authenticated. These checks would
-   live in the guest wrapper; Shikaku v0.1 cannot verify a signature.
+   live in the guest wrapper; Shikaku v0.2 cannot verify a signature.
 2. The guest publishes the decision and the context it checked, including
    the issuer identity, audience, request, challenge, and tick. The
    verifier matches them to its own expectations and consumes the
