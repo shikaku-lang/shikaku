@@ -41,6 +41,13 @@ fn transition(len: usize) {
     let op = kani::any();
     let operand = kani::any();
 
+    // Only a wide literal can inspect the suffix. Supply every prefix
+    // of eight arbitrary payload bytes, with two more bytes to exercise
+    // returning the next pair instead of treating it as part of the word.
+    let suffix: [u8; 10] = kani::any();
+    let len: usize = kani::any_where(|n| *n <= suffix.len());
+    let rest = &suffix[..len];
+
     // Both callers use the same step. Either the validation counters
     // or any one requested fact can be supplied at this point.
     let result = if kani::any() {
@@ -50,7 +57,7 @@ fn transition(len: usize) {
             ids: kani::any(),
             stack_depth: kani::any(),
         };
-        step(&mut stack, &mut shape, op, operand)
+        step(&mut stack, &mut shape, op, operand, rest)
     } else {
         // A load reads a single table element, so its value can be
         // arbitrary without giving each unread slot a distinct variable.
@@ -67,14 +74,50 @@ fn transition(len: usize) {
             ids: prefix(&ids),
         };
 
-        step(&mut stack, &mut facts, op, operand)
+        step(&mut stack, &mut facts, op, operand, rest)
     };
 
     // Every depth admits at least one successful transition (push a
     // literal, or negate the top flag on a full stack) and one failure.
     assert!(stack.len <= MAX_STACK_DEPTH);
+    if let Ok(tail) = result {
+        let consumed = if op == 14 { 8 } else { 0 };
+        assert!(tail.len() + consumed == rest.len());
+    }
     kani::cover!(result.is_ok(), "successful step");
     kani::cover!(result == Err(Error::MissingInput), "absent fact");
+}
+
+// Isolate the wire boundary: every payload must be readable in full,
+// have no short spelling, and leave the next instruction untouched.
+#[kani::proof]
+fn wide_literal() {
+    let n: u64 = kani::any();
+    let mut suffix = [0; 10];
+    suffix[..8].copy_from_slice(&n.to_le_bytes());
+    suffix[8..].copy_from_slice(&[15, 1]);
+    let len: usize = kani::any_where(|n| *n <= suffix.len());
+    let mut stack = arbitrary_stack(0);
+    let result = step(
+        &mut stack,
+        &mut Requirements::default(),
+        14,
+        0,
+        &suffix[..len],
+    );
+    if len < 8 {
+        assert!(matches!(result, Err(Error::TruncatedInstruction)));
+    } else if n <= 255 {
+        assert!(matches!(result, Err(Error::InvalidOperand)));
+    } else {
+        let tail = result.unwrap();
+        assert!(tail == &suffix[8..len]);
+        assert!(stack.word() == Ok(n));
+        assert!(stack.len == 0);
+    }
+    kani::cover!(len < 8, "short payload");
+    kani::cover!(len == 8 && result.is_ok(), "full payload");
+    kani::cover!(len == 10 && result.is_ok(), "following pair");
 }
 
 // Specializing the depth keeps symbolic indexing out of the solver.

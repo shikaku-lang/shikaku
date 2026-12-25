@@ -145,6 +145,12 @@ private def checkPath (m : Module) (pred : Predicate) (path : Path) : Check Unit
   let .app name [] := ty | throw s!"expected a scalar field, got {ty}"
   discard <| tableFor m name
 
+/-- Literals need no projection. As for binary comparisons, a bare
+payload name is resolved later in the scope of its match arm. -/
+private def checkOperands (m : Module) (pred : Predicate) (args : List Operand) : Check Unit := do
+  for arg in args do
+    if let .path p := arg then checkPath m pred p
+
 /-- Only whole parameters can be passed. Match the callee's full
 signature at once, so a repeated T has the same meaning at both
 positions. The resulting types are already present in the caller:
@@ -163,7 +169,9 @@ private def checkCondition (m : Module) (pred : Predicate) : Condition → Check
   | .compare _ a b | .withinLit a _ b => do
     checkPath m pred a
     checkPath m pred b
-  | .chain a b c | .sumLe a b c | .within a b c => do
+  | .sumCmp _ _ a b c => checkOperands m pred [a, b, c]
+  | .bits _ a b => checkOperands m pred [a, b]
+  | .chain a b c | .within a b c => do
     checkPath m pred a
     checkPath m pred b
     checkPath m pred c

@@ -35,26 +35,17 @@ private inductive Item where
   | word (e : Expr .word)
   | ident (e : Expr .ident)
 
-/-- Every allowed byte has at most three decimal digits. Round-tripping
-through a natural number excludes leading zeros. Check the range before
-conversion to `UInt8`, which would silently turn 256 into slot zero. -/
-private def index (s : String) (offset : Nat) : Except String UInt8 := do
-  if s.utf8ByteSize ≤ 3 then
-    if let some n := s.toNat? then
-      if n ≤ 255 && toString n == s then return n.toUInt8
-  throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
-
 /-- Each prefix length includes the colon. Advance by that many ASCII
-bytes so a bad index points at the number itself. A `const` uses the
-same byte syntax but embeds its value directly in the expression. -/
+bytes so a bad number points at the digits themselves. Only `const`
+embeds a whole word; input addresses remain byte-sized. -/
 private def atom (s : String) (offset : Nat) : Except String Item := do
   match s.splitOn ":" with
   | ["true"] => return .flag (.bool true)
   | ["false"] => return .flag (.bool false)
-  | ["flag", i] => return .flag (.flag (← index i (offset + 5)))
-  | ["word", i] => return .word (.word (← index i (offset + 5)))
-  | ["id", i] => return .ident (.ident (← index i (offset + 3)))
-  | ["const", n] => return .word (.lit (← index n (offset + 6)))
+  | ["flag", i] => return .flag (.flag (← Surface.parseIndex i (offset + 5)))
+  | ["word", i] => return .word (.word (← Surface.parseIndex i (offset + 5)))
+  | ["id", i] => return .ident (.ident (← Surface.parseIndex i (offset + 3)))
+  | ["const", n] => return .word (.lit (← Surface.parseWordLiteral n (offset + 6)))
   | _ => throw s!"byte {offset}: expected a literal, fact, or '('"
 
 /-- A closing parenthesis reduces exactly one call. The last argument
@@ -72,8 +63,18 @@ private def close (stack : List Item) (offset : Nat) : Except String (List Item)
   | .ident b :: .ident a :: .operator "eq.id" _ :: s => return .flag (.eqId a b) :: s
   | .word b :: .word a :: .operator "lt" _ :: s => return .flag (.lt a b) :: s
   | .word b :: .word a :: .operator "le" _ :: s => return .flag (.le a b) :: s
+  | .word b :: .word a :: .operator "bits.contains" _ :: s =>
+    return .flag (.bits .contains a b) :: s
+  | .word b :: .word a :: .operator "bits.intersects" _ :: s =>
+    return .flag (.bits .intersects a b) :: s
   | .word now :: .word width :: .word start :: .operator "within" _ :: s =>
     return .flag (.within start width now) :: s
+  | .word c :: .word b :: .word a :: .operator "sum.eq" _ :: s =>
+    return .flag (.sumCmp .eq a b c) :: s
+  | .word c :: .word b :: .word a :: .operator "sum.lt" _ :: s =>
+    return .flag (.sumCmp .lt a b c) :: s
+  | .word c :: .word b :: .word a :: .operator "sum.le" _ :: s =>
+    return .flag (.sumCmp .le a b c) :: s
   | .opening _ :: _ => throw s!"byte {offset}: expected an operator"
   | _ =>
     -- Only scan back to the operator on failure. No part of an invalid
@@ -83,9 +84,9 @@ private def close (stack : List Item) (offset : Nat) : Except String (List Item)
         let args ← match name with
           | "not" => pure "flag"
           | "and" | "or" => pure "flag flag"
-          | "eq.word" | "le" | "lt" => pure "word word"
+          | "eq.word" | "le" | "lt" | "bits.contains" | "bits.intersects" => pure "word word"
           | "eq.id" => pure "id id"
-          | "within" => pure "word word word"
+          | "within" | "sum.eq" | "sum.lt" | "sum.le" => pure "word word word"
           | _ => throw s!"byte {pos}: unknown operator"
         throw s!"byte {pos}: expected ({name} {args})"
     throw s!"byte {offset}: unexpected ')'"
@@ -117,8 +118,9 @@ def parseCore (source : String) : Except String (Expr .flag) := do
 
     unless newline || c == ' ' || c == '\t' || c == ';' || c == '(' || c == ')' do
       token := token.push c
-      -- The longest valid token is const:255. Bound work on malformed numbers.
-      if token.utf8ByteSize > 9 then throw s!"byte {pos}: token too long"
+      -- The longest valid token is the six-byte const: prefix and
+      -- the 20 decimal digits of the largest unsigned word.
+      if token.utf8ByteSize > 26 then throw s!"byte {pos}: token too long"
       continue
 
     -- Flush a token before consuming its delimiter, including an adjacent

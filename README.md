@@ -85,7 +85,26 @@ predicate fits(q: Quota) {
 
 At `u64::MAX`, a request for one more byte returns false, even if the
 limit is also `u64::MAX`. The [compiler](docs/ARITHMETIC.md) compares
-the mathematical sum without storing it in a word.
+the mathematical sum without storing it in a word. You can also check
+an exact state change with `before + credit == after`, or check a debit
+with `after + debit == before`. Neither can silently wrap.
+
+An [upload policy](examples/upload.shk) can require every requested
+permission, forbid either of two operations even if granted, and cap
+the size without asking the host to supply the limit:
+
+```rust
+predicate upload(r: Upload) {
+    require r.requested != 0;
+    require contains_bits(r.granted, r.requested);
+    require !intersects_bits(r.requested, 12);
+    require r.bytes <= 4096;
+}
+```
+
+Mask 12 selects bits 2 and 3, counting from zero. With `granted = 7`,
+a request for bits 0 and 1 (mask 3) can pass. A request for bit 2
+(mask 4) fails even though the grant includes it.
 
 For a larger example, [follow a software update](docs/TUF.md).
 The [TUF policy](examples/tuf.shk) checks which delegated role can
@@ -98,9 +117,12 @@ a new request at the same instant in [the Lean model](docs/LEAN.md#from-an-answe
 
 ## Choose a workflow
 
-The [Lean compiler](lean/Main.lean) turns [Shikaku v0.1](docs/GRAMMAR.md)
+The [Lean compiler](lean/Main.lean) turns [Shikaku v0.2](docs/GRAMMAR.md)
 source (`.shk`) into bytecode (`.shkc`). [Build the example once](docs/THREE-WAYS.md#build-the-common-input)
 and use the same bytes in each workflow.
+
+**Shikaku v0.2 is in development.** The [instruction set](docs/GRAMMAR.md#bytecode)
+can still change incompatibly. The Rust crate is `0.2.0-pre`.
 
 | I want to... | Start here |
 | --- | --- |

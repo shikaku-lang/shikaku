@@ -43,9 +43,10 @@ jobs:
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
             Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
-            Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision \
+            Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
-            Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq \
+            Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
+            Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
             Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
             Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
             Shikaku.Surface.infer_sound Shikaku.Surface.infer_determined \

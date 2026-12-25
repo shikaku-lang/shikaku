@@ -1,6 +1,6 @@
 # Generics and parametric polymorphism
 
-[Shikaku v0.1](GRAMMAR.md#generic-declarations) can check that two
+[Shikaku v0.2](GRAMMAR.md#generic-declarations) can check that two
 [leases](../examples/lease.shk) cover the same kind of resource without
 generating a single instruction to read that resource.
 
@@ -193,7 +193,7 @@ predicate invalid<T>(a: Lease<T>, b: Lease<T>) {
 ```
 
 A type parameter denotes one complete type, fixed but unknown inside the
-definition. The first line assumes equality, which v0.1 only supplies for
+definition. The first line assumes equality, which v0.2 only supplies for
 words and identifiers of matching nominal types. The second assumes a
 field. Neither assumption follows from `T`, even if every caller happens
 to use a suitable type.
@@ -363,7 +363,7 @@ A future native implementation would also need an explicit specification
 and evidence that the implementation meets it. A matching type alone
 does not provide that evidence.
 
-Shikaku v0.1 already matches a concrete enum with scalar payloads.
+Shikaku v0.2 already matches a concrete enum with scalar payloads.
 With generic enums, a library could parameterize the payloads themselves:
 
 ```rust

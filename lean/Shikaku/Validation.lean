@@ -16,7 +16,7 @@ checks the example's reasoning for every opcode. `run_erase` extends
 it to an instruction stream. `validation_iff` then accounts for decoding,
 resource limits, and the final result. No typed source is assumed.
 
-This works because every [v0.1 instruction](../../docs/GRAMMAR.md#bytecode)
+This works because every [v0.2 instruction](../../docs/GRAMMAR.md#bytecode)
 is total on operands of its declared types and the instruction sequence
 is fixed. A branch on a flag or an operation that could fail on zero
 would require a new argument. The [Rust interpreter](../../rust/src/lib.rs)
@@ -77,7 +77,7 @@ private theorem step_erase (f g : Facts) (op : Op) (s : Stack) :
     cases b <;> try rfl
     all_goals try simp only [step, Option.map_some, erase, erase_twice] <;> done
 
-  -- Only within can need a third operand. No opcode looks any deeper.
+  -- Windows and sum comparisons need a third word. No opcode looks deeper.
   all_goals
     cases s <;> try rfl
     rename_i c s
@@ -151,43 +151,65 @@ private theorem succeeds_iff (f : Facts) (bytes : List UInt8) (n : Nat) :
         simp [failure]
         exact fun bounded enough => False.elim (h ⟨bounded, enough⟩)
 
-/-- Each successful recursive decode removes two bytes and produces one
-instruction. A trailing single byte cannot occur in a successful decode. -/
+/-- One step removes either two or ten bytes for one instruction.
+A missing operand, short payload, or invalid selector cannot contribute
+to a successful decode. -/
 private theorem body_size (bytes : List UInt8) (ops : List Op)
-    (h : decodeBody bytes = some ops) : bytes.length = 2 * ops.length := by
+    (h : decodeBody bytes = some ops) :
+    2 * ops.length ≤ bytes.length ∧ bytes.length ≤ 10 * ops.length := by
   match bytes with
   | [] => simp [decodeBody] at h; simp [h]
   | [_] => simp [decodeBody] at h
   | op :: arg :: rest =>
-    -- A successful decode forces both a valid pair and a valid suffix.
-    -- If the suffix has 2*k bytes, this list has 2 + 2*k = 2*(k + 1).
-    cases first : Op.decode op arg <;> cases tail : decodeBody rest <;>
-      simp [decodeBody, first, tail] at h
-    rename_i _ remainder
-    have ih := body_size rest remainder tail
-    simp only [← h, List.length_cons]
-    omega
+    -- With an unknown suffix, expose the defining equation directly.
+    -- The generated rewrite rules specialize on the suffix shape.
+    unfold decodeBody at h
+    split at h
+    · -- The literal and its payload together cost one instruction.
+      split at h
+      · rename_i a b c d e f g i tail
+        dsimp only at h
+        split at h
+        · cases eq : decodeBody tail <;> simp [eq] at h
+          rename_i remainder
+          have ih := body_size tail remainder eq
+          simp only [← h, List.length_cons]
+          omega
+        · contradiction
+      · contradiction
+    · -- Every other instruction uses only the initial pair.
+      cases first : Op.decode op arg <;> cases tail : decodeBody rest <;>
+        simp [first, tail] at h
+      rename_i _ remainder
+      have ih := body_size rest remainder tail
+      simp only [← h, List.length_cons]
+      omega
 
-/-- A decoded program occupies four header bytes and two bytes per
-instruction. This converts the host's byte count into an exact budget. -/
+/-- Byte length bounds storage but no longer determines the budget. -/
 theorem decoded_size (bytes : List UInt8) (ops : List Op)
-    (h : deserialize bytes = some ops) : bytes.length = 4 + 2 * ops.length := by
+    (h : deserialize bytes = some ops) :
+    4 + 2 * ops.length ≤ bytes.length ∧ bytes.length ≤ 4 + 10 * ops.length := by
   unfold deserialize at h
   split at h
   · rename_i body
-    simp only [List.length_cons, body_size body ops h]
+    have bounds := body_size body ops h
+    simp only [List.length_cons]
     omega
   · contradiction
 
+/-- Count whole instructions. A malformed stream still fails validation,
+independently of the default count used here. -/
+def instructionCount (bytes : List UInt8) : Nat :=
+  ((deserialize bytes).map List.length).getD 0
+
 /-- Execution on total facts returns a decision exactly when the program
-validates and the budget pays for every instruction. For example, the
-72-byte status program needs `(72 - 4) / 2 = 34` instructions. At 33 the
-run fails regardless of the facts. Length alone cannot rule out a bad
-opcode, so both conditions are essential. See the
+validates and the budget pays for every decoded instruction. For example,
+a load, a wide constant, and a comparison need three instructions even
+though the file occupies 18 bytes. See the
 [budget rules](../../docs/GRAMMAR.md#validation-and-budget). -/
 theorem validation_iff (f : Facts) (bytes : List UInt8) (budget : Nat) :
     (execute f bytes budget).isSome = true ↔
-      validate bytes = true ∧ bytes.length ≤ 4 + 2 * budget := by
+      validate bytes = true ∧ instructionCount bytes ≤ budget := by
   unfold validate
   rw [succeeds_iff, succeeds_iff]
 
@@ -199,15 +221,13 @@ theorem validation_iff (f : Facts) (bytes : List UInt8) (budget : Nat) :
     refine ⟨⟨ops, decoded, bounded, of_decide_eq_true limit, ?_⟩, ?_⟩
     · rw [run_erase f representatives ops []] at ok
       exact ok
-    · rw [decoded_size bytes ops decoded]
-      omega
+    · simpa [instructionCount, decoded] using enough
 
-  -- Conversely, the length bound pays for each instruction. Restore
+  -- Conversely, the count bound pays for each instruction. Restore
   -- the real values using the same shape invariant in reverse.
   · rintro ⟨⟨ops, decoded, bounded, _, ok⟩, enough⟩
     refine ⟨ops, decoded, bounded, ?_, ?_⟩
-    · rw [decoded_size bytes ops decoded] at enough
-      omega
+    · simpa [instructionCount, decoded] using enough
     · rw [run_erase f representatives ops []]
       exact ok
 

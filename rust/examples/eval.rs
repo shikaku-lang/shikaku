@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use shikaku::{Facts, MAX_INSTRUCTIONS, Program};
+use shikaku::{Facts, MAX_INSTRUCTIONS, MAX_PROGRAM_BYTES, Program};
 use std::{env, error::Error, fs::File, io::Read, process::ExitCode};
 
 const USAGE: &str = "usage: eval POLICY.shkc [--flags true,false] [--words 10,30,39] \
@@ -78,11 +78,11 @@ fn evaluate(
         }
     }
 
-    // The four-byte header precedes two bytes per instruction. Read one
-    // extra byte so an oversized file cannot pass as a valid prefix.
+    // Include wide literal payloads and one extra byte so an oversized
+    // file cannot pass as a valid prefix.
     let mut bytes = Vec::new();
     File::open(path)?
-        .take((4 + 2 * MAX_INSTRUCTIONS + 1) as u64)
+        .take((MAX_PROGRAM_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     let program = Program::validate(&bytes)?;
 

@@ -32,12 +32,12 @@
 #define SHIKAKU_INVALID_HEADER 3
 
 /**
- * More than 2,052 bytes including the header.
+ * More than 10,244 bytes including the header, or more than 1,024 instructions.
  */
 #define SHIKAKU_TOO_LONG 4
 
 /**
- * The last instruction lacks an operand.
+ * The last instruction lacks an operand or literal bytes.
  */
 #define SHIKAKU_TRUNCATED_INSTRUCTION 5
 

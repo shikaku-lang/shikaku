@@ -12,7 +12,7 @@ The [language rule](../../docs/GRAMMAR.md#inputs-and-evaluation) uses an
 unbounded sum. A Rust `u64` might have no room for that sum. First prove
 the age test over natural numbers, then prove that Lean's `UInt64` gives
 the same answer on every triple of machine words. [Grant.lean](Grant.lean)
-connects this interval to a particular Shikaku v0.1 program.
+connects this interval to a particular Shikaku v0.2 program.
 -/
 
 namespace Shikaku

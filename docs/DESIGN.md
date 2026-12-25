@@ -3,7 +3,7 @@
 To try the design from Rust, [run one program three ways](THREE-WAYS.md).
 To follow the argument behind it, [read the compiler proof](LEAN.md#how-does-that-fact-reach-the-bytes).
 
-Shikaku v0.1 separates two questions: what does a policy say, and should
+Shikaku v0.2 separates two questions: what does a policy say, and should
 this particular policy have authority? The interpreter answers the first.
 The caller answers the second. In the status example the caller chooses
 a local policy, binds facts from an authenticated exchange, and performs
@@ -41,11 +41,12 @@ see the [type system guide](TYPES.md).
    then operator. The continuation argument is the code that should
    follow the expression. Prepending to that list visits each node once.
 3. [Wire](../lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
-   fixed header and two bytes per instruction. It also defines a
+   fixed header and an opcode and operand for each instruction. A
+   wide literal also carries eight little-endian bytes. Wire defines a
    decoder and a separate execution function for proofs.
 4. [Rust](../rust/src/lib.rs) validates the borrowed bytes before constructing
    a `Program`. It runs the same instructions on representative values
-   to check stack shape and types. This works because all v0.1 operations
+   to check stack shape and types. This works because all v0.2 operations
    are total on their declared types, have fixed stack effects, and never
    change which instruction executes next. Evaluation checks the budget
    and table lengths before reading any slots. Data-dependent control flow or
@@ -56,9 +57,14 @@ Replace each value on the operand stack with a fixed representative of
 the same type. For each opcode, `step_erase` proves that changing the facts
 preserves the types and order of the output stack, or fails on both sides.
 `run_erase` extends this to every instruction stream, including streams
-that were never produced by the compiler. A valid encoding of N instructions
-is exactly `4 + 2*N` bytes. Therefore the remaining budget condition for B
-instructions is just `bytes.length <= 4 + 2*B`.
+that were never produced by the compiler. For N instructions including
+W wide literals the file occupies `4 + 2*N + 8*W` bytes. The decoder
+counts instructions directly: each literal costs one, regardless of width.
+`decoded_size` proves the file lies between `4 + 2*N` and `4 + 10*N`
+bytes, so a host can cap reads at 10,244 bytes before decoding. An
+18-byte file might contain seven short instructions or three instructions
+including one wide literal. Only decoding can decide if a budget of three
+suffices.
 
 Rust records the peak depth and minimum table lengths during validation.
 Every lookup of slot i needs at least i + 1 elements. Take the maximum
@@ -139,10 +145,24 @@ oversized expansions early. The existing assembler checks the exact
 count and stack depth, including the second load of `facts.unix` in the
 chained certificate comparison.
 
-The [quota condition](ARITHMETIC.md) expands to nine instructions.
-Each occurrence reserves all nine during expansion. The typed helper
-`Expr.sumLe` builds existing comparison, window, and logical nodes;
-there is no new opcode or word result.
+The [quota condition](ARITHMETIC.md) reserves four instructions:
+three word loads and a sum comparison. The parser normalizes either
+operand order. When the result needs negation it reserves one more
+instruction. The arithmetic never produces a word result.
+
+The [upload policy](../examples/upload.shk) needs two different kinds
+of word tests. Its 4,096-byte limit is part of the policy. With only
+byte literals, two constants can sum to at most 510. Given just a size,
+comparisons, windows, and sums cannot distinguish 4,096 from 4,097:
+comparing the size with constants gives the same answer, and using it
+on both sides cancels it. A wide literal avoids a host-supplied limit.
+
+An arbitrary request mask presents a different problem. Checking a
+single flag per permission would take 128 flags to represent two
+64-bit sets. Instead, the host passes two words. Their intersection
+equals the request exactly when every requested bit is granted. A
+nonempty intersection with the prohibited set rejects the request.
+Both tests return flags, so the VM needs no new kind of stack value.
 
 Each predicate contributes one subtree. With right-associated conjunctions,
 the three calls in `status` produce `eligible AND (matches AND valid)`.
@@ -181,7 +201,7 @@ with the expression for `words[4] < words[5]`. Evaluating the resulting
 stack gives the same values as taking the corresponding VM steps.
 The proof includes underflow, type mismatches, and invalid final stacks.
 
-The command uses the full v0.1 budget of 1,024 instructions. It rejects
+The command uses the full v0.2 budget of 1,024 instructions. It rejects
 invalid programs before writing output. [Rust.lean](../lean/Shikaku/Rust.lean)
 prints the remaining expression as a sequence of local bindings. Each
 array has length one past its largest index, or zero if unused. A caller
@@ -262,7 +282,7 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
 | One Rust VM step preserves the stack bound and neither stepping nor finishing panics in the model | [Kani harnesses](../rust/src/proofs.rs) and [scope of the induction](AUDIT.md#check-one-rust-instruction) |
-| Wasm's eager age check agrees with the exact interval | [`Wasm.within_eq`](../lean/Shikaku/Wasm.lean) for machine words; [execution tests](WASM.md#check-the-binaries) cover actual modules |
+| Wasm's word operations agree with windows, exact sums, and bit tests | [`Wasm.within_eq`, `Wasm.sumCmp_eq`, and `Wasm.bits_eq`](../lean/Shikaku/Wasm.lean) for machine words; [execution tests](WASM.md#check-the-binaries) cover actual modules |
 | The generated Rust predicate agrees with the Rust VM on every input to the fixed status program | [Kani harness](../rust/tests/status.rs) and [instructions](AUDIT.md#check-the-generated-rust) |
 | The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
 | Host authentication, clocks, correct slot assignment, and enforcement | Caller obligations |

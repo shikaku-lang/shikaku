@@ -3,9 +3,9 @@ import Shikaku
 /-!
 # Generate boundary cases for the [Wasm comparison](../tests/wasm/src/main.rs)
 
-The CLI produces the grant, status, and quota modules. Add three boundary
-scenarios here. Each pair contains exactly the bytes the Rust VM will
-read and the standalone Wasm module specialized from those same bytes.
+The CLI produces the grant, status, and quota modules. Add quota
+variants and boundary cases here. Each pair contains the
+bytes the Rust VM reads and the Wasm module specialized from them.
 Run from `lean/` as described in [the guide](../docs/WASM.md).
 -/
 
@@ -22,12 +22,52 @@ private def examplePair (name source : String) : IO Unit := do
   IO.FS.writeBinFile s!".lake/wasm/{name}.wasm" (Wasm.render p)
 
 def main : IO Unit := do
+  -- Keep the quota's three slots fixed while changing the comparison.
+  -- The Rust driver checks each v0.2 sum relation and the opposite
+  -- of the original policy against a sum wide enough for two full words.
+  let quota ← IO.FS.readFile "../examples/quota.shk"
+  let variant := quota.replace "q.used + q.request <= q.limit"
+  examplePair "below" (variant "q.used + q.request < q.limit")
+  examplePair "exact" (variant "q.used + q.request == q.limit")
+  examplePair "over" (variant "q.limit < q.used + q.request")
+
+  -- The largest compact literal is a constant, not an input slot. Only
+  -- the used count and the limit should appear in the Wasm signature.
+  examplePair "over255" "struct Quota { used: u64, limit: u64 }
+    predicate over(q: Quota) { require q.limit < q.used + 255; }
+    entry over { q.used = word:0; q.limit = word:1; }"
+
   -- Signed LEB changes length at 64, unsigned at 128. Mixing them up
   -- would make 127 negative (a large unsigned word), breaking the
   -- comparison with 128. This function requires no arguments.
   examplePair "literals" <|
     "(and (or false true) (and (lt const:63 const:64) " ++
     "(and (lt const:64 const:127) (and (lt const:127 const:128) (lt const:128 const:255)))))"
+
+  -- Compare each constant against an independent argument so that a
+  -- bad encoding cannot hide behind two identically wrong constants.
+  -- Cover the first wide value, both sides of the i64 sign boundary,
+  -- the signed LEB transition from -65 to -64, and all bits set.
+  examplePair "wide" "struct Values { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64 }
+    predicate check(v: Values) {
+      require v.a == 256;
+      require v.b == 9223372036854775807;
+      require v.c == 9223372036854775808;
+      require v.d == 18446744073709551551;
+      require v.e == 18446744073709551552;
+      require v.f == 18446744073709551615;
+    }
+    entry check {
+      v.a = word:0; v.b = word:1; v.c = word:2;
+      v.d = word:3; v.e = word:4; v.f = word:5;
+    }"
+
+  -- Keep the same two arguments while varying the bit predicate.
+  let bits := "struct Rights { held: u64, requested: u64 }
+    predicate check(r: Rights) { require contains_bits(r.held, r.requested); }
+    entry check { r.held = word:0; r.requested = word:1; }"
+  examplePair "contains" bits
+  examplePair "intersects" (bits.replace "contains_bits" "intersects_bits")
 
   -- Reach both sides of a packed flag boundary and the last slot of
   -- every table. Parameter indices and section lengths exceed 127.

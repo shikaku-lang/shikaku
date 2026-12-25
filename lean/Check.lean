@@ -19,6 +19,9 @@ handwritten bytes and rejects ill-typed variants with the same layout.
 `checkQuota` compares the [sum comparison](../examples/quota.shk) and
 its explicit window spelling with the [proved bytes](Shikaku/Quota.lean).
 
+`checkWords` compares the [upload policy](../examples/upload.shk) with
+its core expression and exercises both encodings of word literals.
+
 What should those bytes do on a real input? Find `cert-end` in
 [status.txt](../rust/tests/fixtures/status.txt). The clock reads 500 Unix
 seconds, exactly the exclusive end of the certificate. The expected
@@ -129,7 +132,7 @@ private def checkSurface : IO (List UInt8) := do
   unless (← requireOk upper) ==
       (← requireOk (bounds.replace "lt const:0 word:0" "eq.word word:0 const:255")) do
     throw <| IO.userError "right-hand literal changed"
-  for bad in ["00", "256", "-1", "1x"] do
+  for bad in ["00", "18446744073709551616", "-1", "1x"] do
     reject (upper.replace "255" bad)
     reject (window.replace "61" bad)
   reject (window.replace "now: Time" "now: u64")
@@ -154,7 +157,7 @@ private def checkSurface : IO (List UInt8) := do
   reject (source.replace "live(a: F)" "live(a: Other)" ++ "\nstruct Other { ok: bool }")
 
   -- Acyclic doubling can still expand exponentially. A nine-level tree
-  -- uses 512 loads and 511 ANDs. A tenth level exceeds the v0.1 limit.
+  -- uses 512 loads and 511 ANDs. A tenth level exceeds the v0.2 limit.
   let mut defs := "struct F { ok: bool } predicate p0(f: F) { require f.ok; }"
   for i in [:10] do
     let call := s!"require p{i}(f);"
@@ -293,16 +296,35 @@ private def checkQuota : IO Unit := do
   let body := fun s => source.replace test s
   let expanded := body "q.used <= q.limit; require !crosses_limit(q)" ++
     "predicate crosses_limit(q: Quota) { require within(q.used, q.request, q.limit); }"
-  for policy in [source, expanded, body "q.used+q.request<=q.limit"] do
-    unless (← requireOk policy) == Quota.program do
-      throw <| IO.userError "quota differs from the proved 22 bytes"
+  unless (← requireOk expanded) == Quota.windowProgram &&
+      (← requireOk (body "q.used+q.request<=q.limit")) == Quota.program do
+    throw <| IO.userError "quota differs from the proved byte strings"
 
-  -- Reject a word result, a different relation, additional operators,
-  -- and literals in any position. Negate a call, not the comparison.
-  for bad in ["q.used + q.request", "q.used + q.request < q.limit",
-              "q.used + q.request + q.used <= q.limit", test ++ " < q.limit",
-              "1 + q.request <= q.limit", "q.used + 1 <= q.limit",
-              "q.used + q.request <= 1", "!" ++ test] do
+  -- Check the order of loads and the polarity independently of the
+  -- parser. Swapping a strict comparison complements the inclusive one.
+  let forms : List (String × UInt8 × Bool) :=
+    [(test, 2, false), ("q.used + q.request < q.limit", 1, false),
+     ("q.used + q.request == q.limit", 0, false), ("q.used + q.request != q.limit", 0, true),
+     ("q.limit <= q.used + q.request", 1, true), ("q.limit < q.used + q.request", 2, true),
+     ("q.limit == q.used + q.request", 0, false), ("q.limit != q.used + q.request", 0, true)]
+  for (expression, selector, invert) in forms do
+    let cmp := ["sum.eq", "sum.lt", "sum.le"][selector.toNat]!
+    let core := s!"({cmp} word:0 word:1 word:2)"
+    let bytes ← requireOk (body expression)
+    let expected : List UInt8 := [83, 72, 75, 1, 2, 0, 2, 1, 2, 2, 13, selector] ++
+      (if invert then [5, 0] else [])
+    unless bytes == expected && bytes == (← requireOk (if invert then s!"(not {core})" else core)) do
+      throw <| IO.userError s!"unexpected lowering of {expression}"
+
+  for valid in ["255 + 0 == 255", "255 + 1 == 256", "q.used + 0 == q.used",
+                "0 < 1 + q.request", "18446744073709551615 < 18446744073709551615 + 1"] do
+    let code ← requireOk (body valid)
+    unless executeFinite { words := [3, 0] } code 5 == some true do
+      throw <| IO.userError s!"incorrect literal sum: {valid}"
+  for bad in ["q.used + q.request", "q.used + q.request + q.used <= q.limit",
+              test ++ " < q.limit", test ++ " + 1", "q.used + 1 > q.limit",
+              "1 < 2", "18446744073709551616 + q.request <= q.limit", "q.used + 01 <= q.limit",
+              "q.limit == -1 + q.used", "!" ++ test] do
     reject (body bad)
 
   -- Keep the slot type correct so rejection tests the arithmetic
@@ -321,14 +343,13 @@ private def checkQuota : IO Unit := do
   let negated ← requireOk ((source.replace "entry fits" "entry over") ++
     "predicate over(q: Quota) { require !fits(q); }")
   let either ← requireOk (body (test ++ " || q.used == q.limit"))
-  unless executeFinite wide Quota.program 9 == some false &&
-      executeFinite wide negated 10 == some true &&
+  unless executeFinite wide Quota.program 4 == some false &&
+      executeFinite wide negated 5 == some true &&
       executeFinite wide either 1024 == some true do
     throw <| IO.userError "a mathematical overflow must be an ordinary false condition"
 
   -- A true first arm masks the comparison's answer but cannot remove
-  -- its loads. Even the inactive arm needs all three fields. A match
-  -- binder, unlike a record field, cannot participate in this form.
+  -- its loads. A payload binder is a word only inside its own arm.
   let arms := "enum Mode { Skip, Check(u64) }
     struct Q { used: u64, request: u64, limit: u64 }
     predicate p(m: Mode, q: Q) {
@@ -346,25 +367,130 @@ private def checkQuota : IO Unit := do
       executeFinite { wide with flags := [false] } bytes 1024 == some false &&
       executeFinite { flags := [true], words := [0, 0] } bytes 1024 == none do
     throw <| IO.userError "incorrect eager sum comparison in a match"
-  reject (arms.replace test "q.used + n <= q.limit")
+  let bound ← requireOk (arms.replace test "q.used + n <= q.limit")
+  unless executeFinite { wide with flags := [true] } bound 1024 == none &&
+      executeFinite { flags := [false], words := [2, 1, 2, 0] } bound 1024 == some true do
+    throw <| IO.userError "incorrect sum with payload"
+  reject (arms.replace "0 <= q.used" "q.used + n <= q.limit")
+
+/-- A grant and a request are bit sets. Pin both grammars against raw
+bytes, then check decisions independently of the encoding. -/
+private def checkWords : IO Unit := do
+  -- The four tests cost 4, 3, 4, and 3 instructions. Three ANDs
+  -- join them, so all decisions require exactly 17 instructions.
+  let upload ← requireOk (← IO.FS.readFile "../examples/upload.shk")
+  let core := "(and (not (eq.word word:1 const:0))
+    (and (bits.contains word:0 word:1)
+      (and (not (bits.intersects word:1 const:12)) (le word:2 const:4096))))"
+  unless upload == (← requireOk core) &&
+      executeFinite { words := [7, 3, 4096] } upload 17 == some true &&
+      executeFinite { words := [7, 0, 4096] } upload 17 == some false &&
+      executeFinite { words := [1, 3, 4096] } upload 17 == some false &&
+      executeFinite { words := [7, 5, 4096] } upload 17 == some false &&
+      executeFinite { words := [7, 3, 4097] } upload 17 == some false &&
+      executeFinite { words := [7, 3, 4096] } upload 16 == none do
+    throw <| IO.userError "incorrect upload decisions, lowering, or budget"
+
+  let policy := fun test =>
+    "struct R { grant: u64, request: u64 }
+     predicate p(r: R) { require " ++ test ++ "; }
+     entry p { r.grant = word:0; r.request = word:1; }"
+
+  -- The first value past the compact range is 256 = 1 * 256 + 0.
+  -- Its low byte comes first. All ten bytes cost one instruction.
+  let code ← requireOk (policy "r.request <= 256")
+  unless code == [83, 72, 75, 1, 2, 1, 14, 0, 0, 1, 0, 0, 0, 0, 0, 0, 11, 0] &&
+      code == (← requireOk "(le word:1 const:256)") &&
+      executeFinite { words := [0, 256] } code 3 == some true &&
+      executeFinite { words := [0, 257] } code 3 == some false &&
+      executeFinite { words := [0, 256] } code 2 == none do
+    throw <| IO.userError "wrong wide literal, byte order, or budget"
+  unless (← requireOk (policy "within(r.grant, 86400, r.request)")) ==
+      (← requireOk "(within word:0 const:86400 word:1)") do
+    throw <| IO.userError "wrong constant window width"
+
+  -- The grant contains the empty request but never intersects it.
+  -- A partial overlap must not suffice for containment in either order.
+  let allBits ← requireOk (policy "contains_bits(r.grant, r.request)")
+  let anyBit ← requireOk (policy "intersects_bits(r.grant, r.request)")
+  unless allBits == [83, 72, 75, 1, 2, 0, 2, 1, 15, 0] &&
+      anyBit == [83, 72, 75, 1, 2, 0, 2, 1, 15, 1] &&
+      allBits == (← requireOk "(bits.contains word:0 word:1)") &&
+      anyBit == (← requireOk "(bits.intersects word:0 word:1)") do
+    throw <| IO.userError "wrong bit test selector or argument order"
+  let cases : List (UInt64 × UInt64 × Bool × Bool) :=
+    [(7, 0, true, false), (7, 3, true, true), (3, 7, false, true),
+     (5, 3, false, true), (4, 3, false, false), (0, 0, true, false)]
+  for (grant, request, contained, intersects) in cases do
+    let facts : FiniteFacts := { words := [grant, request] }
+    unless executeFinite facts allBits 3 == some contained &&
+        executeFinite facts anyBit 3 == some intersects do
+      throw <| IO.userError s!"wrong bit test for grant {grant} and request {request}"
+
+  -- A high-bit mask distinguishes the top bit from every lower bit.
+  -- The largest word must keep all 64 bits in both grammars.
+  let top ← requireOk (policy "!intersects_bits(r.request, 9223372036854775808)")
+  let full ← requireOk (policy "contains_bits(r.grant, 18446744073709551615)")
+  let maximum := UInt64.ofNat (2^64 - 1)
+  unless top == (← requireOk "(not (bits.intersects word:1 const:9223372036854775808))") &&
+      full == (← requireOk "(bits.contains word:0 const:18446744073709551615)") &&
+      executeFinite { words := [0, 2^63 - 1] } top 4 == some true &&
+      executeFinite { words := [0, 2^63] } top 4 == some false &&
+      executeFinite { words := [maximum] } full 3 == some true &&
+      executeFinite { words := [maximum - 1] } full 3 == some false do
+    throw <| IO.userError "lost a high bit in a mask"
+
+  -- Whole parameters still call a helper. A bare payload is a scalar
+  -- inside its own arm, even when neither argument has a field suffix.
+  let helper := policy "contains_bits(r)" ++
+    "predicate contains_bits(x: R) { require contains_bits(x.grant, x.request); }"
+  unless (← requireOk helper) == allBits do
+    throw <| IO.userError "a bit test shadowed a user predicate"
+  let arm := "enum E { Mask(u64) }
+    predicate p(e: E) { require match e { E::Mask(n) => intersects_bits(n, n) }; }
+    entry p { e = word:0 [Mask]; e.Mask = word:1; }"
+  let code ← requireOk arm
+  unless executeFinite { words := [0, 1] } code 1024 == some true &&
+      executeFinite { words := [0, 0] } code 1024 == some false do
+    throw <| IO.userError "wrong bit test on a match payload"
+
+  -- Changing a source type while keeping the same VM representation
+  -- tests the nominal boundary. A wide literal must not widen a slot.
+  let masks := policy "contains_bits(r.grant, r.request)"
+  for field in ["grant", "request"] do
+    reject ("struct Time(u64); " ++ masks.replace (field ++ ": u64") (field ++ ": Time"))
+  reject ((masks.replace "grant: u64" "grant: bool").replace "word:0" "flag:0")
+  reject ((masks.replace "request: u64" "request: id").replace "word:1" "id:0")
+  reject (masks.replace "word:1" "word:256")
+  for bad in ["00", "18446744073709551616", "100000000000000000000", "-1"] do
+    reject (policy s!"contains_bits(r.grant, {bad})")
+    reject s!"(bits.contains word:0 const:{bad})"
+  for bad in ["contains_bits(r.grant)", "intersects_bits(1, 2, 3)", "contains_bits(0, n)"] do
+    reject (policy bad)
+  for bad in ["(bits.contains word:0)", "(bits.intersects word:0 flag:1)",
+              "(bits.contains word:256 const:0)"] do
+    reject bad
 
 /-- Stress compiler work independently of the size of the VM program.
 Make sure rejection is due to the intended limit, not a syntax error. -/
 private def checkExpansion : IO Unit := do
   -- Each helper doubles the number of comparisons. A conjunction of
-  -- n comparisons emits 9n + (n - 1) instructions. For 64 + 32 + 4 + 2
-  -- leaves that is 1,019. One more leaf must fail during expansion.
+  -- n comparisons emits 4n + (n - 1) instructions. With 128 + 64 + 8 + 4
+  -- leaves that is 1,019. One more fits exactly, two must fail.
   let mut sums := "struct Q { a: u64, b: u64, c: u64 }
     predicate p0(x: Q) { require x.a + x.b <= x.c; }"
-  for i in [:6] do
+  for i in [:7] do
     let call := s!"require p{i}(x);"
     sums := sums ++ s!" predicate p{i+1}(x: Q)" ++ " { " ++ call ++ call ++ " }"
   let many := sums ++ " predicate all(x: Q) {
-    require p6(x); require p5(x); require p2(x); require p1(x);"
+    require p7(x); require p6(x); require p3(x); require p2(x);"
   let finish := " } entry all { x.a = word:0; x.b = word:1; x.c = word:2; }"
   unless (← requireOk (many ++ finish)).length == 4 + 2 * 1019 do
     throw <| IO.userError "unexpected sum comparison cost"
-  let .error e := compileSource (many ++ " require p0(x);" ++ finish)
+  let full := many ++ " require p0(x);"
+  unless (← requireOk (full ++ finish)).length == 4 + 2 * 1024 do
+    throw <| IO.userError "failed to fill the instruction budget"
+  let .error e := compileSource (full ++ " require p0(x);" ++ finish)
     | throw <| IO.userError "unbounded sum expansion"
   unless e.contains "expanded policy exceeds 1024 instructions" do throw <| IO.userError e
 
@@ -509,7 +635,7 @@ private def checkSelectors : IO Unit := do
   reject (one.replace "word:0" "flag:1")
 
   -- Even an unused word selector must be recognized. The inclusive
-  -- upper bound is 255 for 256 cases; encoding 256 would wrap to zero.
+  -- upper bound of 255 keeps the guard compact even with 256 cases.
   let names := fun n => (List.range n).map (fun i => s!"V{i}")
   let wide := fun n test =>
     let order := String.intercalate "," (names n)
@@ -592,6 +718,7 @@ def main (args : List String) : IO Unit := do
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
   checkQuota
+  checkWords
   checkGenerics
   checkExpansion
   checkCaveat

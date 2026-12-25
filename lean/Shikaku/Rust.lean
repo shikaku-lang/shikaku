@@ -58,6 +58,21 @@ private def lower : {t : Ty} → Expr t → StateM Body String
   | _, .eqId a b => do save s!"{← lower a} == {← lower b}"
   | _, .lt a b => do save s!"{← lower a} < {← lower b}"
   | _, .le a b => do save s!"{← lower a} <= {← lower b}"
+  | _, .bits op a b => do
+    -- Compare the common bits with the whole mask (all) or zero (any).
+    let value ← lower a
+    let mask ← lower b
+    let common ← save s!"{value} & {mask}"
+    match op with
+    | .contains => save s!"{common} == {mask}"
+    | .intersects => save s!"{common} != 0"
+
+  | _, .sumCmp op a b c => do
+    -- A sum of two u64 values needs at most 65 bits. Widen both
+    -- inputs separately, then compare the exact sum to the bound.
+    let total ← save s!"u128::from({← lower a}) + u128::from({← lower b})"
+    let cmp := match op with | .eq => "==" | .lt => "<" | .le => "<="
+    save s!"{total} {cmp} u128::from({← lower c})"
 
   | _, .within a b c => do
     -- In ticks, the interval includes start and excludes start + width.
@@ -80,7 +95,7 @@ private def param (name ty : String) (size : Nat) : String :=
   let arg := if size == 0 then "_" ++ name else name
   s!"{arg}: [{ty}; {size}]"
 
-/-- Emit a Rust function with the v0.1 flag, word, and identifier tables
+/-- Emit a Rust function with the v0.2 flag, word, and identifier tables
 in that order. An unused table has length zero. -/
 def render (p : Expr .flag) : String := Id.run do
   -- Rust presents each table directly, without packing flags or IDs.

@@ -1,6 +1,6 @@
 # Compiling two procedures from one credential rule
 
-**Design sketch, not v0.1 syntax.** The current [frontend](GRAMMAR.md)
+**Design sketch, not v0.2 syntax.** The current [frontend](GRAMMAR.md)
 compiles Boolean predicates with all inputs supplied. This note asks what
 a compiler would need to emit an issuer as well. The example uses a
 bounded list of first-party caveats. There is no credential codec,
@@ -96,7 +96,7 @@ check. Reject unresolved choices, missing producers, and dependency
 cycles instead of searching at runtime. This is a restricted version of
 the producer selection and scheduling described by [Overton, Somogyi,
 and Stuckey][analysis]. It applies to these pure conjuncts, not to
-arbitrary Boolean expressions or to already compiled v0.1 bytecode.
+arbitrary Boolean expressions or to already compiled v0.2 bytecode.
 
 The decisive variable is `tag`. In verification, only `wire` can supply
 `body`. It supplies `tag` at the same time, so `chain` becomes a check.

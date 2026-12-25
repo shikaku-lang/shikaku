@@ -46,7 +46,7 @@ That distinction shapes the interface. The [ShellGuard example](../examples/stat
 tests a host-supplied exchange binding, identity, job, and time. An
 authenticated exchange alone cannot establish any of the other conditions.
 A future credential could itself carry a predicate. Even then, the local
-policy would decide what to conclude from its result. Shikaku v0.1 has no
+policy would decide what to conclude from its result. Shikaku v0.2 has no
 modal operators, certificate imports, or dynamic policy evaluation.
 
 Three threads in Abadi's work are especially relevant:
@@ -145,7 +145,7 @@ supplies the clock sample and performs the operation being authorized.
 **Pact.** The [Pact 4 computational model](https://pact-language.readthedocs.io/en/latest/pact-reference.html#turing-incomplete)
 rejects recursion before execution and describes inlining resolved
 functions. It still permits `map`, `filter`, and `fold` over finite lists.
-Shikaku v0.1 has no list operations. It expands named predicates and
+Shikaku v0.2 has no list operations. It expands named predicates and
 charges for the expanded work: even without recursion, two calls per
 level can double the size at each step.
 
@@ -212,7 +212,7 @@ the extra loop check and the separate questions asked by `cover!`.
   See [how the same distinction applies to a grant](PROVING.md#two-witnesses-for-a-grant).
 - [F*](https://fstar-lang.org/tutorial/book/structure.html) illustrates
   how refinements and effects can express stronger static guarantees.
-  In v0.1, nominal types alone say nothing about secrecy or provenance.
+  In v0.2, nominal types alone say nothing about secrecy or provenance.
 - [Lean](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/)
   lets the compiler represent typed expressions directly. The
   [audit guide](AUDIT.md) shows how to inspect the resulting statements,

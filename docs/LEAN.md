@@ -75,7 +75,7 @@ every grant the program accepts is in the interval. From right to left,
 every time in the interval is accepted. A program that always denies
 would satisfy the first half alone. The equivalence by itself still
 wouldn't distinguish denial from failure outside the interval.
-[`bytecode_correct`](../lean/Shikaku/Wire.lean#L154) supplies the stronger
+[`bytecode_correct`](../lean/Shikaku/Wire.lean#L206) supplies the stronger
 result that execution actually returns the source Boolean.
 
 ## Why subtract?

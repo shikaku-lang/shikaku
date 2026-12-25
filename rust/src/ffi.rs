@@ -5,7 +5,7 @@
 //! can set the result's `allowed` byte. The checked-in header is
 //! generated from this module; see [FFI.md](https://github.com/shikaku-lang/shikaku/blob/main/rust/FFI.md).
 
-use crate::{Error, Facts, MAX_INSTRUCTIONS, Program};
+use crate::{Error, Facts, MAX_PROGRAM_BYTES, Program};
 use core::slice;
 
 #[cfg(test)]
@@ -22,9 +22,9 @@ pub const SHIKAKU_INVALID_ARGUMENT: u32 = 1;
 pub const SHIKAKU_INVALID_FLAG: u32 = 2;
 /// Missing or unrecognized program header.
 pub const SHIKAKU_INVALID_HEADER: u32 = 3;
-/// More than 2,052 bytes including the header.
+/// More than 10,244 bytes including the header, or more than 1,024 instructions.
 pub const SHIKAKU_TOO_LONG: u32 = 4;
-/// The last instruction lacks an operand.
+/// The last instruction lacks an operand or literal bytes.
 pub const SHIKAKU_TRUNCATED_INSTRUCTION: u32 = 5;
 /// Unknown opcode.
 pub const SHIKAKU_UNKNOWN_OPCODE: u32 = 6;
@@ -169,12 +169,12 @@ pub unsafe extern "C" fn shikaku_evaluate(
 }
 
 // SAFETY: The caller must meet shikaku_validate's buffer contract for
-// the entire borrow. Four header bytes precede two bytes per instruction.
+// the entire borrow. The byte bound allows for wide literal payloads.
 unsafe fn program<'a>(code: *const u8, len: usize) -> Result<Program<'a>, u32> {
-    if len > 4 + 2 * MAX_INSTRUCTIONS {
+    if len > MAX_PROGRAM_BYTES {
         return Err(SHIKAKU_TOO_LONG);
     }
-    // SAFETY: At most 2,052 bytes. The caller provides their storage.
+    // SAFETY: At most 10,244 bytes. The caller provides their storage.
     Program::validate(unsafe { borrow(code, len)? }).map_err(status)
 }
 

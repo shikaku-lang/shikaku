@@ -16,7 +16,7 @@ identity would deny a request the VM accepts. How would we catch that
 before deploying a new policy?
 
 Today the [Lean compiler](DESIGN.md#specializing-a-fixed-program)
-specializes Shikaku v0.1 bytecode to a typed expression and generates
+specializes Shikaku v0.2 bytecode to a typed expression and generates
 Rust or [WebAssembly](WASM.md). The other targets, packages, and
 checkers below are proposals. To use the existing Rust interpreter
 through a language's foreign function interface, see the
@@ -62,6 +62,15 @@ target with exact integer addition, bind `v0` to the result of
 arithmetic, guard the subtraction as [Wasm does](WASM.md#from-a-typed-expression-to-bytes).
 The independent [Lean theorem](../lean/Shikaku/Time.lean) explains why
 both implement the same interval.
+
+The [quota](../examples/quota.shk) also loads three words, but the
+final pair is `0d 02`: compare `used + request <= limit`. The sum may
+need 65 bits. [Generated Rust](../lean/Shikaku/Rust.lean) widens each
+input before adding. [Wasm](WASM.md#from-a-typed-expression-to-bytes)
+checks `used <= limit` and compares `request <= limit - used`. For
+`0d 01` (strict ordering) and `0d 00` (equality), keep the same guard
+and change only the comparison with the remaining allowance. A backend
+must reject other selectors, even if it recognizes opcode `0d`.
 
 This is [partial evaluation](INFLUENCES.md#specializing-an-interpreter).
 It needs no request and no search. In a downstream compiler:
@@ -192,6 +201,10 @@ where available. Exercise these disagreements deliberately:
   mathematically exact endpoint is one tick later. JavaScript Number
   rounds it back to the start. Use [BigInt](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Data_structures)
   from the point of decoding; conversion after rounding is too late.
+- At `used = limit = 2^64 - 1`, a request for zero bytes fits exactly.
+  One more byte fails all three sum comparisons, including equality.
+  Check the [quota triples](../rust/tests/fixtures/quota_cases.rs)
+  against a wider sum, as in the [Wasm suite](WASM.md#check-the-binaries).
 - Equal 16-byte IDs in distinct buffers must compare equal, and
   changing the last byte must break equality. JavaScript
   [strict equality](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Strict_equality)

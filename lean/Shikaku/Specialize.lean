@@ -61,7 +61,9 @@ private def residualStep : Op → List Slot → Option (List Slot)
   | .eqId, .ident b :: .ident a :: s => some (.flag (.eqId a b) :: s)
   | .lt, .word b :: .word a :: s => some (.flag (.lt a b) :: s)
   | .le, .word b :: .word a :: s => some (.flag (.le a b) :: s)
+  | .bits op, .word b :: .word a :: s => some (.flag (.bits op a b) :: s)
   | .within, .word c :: .word b :: .word a :: s => some (.flag (.within a b c) :: s)
+  | .sumCmp op, .word c :: .word b :: .word a :: s => some (.flag (.sumCmp op a b c) :: s)
 
   -- Too few operands and wrong operand types both fail before we ever
   -- ask for facts. No choice of input could repair either error.
@@ -84,8 +86,8 @@ private theorem step_correct (f : Facts) (op : Op) (s : List Slot) :
   cases op <;> try rfl
 
   -- Each pair of lines exposes one more operand and its tag. A missing
-  -- or mismatched operand reduces both sides to `none`. Only `within`
-  -- can reach the third operand, where we need the arithmetic lemma.
+  -- or mismatched operand reduces both sides to `none`. Windows and
+  -- sums reach the third word. Only windows need the age lemma.
   all_goals cases s <;> try rfl
   all_goals rename_i a s; cases a <;> try rfl
   all_goals cases s <;> try rfl

@@ -5,12 +5,16 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](https://crates.io/crates/shikaku)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-A `no_std` interpreter for Shikaku v0.1 authorization predicates. It
+A `no_std` interpreter for Shikaku v0.2 authorization predicates. It
 borrows the caller's bytecode and input tables, uses a fixed stack,
 and has no dependencies. Rust 1.85 or later is sufficient. Building and
 testing this crate does not require Lean. See the
 [changelog](https://github.com/shikaku-lang/shikaku/blob/main/rust/CHANGELOG.md)
 for release notes.
+
+Shikaku v0.2 is in development. The `0.2.0-pre` interpreter implements
+the current [opcode table](https://github.com/shikaku-lang/shikaku/blob/main/docs/GRAMMAR.md#bytecode).
+Opcode assignments and encodings may still change during development.
 
 Use this crate when your application needs to load a reviewed policy as
 data. For a fixed rule you can also [generate a standalone Rust function](https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md#generate-a-rust-function).
@@ -30,7 +34,7 @@ Validate the bytecode once, then evaluate it against fresh facts. This
 use shikaku::{Error, Facts, Program};
 
 fn main() -> Result<(), Error> {
-    // (within word:0 word:1 word:2)
+    // Word slots: grant start, lifetime, and current tick.
     let bytes = [b'S', b'H', b'K', 1, 2, 0, 2, 1, 2, 2, 12, 0];
     let grant = Program::validate(&bytes)?;
     assert_eq!(grant.instruction_count(), 4);
@@ -55,6 +59,13 @@ policy, bind fresh facts to the expected slots, and grant access only on
 The budget counts instructions. For this program, a budget below four returns
 [`Error::BudgetExceeded`](https://docs.rs/shikaku/latest/shikaku/enum.Error.html#variant.BudgetExceeded)
 before the interpreter reads any facts.
+
+Shikaku v0.2 also runs existing v0.1 bytecode. Upgrade the interpreter
+before deploying sums (opcode 13), wide literals (14), or bit tests (15).
+The VM compares `a + b` with `c` exactly, even when the sum exceeds
+`u64::MAX`. Literal values from 256 through `u64::MAX` occupy ten bytes
+but still cost one instruction. Use `Program::instruction_count()` for
+the budget and `MAX_PROGRAM_BYTES` for a buffer size.
 
 The [first tutorial](https://github.com/shikaku-lang/shikaku/blob/main/docs/TUTORIAL.md#put-a-clock-on-it)
 shows the contents of the stack after each instruction. The [Lean walkthrough](https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md#why-subtract)

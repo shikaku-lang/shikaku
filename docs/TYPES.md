@@ -4,7 +4,7 @@ New to predicates? [Trace the job comparison](TUTORIAL.md#find-the-value-behind-
 before reading the rules below. For the proof after type checking,
 see [how a Boolean comparison becomes a proposition](LEAN.md#read-a-policy-as-a-proposition).
 
-Shikaku v0.1 is a statically typed, first-order predicate language with
+Shikaku v0.2 is a statically typed, first-order predicate language with
 nominal types and nonrecursive definitions. A predicate takes records
 or enums and tests a conjunction of requirements. Its successful
 execution produces a Boolean. A malformed program, a missing input, and
@@ -136,7 +136,8 @@ The letters `a` and `b` in a call stand for whole parameters.
 | `x == y`, `x != y` | Same source type, represented by words or identifiers | Equality, optionally followed by negation |
 | `x < y`, `x <= y` | Same source type, represented by words | Unsigned comparison |
 | `x <= y < z` | All three have the same word type | Conjoin the two comparisons, loading `y` twice |
-| `x + y <= z` | Three plain `u64` fields | Check `x <= z` and negate the window starting at `x` with width `y` and observation `z` |
+| `x + y <= z`, `z < x + y`, and other [sum comparisons](GRAMMAR.md#inputs-and-evaluation) | Every term has type `u64`; any may be a word literal | Compare the exact sum with `z`, optionally negating the result |
+| `contains_bits(x, y)`, `intersects_bits(x, y)` | Both terms have type `u64`; either may be a word literal | Test containment or overlap, optionally followed by `!` negation |
 | `within(x, y, z)` | Same word type for `x` and `z`; any word type for `y` | Test `x <= z < x + y` |
 
 Here "word type" includes every nominal wrapper of `u64`. There is no
@@ -146,18 +147,54 @@ two `Principal` values can be ordered if both wrap `u64`. Even a
 author still have to agree on units. A future unit system would need
 more than the names of the wrappers.
 
-The [quota comparison](ARITHMETIC.md) deliberately requires plain
-`u64` fields. Three `Principal` fields fail even though their types
-agree and the VM would store them as words. There is no operation
-that returns the sum as a word.
-
 Alternatives in `require r.clear || r.enrolled;` must each be Boolean.
 Every alternative is evaluated. Use multiple requirements for conjunction.
 
 In `require 0 < r.start;` the literal has the word type of `r.start`.
 A binary comparison can take one literal on either side. A literal width in
 `within(r.start, 61, r.now)` uses the units of the endpoints. These
-decimal constants range from 0 to 255 and take no host slots.
+decimal constants range from 0 through 18446744073709551615 and take
+no host slots. The parser rejects out-of-range values before converting
+to `UInt64`. Both `255` and `256` have the same type and cost one
+instruction, although the latter takes [eight more bytes](GRAMMAR.md#bytecode).
+Slot indices still fit in one byte.
+
+Try replacing the requirement in the [quota policy](../examples/quota.shk)
+with either of these tests for at least one remaining byte:
+
+```rust
+require q.used + 1 <= q.limit;
+require q.used < q.limit;
+```
+
+For plain `u64` fields these tests agree, even when `q.used` is the
+largest possible word. The first compares the [mathematical sum](ARITHMETIC.md)
+with the limit. It never needs a word to hold that sum. Change both
+fields to a nominal `Principal` and only the second test type checks:
+ordering two principals does not imply that adding one to a principal
+makes sense.
+
+A sum comparison fixes all three terms to plain `u64` before erasure.
+Unlike an ordinary binary comparison, it needs no field to determine
+the type of a literal: even `1 + 2 == 3` is well typed. A payload binder
+of type `u64` can supply any term inside its own arm. Neither a nominal
+payload nor an arbitrary type parameter satisfies that requirement.
+
+The [upload policy](../examples/upload.shk) applies the same restriction
+to bit tests:
+
+```rust
+require contains_bits(r.granted, r.requested);
+require !intersects_bits(r.requested, 12);
+```
+
+Both fields are plain `u64`. The first test asks whether every requested
+bit is granted. The second vetoes a request containing bit 2 or 3
+because 12 = 4 + 8. The `!` negates a Boolean; it does not invert the
+bits of either word. With a grant of 7 and a request of 5, containment
+holds, but the veto applies because bit 2 is set. Changing the grant's
+type to `Principal` would fail before lowering even if it used the same
+word slot. A bit test cannot return a word to another test.
 
 The [core grammar](GRAMMAR.md#core-expressions) also permits Boolean
 literals and word literals in arbitrary word positions. It has no nominal
@@ -251,14 +288,18 @@ of the expression type. Here are the relevant constructor signatures,
 written without their argument names:
 
 ```lean
-Expr.ident : UInt8 → Expr .ident
-Expr.eqId  : Expr .ident → Expr .ident → Expr .flag
-Expr.lt    : Expr .word → Expr .word → Expr .flag
+Expr.ident  : UInt8 → Expr .ident
+Expr.lit    : UInt64 → Expr .word
+Expr.eqId   : Expr .ident → Expr .ident → Expr .flag
+Expr.lt     : Expr .word → Expr .word → Expr .flag
+Expr.sumCmp : SumCmp → Expr .word → Expr .word → Expr .word → Expr .flag
+Expr.bits   : BitTest → Expr .word → Expr .word → Expr .flag
 ```
 
 A Lean term using `Expr.lt` cannot take an `Expr .ident` as its second
-operand. The two identifiers in `Expr.eqId`, however, have lost their
-source names. This is where the named frontend's job ends. Lean uses
+operand. A sum comparison returns an `Expr .flag`, so it cannot supply
+a word to another comparison. The two identifiers in `Expr.eqId`, however,
+have lost their source names. This is where the named frontend's job ends. Lean uses
 dependent types to represent this invariant; Shikaku policies do not
 themselves have dependent types.
 

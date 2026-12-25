@@ -1,7 +1,7 @@
 # Sum types: enums and exhaustive matching
 
 [This policy](../examples/caveat.shk) checks one first-party caveat from
-a macaroon. Compile it with the [Shikaku v0.1 frontend](GRAMMAR.md#enum-bindings).
+a macaroon. Compile it with the [Shikaku v0.2 frontend](GRAMMAR.md#enum-bindings).
 
 ```rust
 struct Timestamp(u64);
@@ -139,7 +139,7 @@ expressions. The [typed core](../lean/Shikaku/Core.lean) needs no enum
 type: by this point all payload accesses are ordinary scalar loads.
 Compare Lean's [certified type checker][checker] and [typed interpreter][interp].
 
-## Lowering one match to Shikaku v0.1 bytecode
+## Lowering one match to Shikaku v0.2 bytecode
 
 Use flag 0 to mean "the recognized case is ReadOnly." Flag 1 holds
 `is_read`. Words 0 and 1 hold `now` and `deadline`. This is an example

@@ -8,18 +8,18 @@
 
 #![forbid(unsafe_code)]
 
-use shikaku::{Facts, MAX_INSTRUCTIONS, Program};
+use shikaku::{Facts, MAX_PROGRAM_BYTES, Program};
 use std::{env, error::Error, fs::File, io::Read};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args_os().nth(1).ok_or("expected a status.shkc path")?;
 
-    // Read one byte past the largest legal file (header plus pairs).
+    // Read one byte past the byte limit, including any wide literals.
     // Otherwise truncation here could turn an oversized input into a
     // complete, valid prefix. The host chooses which program to load.
     let mut bytes = Vec::new();
     File::open(path)?
-        .take((4 + 2 * MAX_INSTRUCTIONS + 1) as u64)
+        .take((MAX_PROGRAM_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
 
     // Validate once. Every complete evaluation follows the same 34

@@ -43,6 +43,23 @@ int main(void) {
     ids[31] = 1;
     expect(shikaku_evaluate(same, sizeof same, facts, 5), SHIKAKU_OK, 0);
 
+    /* Load bit 63 from the host and test it against a little-endian
+     * literal. With 1,020 negations this fits the instruction budget
+     * but exceeds the old fixed-width byte limit. */
+    uint64_t mask = UINT64_C(1) << 63;
+    facts.words = &mask;
+    facts.word_count = 1;
+    uint8_t wide[18 + 2 * 1020] = {
+        'S', 'H', 'K', 1, 2, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 128, 15, 1
+    };
+    for (size_t i = 18; i < sizeof wide; i += 2) {
+        wide[i] = 5;
+    }
+    r = shikaku_validate(wide, sizeof wide);
+    assert(r.status == SHIKAKU_OK && r.instruction_count == 1023);
+    expect(shikaku_evaluate(wide, sizeof wide, facts, 1023), SHIKAKU_OK, 1);
+    assert(shikaku_validate(wide, 14).status == SHIKAKU_TRUNCATED_INSTRUCTION);
+
     /* Validate every call. A previous inspection grants no authority
      * to substitute a different, partial program. */
     r = shikaku_validate(same, sizeof same - 1);

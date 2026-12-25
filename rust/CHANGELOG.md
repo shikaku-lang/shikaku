@@ -6,8 +6,21 @@ Notable changes to the `shikaku` crate follow
 
 ## Unreleased
 
+### Added
+
+- Opcode 13 compares an exact sum of two words with a third word for
+  equality, strict order, or inclusive order.
+- Opcode 14 loads a little-endian word in the range 256 through
+  `u64::MAX`. Smaller literals keep their two-byte encoding.
+- Opcode 15 checks whether a word contains all or any of the bits
+  in a mask. Upgrade interpreters before deploying policies that use
+  the new opcodes: v0.1 rejects those policies.
+
 ### Changed
 
+- Rust and C accept up to 10,244 bytes including the header
+  (`MAX_PROGRAM_BYTES`). The instruction limit remains 1,024.
+  A wide literal counts as one instruction.
 - `Program::evaluate` now checks all required input table lengths before
   executing the first instruction. A short table still returns
   `MissingInput`, and an insufficient budget still takes precedence.

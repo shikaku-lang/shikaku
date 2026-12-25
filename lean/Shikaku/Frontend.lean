@@ -21,7 +21,7 @@ set_option autoImplicit false
 
 namespace Shikaku
 
-/-- Compile either syntax to v0.1 bytecode. Read `Except String (List UInt8)`
+/-- Compile either syntax to v0.2 bytecode. Read `Except String (List UInt8)`
 like Rust's `Result<Vec<u8>, String>` with a linked list for the bytes.
 `←` propagates a parser error. If a typed tree exceeds the machine
 limits, translate the assembler's `none` into a diagnostic here. -/
@@ -44,7 +44,7 @@ the host's [slot assignments](../../docs/DESIGN.md#shellguard-bindings). -/
 theorem compileSource_correct (text : String) (bytes : List UInt8)
     (built : compileSource text = .ok bytes) :
     ∃ p, parse text = .ok p ∧ validate bytes = true ∧
-      ∀ (f : Facts) (budget : Nat), bytes.length ≤ 4 + 2 * budget →
+      ∀ (f : Facts) (budget : Nat), instructionCount bytes ≤ budget →
         execute f bytes budget = some (p.eval f) := by
   -- Work backward from the successful result. Keep equations named
   -- parsed and assembled as we split the two possible failure points.
@@ -80,13 +80,11 @@ theorem compileSource_correct (text : String) (bytes : List UInt8)
         rfl
 
       -- For the caller's facts, bytecode_correct needs the instruction
-      -- count N to fit budget B. Decoding recovers compile p, so
-      -- decoded_size rewrites the size hypothesis to 4 + 2*N ≤ 4 + 2*B.
-      -- The arithmetic tactic omega cancels the header and factor of two.
+      -- count to fit the budget. Decode the emitted code to recover
+      -- exactly the compiled list, regardless of literal widths.
       · intro f budget size
         apply bytecode_correct f p code budget assembled
         have decoded : deserialize code = some (compile p) := by rw [info.2, roundtrip]
-        rw [decoded_size code _ decoded] at size
-        omega
+        simpa [instructionCount, decoded] using size
 
 end Shikaku

@@ -34,7 +34,7 @@ The [driver](../lean/Main.lean) reads [the named policy](../examples/status.shk)
 The [frontend](../lean/Shikaku/Frontend.lean) resolves names and types,
 then the [compiler](../lean/Shikaku/Compiler.lean) arranges the tests in
 execution order. The [encoder](../lean/Shikaku/Wire.lean) writes a
-four-byte header and two bytes per instruction. That accounts for all
+four-byte header and 34 short instructions of two bytes each. That accounts for all
 `4 + 2 * 34 = 72` bytes. No job, clock reading, or reader is baked into them.
 
 Look for this part of the trace.

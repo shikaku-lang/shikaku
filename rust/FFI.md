@@ -51,6 +51,9 @@ Expect `allow`, then `deny`. Other platforms have different native
 link requirements. Bindings can also load the shared library. Check
 `shikaku_abi_version() == SHIKAKU_ABI_VERSION` before using the other
 symbols. The C ABI version is independent of the bytecode marker.
+Shikaku v0.2 adds exact sum comparisons, wide literals, and bit tests
+without changing either version. Use `shikaku_validate` to check support
+for a specific program. A v0.1 library rejects opcodes 13 through 15.
 
 - With neither feature, the ordinary Rust library is `no_std` and
   forbids unsafe code.
@@ -81,7 +84,7 @@ validation checks structure, not who authorized its use.
 
 | Buffer | Unit of length | Maximum |
 | --- | --- | --- |
-| Code | Bytes, including the header | 2,052 |
+| Code | Bytes, including the header | 10,244 |
 | Flags | Bytes, each exactly 0 or 1 | 256 |
 | Words | Aligned, native-endian `uint64_t` elements | 256 |
 | IDs | Consecutive 16-byte identifiers | 256 IDs, or 4,096 bytes |
@@ -135,7 +138,7 @@ A binding could eventually use a RustCrypto implementation of ML-DSA
 to verify a signature. Two interfaces would serve different purposes:
 a host calling a verification function directly and a policy invoking a
 bounded verification operation. They could share an implementation.
-Neither interface exists in v0.1.
+Neither interface exists in v0.2.
 
 Start with public verification inputs. Specify the algorithm, encoding,
 context, maximum sizes, and cost before exposing an operation to a

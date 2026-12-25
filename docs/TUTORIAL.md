@@ -209,7 +209,7 @@ calculus](https://research.google/pubs/a-calculus-for-access-control-in-distribu
 In 2002 John DeTreville's [Binder](INFLUENCES.md#credentials-as-policy)
 let a signed certificate carry logic rules. Importing a rule preserved
 who said it. A service could then decide which conclusions to draw.
-In Shikaku v0.1 the host settles those questions before supplying facts.
+In Shikaku v0.2 the host settles those questions before supplying facts.
 There is no certificate reader hiding behind `require`.
 
 Now [run the full policy three ways](THREE-WAYS.md). Find out which

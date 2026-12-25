@@ -1,4 +1,6 @@
-use shikaku::{Error, Facts, MAX_INSTRUCTIONS, MAX_STACK_DEPTH, Program, Requirements};
+use shikaku::{
+    Error, Facts, MAX_INSTRUCTIONS, MAX_PROGRAM_BYTES, MAX_STACK_DEPTH, Program, Requirements,
+};
 
 fn bytes(code: &[u8]) -> Vec<u8> {
     [b"SHK\x01".as_slice(), code].concat()
@@ -9,7 +11,7 @@ fn rejected(code: &[u8], expected: Error) {
 }
 
 #[test]
-fn only_complete_canonical_encodings_validate() {
+fn validation_requires_a_supported_header_and_complete_instructions() {
     for invalid in [b"".as_slice(), b"SHK", b"SHK\x02\0\0", b"SKH\x01\0\0"] {
         assert_eq!(
             Program::validate(invalid).unwrap_err(),
@@ -17,12 +19,42 @@ fn only_complete_canonical_encodings_validate() {
         );
     }
     rejected(&[0, 1, 5], Error::TruncatedInstruction);
-    rejected(&[0, 2], Error::InvalidOperand);
-    for op in 5..=12 {
-        rejected(&[op, 1], Error::InvalidOperand);
-    }
-    for op in 13..=u8::MAX {
-        rejected(&[op, 0], Error::UnknownOpcode);
+    // Reject an invalid comparison before trying to read the empty stack.
+    rejected(&[13, 3], Error::InvalidOperand);
+}
+
+#[test]
+fn every_instruction_pair_matches_the_v0_2_wire_table() {
+    for op in 0..=u8::MAX {
+        // Supply the required operands and turn any non-Boolean result
+        // into a flag. A stack error must never mask an encoding error.
+        let (before, after, max_arg): (&[u8], &[u8], u8) = match op {
+            0 => (&[], &[], 1),
+            1 => (&[], &[], 255),
+            2 | 4 => (&[], &[4, 0, 8, 0], 255),
+            3 => (&[], &[3, 0, 9, 0], 255),
+            5 => (&[0, 0], &[], 0),
+            6 | 7 => (&[0, 0, 0, 0], &[], 0),
+            8 | 10 | 11 => (&[4, 0, 4, 0], &[], 0),
+            9 => (&[3, 0, 3, 0], &[], 0),
+            12 => (&[4, 0, 4, 0, 4, 0], &[], 0),
+            13 => (&[4, 0, 4, 0, 4, 0], &[], 2),
+            14 => (&[], &[0, 1, 0, 0, 0, 0, 0, 0, 4, 0, 8, 0], 0),
+            15 => (&[4, 0, 4, 0], &[], 1),
+            _ => (&[], &[], 0),
+        };
+        for arg in 0..=u8::MAX {
+            let encoded = [b"SHK\x01".as_slice(), before, &[op, arg], after].concat();
+            let expected = if op > 15 {
+                Err(Error::UnknownOpcode)
+            } else if arg > max_arg {
+                Err(Error::InvalidOperand)
+            } else {
+                Ok(())
+            };
+            let actual = Program::validate(&encoded).map(|_| ());
+            assert_eq!(actual, expected, "opcode {op}, operand {arg}");
+        }
     }
 }
 
@@ -37,6 +69,79 @@ fn bad_stacks_fail_before_any_facts_are_supplied() {
     rejected(&[2, 0, 5, 0], Error::TypeMismatch);
     rejected(&[3, 0, 2, 0, 8, 0], Error::TypeMismatch);
     rejected(&[2, 0, 3, 0, 9, 0], Error::TypeMismatch);
+    for relation in 0..=1 {
+        rejected(&[4, 0, 15, relation], Error::StackUnderflow);
+        rejected(&[0, 1, 4, 0, 15, relation], Error::TypeMismatch);
+        rejected(&[4, 1, 3, 0, 15, relation], Error::TypeMismatch);
+    }
+
+    // Every sum comparison needs three words, even if the first
+    // addend alone already exceeds the limit.
+    for relation in 0..=2 {
+        rejected(&[4, 1, 4, 0, 13, relation], Error::StackUnderflow);
+        rejected(&[0, 1, 4, 0, 4, 0, 13, relation], Error::TypeMismatch);
+        rejected(&[4, 1, 3, 0, 4, 0, 13, relation], Error::TypeMismatch);
+        rejected(&[4, 1, 4, 0, 0, 0, 13, relation], Error::TypeMismatch);
+    }
+}
+
+#[test]
+fn wide_literals_require_exactly_eight_bytes_and_no_short_encoding() {
+    let wide = [14, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for len in 2..wide.len() {
+        rejected(&wide[..len], Error::TruncatedInstruction);
+    }
+    rejected(&[14, 1], Error::InvalidOperand);
+    for small in [0, 1, 255] {
+        rejected(&[14, 0, small, 0, 0, 0, 0, 0, 0, 0], Error::InvalidOperand);
+    }
+
+    // Compare a fact with the first wide value, an asymmetric byte
+    // pattern, and bytes that would all be unknown opcodes.
+    for (payload, n) in [
+        ([0, 1, 0, 0, 0, 0, 0, 0], 256),
+        ([1, 2, 3, 4, 5, 6, 7, 8], 0x0807_0605_0403_0201),
+        ([255; 8], u64::MAX),
+    ] {
+        let mut code = vec![2, 0, 14, 0];
+        code.extend(payload);
+        code.extend([8, 0]);
+        let encoded = bytes(&code);
+        let p = Program::validate(&encoded).unwrap();
+        assert_eq!(p.instruction_count(), 3);
+        assert_eq!(p.requirements().stack_depth, 2);
+        for word in [n, n - 1] {
+            let facts = Facts {
+                words: &[word],
+                ..Facts::default()
+            };
+            assert_eq!(p.evaluate(facts, 3), Ok(word == n));
+        }
+    }
+}
+
+#[test]
+fn bit_relations_distinguish_all_from_any_including_an_empty_mask() {
+    let high = 1 << 63;
+    for (held, requested, all, any) in [
+        (0, 0, true, false),
+        (u64::MAX, 0, true, false),
+        (0, high, false, false),
+        (high | 1, high, true, true),
+        (high, high | 1, false, true),
+        (high, 1, false, false),
+        (u64::MAX, u64::MAX, true, true),
+    ] {
+        let facts = Facts {
+            words: &[held, requested],
+            ..Facts::default()
+        };
+        for (arg, expected) in [(0, all), (1, any)] {
+            let encoded = bytes(&[2, 0, 2, 1, 15, arg]);
+            let p = Program::validate(&encoded).unwrap();
+            assert_eq!(p.evaluate(facts, 3), Ok(expected));
+        }
+    }
 }
 
 #[test]
@@ -68,6 +173,26 @@ fn instruction_limit_and_budget_are_independent() {
 
     code.extend([5, 0]);
     rejected(&code, Error::TooLong);
+}
+
+#[test]
+fn wide_payloads_do_not_count_as_instructions() {
+    // Two literals, then a test of containment, then 1,021 negations.
+    // This exceeds the old byte limit by eight bytes at exactly 1,024 steps.
+    let mut code = vec![14, 0, 0, 0, 0, 0, 0, 0, 0, 128, 4, 1, 15, 0];
+    code.extend([5, 0].repeat(MAX_INSTRUCTIONS - 3));
+    let encoded = bytes(&code);
+    let p = Program::validate(&encoded).unwrap();
+    assert_eq!(p.instruction_count(), MAX_INSTRUCTIONS);
+    assert_eq!(
+        p.evaluate(Facts::default(), MAX_INSTRUCTIONS - 1),
+        Err(Error::BudgetExceeded)
+    );
+    assert_eq!(p.evaluate(Facts::default(), MAX_INSTRUCTIONS), Ok(true));
+
+    code.extend([5, 0]);
+    rejected(&code, Error::TooLong);
+    rejected(&vec![0; MAX_PROGRAM_BYTES - 4 + 2], Error::TooLong);
 }
 
 #[test]
@@ -122,8 +247,7 @@ fn distinct_tables_and_highest_index() {
 
 #[test]
 fn sparse_inputs_and_live_window_operands() {
-    // (and flag:4 (within word:255 const:10 word:0))
-    // The flag stays live while all three window arguments are on the stack.
+    // Flag 4 stays live while checking a 10-tick window starting at word 255.
     let encoded = bytes(&[1, 4, 2, 255, 4, 10, 2, 0, 12, 0, 6, 0]);
     let program = Program::validate(&encoded).unwrap();
     let needed = program.requirements();
