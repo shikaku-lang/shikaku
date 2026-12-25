@@ -44,6 +44,9 @@ jobs:
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
             Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
             Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
+            Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
+            Shikaku.Widths.entry_iff Shikaku.Widths.erase_correct Shikaku.Widths.protect_length \
+            Shikaku.Widths.protect_stack Shikaku.Widths.quota_decision \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
             Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
             Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
@@ -67,6 +70,7 @@ jobs:
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
           lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
       - name: Compile the TUF client example
         run: lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
@@ -76,13 +80,16 @@ jobs:
           cmp .lake/status.rs ../rust/tests/fixtures/status.rs
           lake env lean -DwarningAsError=true --run Main.lean specialize ../quota.shkc .lake/quota.rs
           cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
+          cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
       - name: Compare standalone Wasm modules with the Rust VM
         run: |
           mkdir -p .lake/wasm
-          cp ../grant.shkc ../status.shkc ../quota.shkc .lake/wasm/
+          cp ../grant.shkc ../status.shkc ../quota.shkc ../narrow.shkc .lake/wasm/
           lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
           lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
           lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/quota.shkc .lake/wasm/quota.wasm
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/narrow.shkc .lake/wasm/narrow.wasm
           lake env lean -DwarningAsError=true --run CheckWasm.lean
           cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
       - name: Run the emitted bytes in Rust
@@ -93,6 +100,7 @@ jobs:
           SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo +stable test --locked --test caveat
           SHIKAKU_LEASE_FILE=../lease.shkc cargo +stable test --locked --test lease
           SHIKAKU_QUOTA_FILE=../quota.shkc cargo +stable test --locked --test quota
+          SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
           cargo +stable test --locked --test tuf -- --include-ignored
 
   rust:

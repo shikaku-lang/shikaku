@@ -44,10 +44,16 @@ abbrev Path := String × String
 /-- A field or parameter name and its declared type. -/
 abbrev Named := String × TypeExpr
 
-/-- The order of the type parameters fixes how concrete arguments
+/-- Use one ordered list for substitution, and a subset for positions
+that accept numbers. A type and a constant cannot share a name. -/
+structure Parameters where
+  keys : List String := []
+  constants : List String := []
+
+/-- The order of the generic parameters fixes how concrete arguments
 substitute into the fields, including fields of nested record types. -/
 structure Record where
-  typeParams : List String
+  generics : Parameters
   fields : List Named
 
 /-- Each operand is a single path or a decimal word. A sum is never
@@ -96,7 +102,7 @@ structure Clause where
 /-- Parameter order determines argument binding. Requirement order
 determines the order in which the compiler will emit the checks. -/
 structure Predicate where
-  typeParams : List String
+  generics : Parameters
   params : List Named
   body : List Clause
 
@@ -104,9 +110,9 @@ structure Predicate where
 and its assignments from field paths to table names and slot numbers.
 Names can still be unresolved, and two paths might claim the same slot. -/
 structure Module where
-  scalars : List (String × String) := []
+  scalars : List (String × TypeExpr) := []
   records : List (String × Record) := []
-  enums : List (String × List (String × Option String)) := []
+  enums : List (String × List (String × Option TypeExpr)) := []
   predicates : List (String × Predicate) := []
   entry : String := ""
   bindings : List (Path × (String × UInt8)) := []
@@ -239,61 +245,6 @@ private def angles {α : Type} (item : P α) : P (List α) := do
   if xs.isEmpty then throw "empty type parameter or argument list"
   return xs
 
-private def typeParameters : P (List String) := do
-  let params ← angles name
-  unless params.Nodup do throw "duplicate type parameter"
-  return params
-
-/-- Each recursive call consumes one level of the type depth budget.
-A parameter denotes a complete type, so only a declared constructor
-can take arguments. Its declaration may occur later in the file. -/
-private def readType (params : List String) : Nat → P TypeExpr
-  | 0 => throw "type expression exceeds 32 levels"
-  | depth + 1 => do
-    let key ← name
-    if params.contains key then
-      if (← peek).text == "<" then throw s!"cannot apply type parameter '{key}'"
-      return .var key
-    return .app key (← angles (readType params depth))
-
-private def names (stop : String) (typeParams : List String) : P (List Named) := do
-  let xs ← separated stop do
-    let key ← name
-    expect ":"
-    return (key, ← readType typeParams 32)
-  if xs.isEmpty then throw "empty field or parameter list"
-  let mut seen : Std.HashSet String := {}
-  for (key, _) in xs do
-    if seen.contains key then throw s!"duplicate field or parameter '{key}'"
-    seen := seen.insert key
-  return xs
-
-/-- A declaration names a payload type and a pattern names its binder.
-Both permit either one parenthesized name or no parentheses at all. -/
-private def payload : P (Option String) := do
-  unless ← accept "(" do return none
-  let key ← name
-  expect ")"
-  return some key
-
-private def variants : P (List (String × Option String)) := do
-  expect "{"
-  let xs ← separated "}" do return (← name, ← payload)
-  if xs.isEmpty then throw "enum needs at least one variant"
-  let mut seen : Std.HashSet String := {}
-  for (key, _) in xs do
-    if seen.contains key then throw s!"duplicate variant '{key}'"
-    seen := seen.insert key
-  return xs
-
-/-- Slot indices still occupy one operand byte. Reject long tokens
-before conversion and check the range before narrowing to a byte. -/
-def parseIndex (s : String) (offset : Nat) : Except String UInt8 := do
-  if s.utf8ByteSize ≤ 3 then
-    if let some n := s.toNat? then
-      if n ≤ 255 && toString n == s then return n.toUInt8
-  throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
-
 /-- Both grammars admit exactly the decimal spellings of unsigned words.
 Since 2^64 - 1 has 20 digits, reject longer tokens before parsing a Nat.
 Check the range before conversion can wrap, and round-trip the spelling
@@ -310,6 +261,105 @@ private def wordValue : P UInt64 := do
 
 private def startsNumber : P Bool := do
   return (← peek).text.toList.head?.any Char.isDigit
+
+/-- Keep `const` contextual: `Foo<const>` may still name a type
+parameter. A second name introduces an explicit constant binder. -/
+private def typeParameters : P Parameters := do
+  let params ← angles do
+    let first ← name
+    if first == "const" && (← peek).text.toList.head?.any initial then
+      let key ← name
+      expect ":"
+      expect "nat"
+      return (key, true)
+    return (first, false)
+  let keys := params.map Prod.fst
+  unless keys.Nodup do throw "duplicate generic parameter"
+  return ⟨keys, (params.filter Prod.snd).map Prod.fst⟩
+
+/-- Normalize aliases before inferring arguments. In particular, a
+callee can infer `N = 8` by matching `u<N>` against `u8`. -/
+private def aliasWidth : String → Option Nat
+  | "u8" => some 8
+  | "u16" => some 16
+  | "u32" => some 32
+  | "u64" => some 64
+  | _ => none
+
+def builtin (key : String) : Bool :=
+  ["bool", "u", "id"].contains key || (aliasWidth key).isSome
+
+/-- A scalar width is one leaf, whether spelled `u64` or `u<64>`.
+Read its constant without recursing into a type expression. This
+keeps the old depth limit and excludes nested widths like `u<u8>`. -/
+private def readWidth (params : List String) : P TypeExpr := do
+  expect "<"
+  let arg ← if ← startsNumber then pure (TypeExpr.num (← wordValue).toNat)
+    else do
+      let key ← name
+      unless params.contains key do throw s!"expected a constant width, got '{key}'"
+      pure (.var key)
+  discard <| accept ","
+  expect ">"
+  return .app "u" [arg]
+
+/-- Each recursive call consumes one level of the type depth budget.
+We know the enclosing parameters now. The schema pass checks whether
+a positional argument must be a type or a number, even for forward
+references. A decimal is always a leaf, never a constructor. -/
+private def readType (params : List String) : Nat → P TypeExpr
+  | 0 => throw "type expression exceeds 32 levels"
+  | depth + 1 => do
+    if ← startsNumber then return .num (← wordValue).toNat
+    let key ← name
+    if params.contains key then
+      if (← peek).text == "<" then throw s!"cannot apply type parameter '{key}'"
+      return .var key
+    if let some n := aliasWidth key then return .app "u" [.num n]
+    if key == "u" then return ← readWidth params
+    return .app key (← angles (readType params depth))
+
+private def names (stop : String) (typeParams : List String) : P (List Named) := do
+  let xs ← separated stop do
+    let key ← name
+    expect ":"
+    return (key, ← readType typeParams 32)
+  if xs.isEmpty then throw "empty field or parameter list"
+  let mut seen : Std.HashSet String := {}
+  for (key, _) in xs do
+    if seen.contains key then throw s!"duplicate field or parameter '{key}'"
+    seen := seen.insert key
+  return xs
+
+/-- Only a pattern can introduce a local payload binder. -/
+private def payload : P (Option String) := do
+  unless ← accept "(" do return none
+  let key ← name
+  expect ")"
+  return some key
+
+private def variants : P (List (String × Option TypeExpr)) := do
+  expect "{"
+  let xs ← separated "}" do
+    let key ← name
+    unless ← accept "(" do return (key, none)
+    let ty ← readType [] 32
+    expect ")"
+    return (key, some ty)
+  if xs.isEmpty then throw "enum needs at least one variant"
+  let mut seen : Std.HashSet String := {}
+  for (key, _) in xs do
+    if seen.contains key then throw s!"duplicate variant '{key}'"
+    seen := seen.insert key
+  return xs
+
+/-- Slot indices still occupy one operand byte. Reject long tokens
+before conversion and check the range before narrowing to a byte. -/
+def parseIndex (s : String) (offset : Nat) : Except String UInt8 := do
+  if s.utf8ByteSize ≤ 3 then
+    if let some n := s.toNat? then
+      if n ≤ 255 && toString n == s then return n.toUInt8
+  throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
 
 private def operand : P Operand := do
   if ← startsNumber then return .lit (← wordValue)
@@ -427,7 +477,7 @@ private def requirement (negated : Bool) : P Requirement := do
 private def predicate : P Predicate := do
   let typeParams ← typeParameters
   expect "("
-  let params ← names ")" typeParams
+  let params ← names ")" typeParams.keys
   expect "{"
   let mut body := []
   for _ in ← get do
@@ -487,7 +537,7 @@ private def declarations : P Module := do
 
   -- Types and predicates share a namespace. The entry refers to an
   -- existing or future predicate, so its name can appear twice.
-  let mut used : Std.HashSet String := {"bool", "u64", "id"}
+  let mut used : Std.HashSet String := {}
   for _ in ← get do
     if (← get).isEmpty then break
     let t ← takeToken
@@ -496,21 +546,20 @@ private def declarations : P Module := do
       unless m.entry.isEmpty do throw s!"byte {t.offset}: duplicate entry"
       m ← entryBindings { m with entry := key }
       continue
+    if builtin key then throw s!"byte {t.offset}: '{key}' is a built-in type; rename the declaration"
     if used.contains key then throw s!"byte {t.offset}: duplicate declaration '{key}'"
     used := used.insert key
     match t.text with
     | "struct" =>
       if ← accept "(" then
-        let base ← name
+        let base ← readType [] 32
         expect ")"
         expect ";"
-        unless base == "u64" || base == "id" do
-          throw s!"byte {t.offset}: expected u64 or id"
         m := { m with scalars := (key, base) :: m.scalars }
       else
         let typeParams ← typeParameters
         expect "{"
-        let fields ← names "}" typeParams
+        let fields ← names "}" typeParams.keys
         m := { m with records := (key, ⟨typeParams, fields⟩) :: m.records }
     | "enum" => m := { m with enums := (key, ← variants) :: m.enums }
     | "predicate" =>

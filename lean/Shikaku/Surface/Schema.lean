@@ -21,38 +21,81 @@ namespace Shikaku.Surface.Schema
 
 private abbrev Result := Except String
 
-/-- A wrapper retains its nominal identity until lowering. The table
-alone tells us whether the host has to provide a flag, word, or ID. -/
-def tableFor (m : Module) (ty : String) : Result String := do
-  match (m.scalars.lookup ty).getD ty with
-  | "bool" => return "flag"
-  | "u64" => return "word"
-  | "id" => return "id"
-  | _ => throw s!"unknown scalar type '{ty}'"
+/-- A wrapper keeps its nominal name for comparisons. Only its
+representation determines the VM table and the bound on a literal. -/
+def representation (m : Module) (ty : TypeExpr) : TypeExpr :=
+  match ty with
+  | .app key [] => (m.scalars.lookup key).getD ty
+  | _ => ty
+
+def tableFor (m : Module) (ty : TypeExpr) : Result String := do
+  match representation m ty with
+  | .app "bool" [] => return "flag"
+  | .app "u" [_] => return "word"
+  | .app "id" [] => return "id"
+  | _ => throw s!"expected a scalar, got {ty}"
 
 private def checkNames (m : Module) (keys : List String) : Result Unit := do
   for key in keys do
     if (m.records.lookup key).isSome || (m.enums.lookup key).isSome ||
-        (m.predicates.lookup key).isSome || (tableFor m key).isOk then
-      throw s!"type parameter '{key}' shadows a declaration"
+        (m.predicates.lookup key).isSome || (m.scalars.lookup key).isSome || builtin key then
+      throw s!"generic parameter '{key}' shadows a declaration"
 
-/-- Return the record dependencies of a field. A reference inside a
-type argument also counts, so wrapping a cycle in a new constructor
-cannot hide it. Enums still occur only as whole predicate parameters. -/
-private def dependencies (m : Module) (vars : List String) : TypeExpr → Result (List String)
-  | .var key => do
-    unless vars.contains key do throw s!"unknown type parameter '{key}'"
+/-- Record dependencies include arguments even in phantom positions.
+Compute them before checking kinds so a forward reference can use the
+same width summary as a declaration earlier in the file. -/
+private def dependencies (m : Module) : TypeExpr → List String
+  | .app key args =>
+    let nested := args.flatMap (dependencies m)
+    if (m.records.lookup key).isSome then key :: nested else nested
+  | _ => []
+
+/-- For each checked record, remember just which of its constant
+parameters eventually supply a bit width. No argument arithmetic
+means that the obligation travels unchanged through each application. -/
+private abbrev WidthParams := Std.HashMap String (List String)
+
+/-- Check a constant argument. Only a width must be between 1 and 64;
+a purely phantom natural argument may be zero or larger than 64.
+Return an obligation on a variable instead of guessing its value. -/
+private def constant (vars : Parameters) (width : Bool) (arg : TypeExpr) :
+    Result (List String) := do
+  match arg with
+  | .num n =>
+    if width && (n == 0 || n > 64) then throw s!"expected a width from 1 through 64, got {n}"
     return []
+  | .var k =>
+    unless vars.constants.contains k do throw s!"expected a constant, got type parameter '{k}'"
+    return if width then [k] else []
+  | _ => throw s!"expected a natural constant, got {arg}"
+
+/-- Check types in the declaring scope, before any field is erased.
+If `Outer<M>` uses `Sample<M>` and `Sample<N>` contains `u<N>`, then
+`Outer<65>` is invalid even inside an unused record. Summarize the
+obligation once for each declaration, without expanding its fields. -/
+private def constraints (m : Module) (known : WidthParams) (vars : Parameters) :
+    TypeExpr → Result (List String)
+  | .num n => throw s!"expected a type, got the constant {n}"
+  | .var key => do
+    unless vars.keys.contains key && !vars.constants.contains key do
+      throw s!"expected a type parameter, got '{key}'"
+    return []
+  | .app "u" [width] => constant vars true width
   | .app key args => do
     if let some record := m.records.lookup key then
-      unless record.typeParams.length == args.length do
-        throw s!"'{key}' expects {record.typeParams.length} type arguments, got {args.length}"
-      let mut deps := [key]
-      for arg in args do
-        deps := (← dependencies m vars arg) ++ deps
-      return deps
-    discard <| tableFor m key
-    unless args.isEmpty do throw s!"scalar '{key}' takes no type arguments"
+      let some widths := known[key]? | throw s!"unresolved record '{key}'"
+      let params := record.generics.keys
+      unless params.length == args.length do
+        throw s!"'{key}' expects {params.length} arguments, got {args.length}"
+      let mut required := []
+      for arg in args, param in params do
+        let obligations ← if record.generics.constants.contains param then
+          constant vars (widths.contains param) arg
+        else constraints m known vars arg
+        required := obligations ++ required
+      return required
+    unless args.isEmpty do throw s!"invalid arguments for scalar '{key}'"
+    discard <| tableFor m (.app key [])
     return []
 
 /-- Remove records whose dependencies have already been resolved.
@@ -61,22 +104,32 @@ remaining name points back into the remaining finite set: following
 those edges eventually revisits a declaration. This is about the
 definitions, not the number of occurrences in `Lease<Lease<JobId>>`. -/
 private def checkDeclarations (m : Module) : Result Unit := do
+  -- A scalar wrapper has no parameters. Restrict its representation
+  -- to a concrete unsigned type or id; do not nest nominal wrappers.
+  for (key, base) in m.scalars do
+    match base with
+    | .app "id" [] => pure ()
+    | .app "u" [width] => discard <| constant {} true width
+    | _ => throw s!"expected an unsigned type or id in '{key}'"
+
   let mut pending := []
   for (key, record) in m.records do
-    checkNames m record.typeParams
-    let mut deps := []
-    for (_, ty) in record.fields do
-      deps := (← dependencies m record.typeParams ty) ++ deps
-    pending := (key, deps) :: pending
+    checkNames m record.generics.keys
+    let deps := record.fields.flatMap fun (_, ty) => dependencies m ty
+    pending := (key, record, deps) :: pending
 
-  let mut known : Std.HashSet String := {}
+  let mut known : WidthParams := {}
   for _ in m.records do
     if pending.isEmpty then break
     let before := known.size
     let mut next := []
-    for (key, deps) in pending do
-      if deps.all known.contains then known := known.insert key
-      else next := (key, deps) :: next
+    for (key, record, deps) in pending do
+      if deps.all known.contains then
+        let mut required := []
+        for (_, ty) in record.fields do
+          required := (← constraints m known record.generics ty) ++ required
+        known := known.insert key (record.generics.constants.filter required.contains)
+      else next := (key, record, deps) :: next
     if known.size == before then throw "recursive record declarations"
     pending := next
 
@@ -84,21 +137,24 @@ private def checkDeclarations (m : Module) : Result Unit := do
   for (key, variants) in m.enums do
     if variants.length > 256 then throw s!"enum '{key}' exceeds 256 variants"
     for (_, payload) in variants do
-      if let some ty := payload then discard <| tableFor m ty
+      if let some ty := payload then
+        discard <| constraints m known {} ty
+        discard <| tableFor m ty
 
-  -- Resolve all signatures before matching the first forward call.
-  -- T alone gives no record fields or enum variants to the body.
+  -- Every inferred argument is matched at a position whose kind and
+  -- width constraint have already been checked in both signatures.
+  -- A forwarded variable remains rigid when checking the caller.
   for (key, pred) in m.predicates do
-    checkNames m pred.typeParams
-    if key == m.entry && !pred.typeParams.isEmpty then throw "generic entry predicate"
+    checkNames m pred.generics.keys
+    if key == m.entry && !pred.generics.keys.isEmpty then throw "generic entry predicate"
     for (param, ty) in pred.params do
-      if pred.typeParams.contains param then throw s!"parameter '{param}' shadows a type parameter"
+      if pred.generics.keys.contains param then throw s!"parameter '{param}' shadows a generic parameter"
       let .app name args := ty | throw "expected a record or enum parameter"
       if (m.enums.lookup name).isSome then
         unless args.isEmpty do throw s!"enum '{name}' takes no type arguments"
       else
         unless (m.records.lookup name).isSome do throw s!"expected a record or enum, got {name}"
-        discard <| dependencies m pred.typeParams ty
+        discard <| constraints m known pred.generics ty
 
 /-- Keep counts across every predicate and entry parameter. Even an
 unused leaf needs its own slot. The three byte-sized index spaces are
@@ -108,7 +164,7 @@ private structure Budget where
   flags : Nat := 0
   words : Nat := 0
   ids : Nat := 0
-  leaves : List (Path × String) := []
+  leaves : List (Path × TypeExpr) := []
 
 private abbrev Check := StateT Budget Result
 
@@ -128,13 +184,16 @@ private def instantiate (record : Record) (args : List TypeExpr) (field : TypeEx
   if field.substDepth s > 32 then throw "expanded type exceeds 32 levels"
   return field.subst s
 
-/-- Resolve a projection with the declaration's own type parameters
-still rigid. In `a: Lease<T>`, `a.until` is always a Timestamp. Neither
-`a.resource == b.resource` nor `a.resource.id` is valid for every T.
-A bare name can only refer to an arm's scalar payload; the ordinary
-[arm checker](../Surface.lean) will validate that local binding. -/
-private def checkPath (m : Module) (pred : Predicate) (path : Path) : Check Unit := do
-  if path.2.isEmpty then return
+/-- Resolve a projection with the declaration's own variables still
+rigid. In `a: Lease<T>`, `a.until` is always a Timestamp; a field of
+type `T` is not known to be a scalar. A bare name can only refer to
+the payload bound in the current match arm. -/
+private def project (m : Module) (pred : Predicate) (payload : Option Named) (path : Path) :
+    Check TypeExpr := do
+  if path.2.isEmpty then
+    if let some (key, ty) := payload then
+      if path.1 == key then return ty
+    throw s!"unknown payload binder '{path.1}'"
   let some start := pred.params.lookup path.1 | throw s!"unknown parameter '{path.1}'"
   let mut ty := start
   for part in path.2.splitOn "." do
@@ -142,21 +201,43 @@ private def checkPath (m : Module) (pred : Predicate) (path : Path) : Check Unit
     let some record := m.records.lookup key | throw s!"expected a record, got {key}"
     let some field := record.fields.lookup part | throw s!"unknown field '{key}.{part}'"
     ty ← instantiate record args field
-  let .app name [] := ty | throw s!"expected a scalar field, got {ty}"
-  discard <| tableFor m name
+  discard <| tableFor m ty
+  return ty
 
-/-- Literals need no projection. As for binary comparisons, a bare
-payload name is resolved later in the scope of its match arm. -/
-private def checkOperands (m : Module) (pred : Predicate) (args : List Operand) : Check Unit := do
-  for arg in args do
-    if let .path p := arg then checkPath m pred p
+/-- The declarations supply the range of every literal compared
+directly with a field. For an unknown width, use its least possible
+value, 1: fitting two values (0 and 1) is necessary and sufficient
+to fit all permitted widths. Calls cannot strengthen this assumption. -/
+private def checkLiteral (m : Module) (ty : TypeExpr) (n : UInt64) : Result Unit := do
+  let .app "u" [arg] := representation m ty | throw s!"expected a word, got {ty}"
+  let width := match arg with
+    | .num w => w
+    | _ => 1
+  unless n.toNat < 2 ^ width do throw s!"literal {n} does not fit {ty}"
 
-/-- Only whole parameters can be passed. Match the callee's full
-signature at once, so a repeated T has the same meaning at both
-positions. The resulting types are already present in the caller:
-`infer_sound` lets us discard the substitution after checking it. -/
-private def checkCondition (m : Module) (pred : Predicate) : Condition → Check Unit
-  | .call key args => do
+/-- The range of an unsigned field is contained in every larger
+unsigned range. A comparison can therefore use the raw natural
+values directly. This never unwraps a nominal type or widens a mask. -/
+private def compareTypes (a b : TypeExpr) : Result Unit := do
+  if a == b then return
+  if let .app "u" [_] := a then
+    if let .app "u" [_] := b then return
+  throw s!"cannot compare {a} and {b}"
+
+/-- Reject symbolic mismatches before substituting concrete entry
+types: `u<N>` and `u<M>` might coincide at this entry, but a bit test
+on the two would not work for every call. Whole-parameter calls are
+matched structurally. `infer_sound` lets us discard each substitution
+once all occurrences of every variable have agreed. -/
+private def checkCondition (m : Module) (pred : Predicate) (payload : Option Named)
+    (test : Condition) : Check Unit := do
+  let field := project m pred payload
+  let plain := fun (p : Path) => do
+    let ty ← field p
+    let .app "u" [_] := ty | throw s!"expected a plain unsigned integer, got {ty}"
+    return ty
+  match test with
+  | .call key args =>
     let some target := m.predicates.lookup key | throw s!"unknown predicate '{key}'"
     unless target.params.length == args.length do throw "wrong number of predicate arguments"
     let mut actual := []
@@ -164,44 +245,56 @@ private def checkCondition (m : Module) (pred : Predicate) : Condition → Check
       let some ty := pred.params.lookup arg | throw s!"unknown argument '{arg}'"
       charge ty.weight
       actual := ty :: actual
-    discard <| infer target.typeParams (target.params.map Prod.snd) actual.reverse
-  | .flag a | .compareLit _ _ a _ => checkPath m pred a
-  | .compare _ a b | .withinLit a _ b => do
-    checkPath m pred a
-    checkPath m pred b
-  | .sumCmp _ _ a b c => checkOperands m pred [a, b, c]
-  | .bits _ a b => checkOperands m pred [a, b]
-  | .chain a b c | .within a b c => do
-    checkPath m pred a
-    checkPath m pred b
-    checkPath m pred c
+    discard <| infer target.generics.keys (target.params.map Prod.snd) actual.reverse
+  | .flag a => discard <| field a
+  | .compareLit _ _ a n => checkLiteral m (← field a) n
+  | .compare _ a b => compareTypes (← field a) (← field b)
+  | .chain a b c =>
+    let mid ← field b
+    compareTypes (← field a) mid
+    compareTypes mid (← field c)
+  | .sumCmp _ _ a b c =>
+    for arg in [a, b, c] do
+      if let .path p := arg then discard <| plain p
+  | .bits _ a b =>
+    match a, b with
+    | .lit _, .lit _ => pure ()
+    | .lit n, .path p | .path p, .lit n => checkLiteral m (← plain p) n
+    | .path p, .path q =>
+      unless (← plain p) == (← plain q) do throw "bit tests require equal unsigned widths"
+  | .within a _ c | .withinLit a _ c =>
+    unless (← field a) == (← field c) do throw "window endpoints must have the same type"
+    if let .within _ b _ := test then discard <| field b
 
-/-- Inspect each body once in its declaration scope. After this pass
-the types of all scalar operations are independent of the substitution.
-The ordinary lowering pass checks their operand sorts and nominal names.
-Pattern binders always have fixed scalar types. -/
+/-- Check nominal equality and width constraints while the parameters
+are still rigid. Lowering checks the VM sorts and match coverage on
+the concrete layout. Pattern binders have fixed scalar types. -/
 private def checkBodies (m : Module) : Check Unit := do
   for (key, pred) in m.predicates do
     for clause in pred.body do
       try
         match clause.test with
-        | .test test => checkCondition m pred test
+        | .test test => checkCondition m pred none test
         | .alternatives items =>
-          for (_, test) in items do checkCondition m pred test
+          for (_, test) in items do checkCondition m pred none test
         | .cases param arms =>
           let some (.app name []) := pred.params.lookup param | throw "expected an enum parameter"
-          unless (m.enums.lookup name).isSome do throw s!"expected an enum, got {name}"
+          let some variants := m.enums.lookup name | throw s!"expected an enum, got {name}"
           for arm in arms do
             if let some binder := arm.binder then
-              if pred.typeParams.contains binder then
+              if pred.generics.keys.contains binder then
                 throw s!"payload binder '{binder}' shadows a type parameter"
-            checkCondition m pred arm.test
+            let payload := do
+              let binder ← arm.binder
+              let some ty ← variants.lookup arm.variant | none
+              some (binder, ty)
+            checkCondition m pred payload arm.test
       catch msg =>
         throw s!"byte {clause.offset} in '{key}': {msg}"
 
 /-- A new scalar requires one distinct address. Reject the 257th
 leaf of a given sort before saving its path, even if it goes unread. -/
-private def addLeaf (m : Module) (path : Path) (ty : String) : Check Unit := do
+private def addLeaf (m : Module) (path : Path) (ty : TypeExpr) : Check Unit := do
   let table ← tableFor m ty
   let s ← get
   let next := match table with
@@ -219,7 +312,7 @@ than materializing the product of all descendant field lists. -/
 private def flatten (m : Module) (root path : String) (ty : TypeExpr) (depth : Nat) :
     Check Unit := do
   let .app key args := ty | throw "unresolved entry type"
-  let some record := m.records.lookup key | return ← addLeaf m (root, path) key
+  let some record := m.records.lookup key | return ← addLeaf m (root, path) ty
   match depth with
   | 0 => throw "expanded record exceeds 32 projections"
   | n + 1 =>
@@ -231,7 +324,7 @@ private def flatten (m : Module) (root path : String) (ty : TypeExpr) (depth : N
 /-- The entry is closed. Return the names and nominal scalar types
 of all mandatory bindings, including payloads of inactive variants.
 Selectors have a separate representation chosen by the host. -/
-def check (m : Module) (entry : Predicate) : Result (List (Path × String)) := do
+def check (m : Module) (entry : Predicate) : Result (List (Path × TypeExpr)) := do
   checkDeclarations m
   let run : Check Unit := do
     checkBodies m

@@ -30,6 +30,24 @@ Converting a wrapped sum afterward would specify the wrong answer for
 `MAX + 1 <= MAX`. The theorem starts with the literal bytes. The
 [frontend tests](../lean/Check.lean) check the source against those bytes.
 
+Repeat the exercise with [the narrow quota](../examples/narrow.shk)
+and [`Widths.quota_decision`](../lean/Shikaku/Widths.lean). The sum
+alone does not decide the answer. Try 16, 0, and 16: the first word
+is outside its four-bit range even though the sum equals the limit.
+The theorem concerns three host words and a budget of 16 instructions.
+
+For the general argument, read `Widths.guard_value` to see how an
+in-range word determines a unique bounded value. Compare
+`Widths.erase_correct` and `Widths.entry_iff`. The former relates
+operations on those values to operations on full words. The latter
+assumes successful assembly, enough budget, and complete tables.
+Execution grants exactly when every selector and width check passes
+and the predicate grants on the bounded values. Inspect the
+[layout](../lean/Shikaku/Surface.lean) separately: these proofs
+do not establish that the parser or type checker assigned the right
+width to each slot. Compare the [instruction and stack calculations](ARITHMETIC.md#narrow-inputs)
+with `Widths.protect_length` and `Widths.protect_stack`.
+
 For a word literal, read [`Op.roundtrip`](../lean/Shikaku/Wire.lean).
 Encoding 255 takes two bytes, but 256 takes ten. In either case,
 decoding the instruction followed by any suffix is equivalent to
@@ -123,6 +141,9 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
   Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
+  Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
+  Shikaku.Widths.entry_iff Shikaku.Widths.erase_correct Shikaku.Widths.protect_length \
+  Shikaku.Widths.protect_stack Shikaku.Widths.quota_decision \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
   Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
   Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \

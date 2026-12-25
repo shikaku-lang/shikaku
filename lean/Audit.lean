@@ -31,6 +31,14 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Quota.decision
 #check Shikaku.Quota.finite_decision
 #check Shikaku.Quota.window_eq_sum
+#check Shikaku.Widths.guard_iff
+#check Shikaku.Widths.guard_value
+#check Shikaku.Widths.protect_iff
+#check Shikaku.Widths.protect_length
+#check Shikaku.Widths.protect_stack
+#check Shikaku.Widths.erase_correct
+#check Shikaku.Widths.entry_iff
+#check Shikaku.Widths.quota_decision
 #check Shikaku.Op.roundtrip
 #check Shikaku.decoded_size
 #check Shikaku.bytecode_correct
@@ -79,6 +87,14 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Quota.decision
 #print axioms Shikaku.Quota.finite_decision
 #print axioms Shikaku.Quota.window_eq_sum
+#print axioms Shikaku.Widths.guard_iff
+#print axioms Shikaku.Widths.guard_value
+#print axioms Shikaku.Widths.protect_iff
+#print axioms Shikaku.Widths.protect_length
+#print axioms Shikaku.Widths.protect_stack
+#print axioms Shikaku.Widths.erase_correct
+#print axioms Shikaku.Widths.entry_iff
+#print axioms Shikaku.Widths.quota_decision
 #print axioms Shikaku.Op.roundtrip
 #print axioms Shikaku.decoded_size
 #print axioms Shikaku.bytecode_correct

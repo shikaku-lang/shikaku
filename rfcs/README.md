@@ -8,7 +8,7 @@ what you can run today.
 
 | RFC | Question | Status |
 | --- | --- | --- |
-| [0001](0001-unsigned-integers.md) | What does an unsigned integer's width mean? | Proposed |
+| [0001](0001-unsigned-integers.md) | What does an unsigned integer's width mean? | Accepted |
 
 ## When to write one
 

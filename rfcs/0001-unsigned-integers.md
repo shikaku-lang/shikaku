@@ -2,9 +2,9 @@
 
 - Feature name: `unsigned_integer_widths`
 - Start date: 2026-12-24
-- Status: Proposed
-- RFC PR: Pending
-- Tracking issue: Pending acceptance
+- Status: Accepted
+- RFC PR: [#29](https://github.com/shikaku-lang/shikaku/pull/29)
+- Tracking issue: [#30](https://github.com/shikaku-lang/shikaku/issues/30)
 
 ## Summary
 
@@ -12,9 +12,9 @@ Add `u<N>` for an unsigned integer whose value fits in `N` bits, from
 1 through 64. A width constrains a **value**. It does not choose the
 precision of a computation, the size of a VM slot, or a wire encoding.
 
-Here is the [quota policy](../examples/quota.shk) for a device that
-reports two four-bit counters and a five-bit limit. All examples of
-new syntax in this RFC are proposals, not runnable policies.
+Here is the [narrow quota policy](../examples/narrow.shk) for a device
+that reports two four-bit counters and a five-bit limit. See the
+[grammar](../docs/GRAMMAR.md) for the implemented language.
 
 ```rust
 struct Quota {
@@ -40,8 +40,9 @@ the field's range. It must never become zero.
 
 ## Motivation
 
-Today all three fields are `u64`. The host knows the counters came
-from four-bit fields, but that fact disappears at the policy boundary.
+In the [original quota](../examples/quota.shk), all three fields
+are `u64`. The host knows the counters came from four-bit fields,
+but that fact disappears at the policy boundary.
 One author might check each field, another might mask away high bits,
 and a third might assume that the decoder already did the work.
 
@@ -106,9 +107,9 @@ require h.fragment_offset;       // A number is not a condition.
 
 ### Reuse a rule across widths
 
-A single rule can compare two samples of the same counter. The caller
-chooses a width through its record types. No width argument crosses
-the host boundary.
+A [single rule](../examples/counter.shk) can compare two samples of
+the same counter. The caller chooses a width through its record types.
+No width argument crosses the host boundary.
 
 ```rust
 struct Sample<const N: nat> { count: u<N> }
@@ -393,6 +394,11 @@ also add a second kind of argument to the compiler.
   even where bitvector addition would wrap.
 
 ## Unresolved questions
+
+The following questions arose during review. The [v0.2 compiler](../docs/GRAMMAR.md#named-policies)
+uses denial for out-of-range raw words, permits comparisons across
+plain unsigned widths, and supports both concrete and parameterized
+widths. A release decision is separate.
 
 - Should an out-of-range raw word deny, as proposed, or should a typed
   admission API be a prerequisite? Which callers need that distinction?

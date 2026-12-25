@@ -81,9 +81,9 @@ Even the wrapped answer `MAX` fails: `MAX + 11` is greater than 10.
 To check a credit, write `t.before + t.amount == t.after`. Neither
 predicate determines who may move the money.
 
-The [grammar](GRAMMAR.md#bytecode) allows exactly one sum, on either
-side of `==`, `!=`, `<`, or `<=`. Each input is a plain `u64` field,
-a plain `u64` payload in scope, or a decimal literal from 0 through
+The [grammar](GRAMMAR.md#named-policies) allows exactly one sum, on either
+side of `==`, `!=`, `<`, or `<=`. Each input is a plain unsigned field,
+a plain unsigned payload in scope, or a decimal literal from 0 through
 18446744073709551615. The compiler rejects larger literals. A literal
 above 255 costs eight extra bytes but still takes one instruction.
 A nominal word could stand for a time or an object ID. It does not
@@ -138,6 +138,68 @@ that the two encodings return the same decision at their respective
 budgets. Update readers before shipping new bytecode: v0.1 rejects
 opcodes 13 through 15.
 
+## Narrow inputs
+
+A device can report two four-bit counters and a five-bit limit.
+The [narrow quota](../examples/narrow.shk) changes just the field
+types of the [original quota](../examples/quota.shk):
+
+```rust
+struct Quota {
+    used: u<4>,
+    request: u<4>,
+    limit: u<5>,
+}
+
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+```
+
+Each counter holds 0 through `2^4 - 1 = 15` bytes. The sum may
+reach 30, and `q.limit` can hold up to `2^5 - 1 = 31`. The comparison
+still uses the mathematical sum. There is no four-bit intermediate.
+Try these commands from `lean/`:
+
+```sh
+lake env lean --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../narrow.shkc --words 15,1,16 --budget 16
+cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- ../narrow.shkc --words 16,0,16 --budget 16
+```
+
+Both sums equal the limit. Only the first request passes. In the
+second, the host has put 16 into `word:0`, outside the declared range.
+With complete tables and enough budget, this gives `false`. An absent
+slot gives `MissingInput` instead. A host that needs to distinguish
+malformed data from policy denial must check the format before calling
+the VM.
+
+The first four instructions are exactly the [quota body](#check-the-cost).
+Then, for each narrow slot in ascending order, keep the accumulated
+answer on the stack and check the full host word against its maximum.
+Here is the first check in hex:
+
+| Bytes | Action | Live values afterward |
+| --- | --- | ---: |
+| `02 00` | Load `used` from `word:0` | 2 |
+| `04 0f` | Push 15 | 3 |
+| `0b 00` | Test `used <= 15` | 2 |
+| `06 00` | Conjoin with the previous answer | 1 |
+
+Repeat for `request <= 15` and `limit <= 31`. Each check ends
+with one answer, so the peak stays at three values. In total the
+program costs `4 + 3 * 4 = 16` instructions and occupies
+`4 + 2 * 16 = 36` bytes including the header. At nine bits the
+maximum first exceeds 255, so a check uses eight more bytes for
+the [wide literal](GRAMMAR.md#bytecode). At 64 bits every host
+word fits and there is no check.
+
+These checks belong to the entry, outside every call, alternative,
+and negation. A helper that returns false on bad input could otherwise
+turn a bad input into permission when the policy negates the call.
+The checks constrain the final answer. Because the VM evaluates the
+body too, they cannot make a partial operation safe.
+
 ## When the program needs a number
 
 A quota check and a balance update have different proof obligations.
@@ -168,9 +230,9 @@ require q.request <= q.limit - q.used;
 ```
 
 The VM evaluates both requirements, both sides of an alternative, and
-every [match arm](ENUMS.md), including loads in inactive arms. An
-unused field needs no load. A failed requirement does not stop
-execution. A compiler may instead prove the
+every [match arm](ENUMS.md), including loads in inactive arms. Even
+an unused narrow field gets a range check. A failed requirement does
+not stop execution. A compiler may instead prove the
 **whole conjunction** equivalent to the total quota check above. It
 cannot replace the second comparison in isolation using a fact that
 holds only if the first succeeded.
@@ -201,8 +263,8 @@ A timeout is not evidence that a policy must deny, or that it is safe.
 ## Byte lengths
 
 Suppose a credential has a fixed 32-byte tag and a variable payload.
-This **proposed** declaration uses a natural number parameter for a
-length known when the entry is specialized:
+This **proposed** array syntax would use a [constant parameter](GENERICS.md#constant-parameters)
+for a length known when the entry is specialized:
 
 ```rust
 struct Credential<const N: nat> {
@@ -336,9 +398,15 @@ meet their contracts for results, termination, and resource use.
    independent `u128` sum on 2,744 triples. The [Kani harness](AUDIT.md#check-the-generated-rust)
    checks all three fixed VM comparisons and the generated Rust quota
    function for every triple.
+4. For the [narrow quota](#narrow-inputs), the [Rust tests](../rust/tests/narrow.rs)
+   and [Wasm driver](WASM.md#check-the-binaries) cover all
+   `16 * 16 * 32 = 8,192` valid triples. Add the first invalid value
+   and `u64::MAX` for each field and there are `18 * 18 * 34 = 11,016`
+   cases. The [oracle](../rust/tests/fixtures/narrow_cases.rs) checks
+   the ranges and the sum independently of the compiler.
 
-**Future work.** Start with concrete byte lengths and restricted constant
-parameters. Prove the slice relation using actual lengths. Require a
+**Future work.** Apply constant parameters to byte lengths and
+prove the slice relation using actual lengths. Require a
 workspace proof and an independently checkable cost rule before admitting
 byte operations. Defer reusable word results until their safety conditions
 survive lowering.

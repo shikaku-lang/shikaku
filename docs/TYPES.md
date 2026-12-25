@@ -81,26 +81,62 @@ Several different source types can erase to one sort.
 | Field or payload type | Core sort | Host value in Rust | Lean model |
 | --- | --- | --- | --- |
 | `bool` | `flag` | `bool` | `Bool` |
-| `u64` or `struct T(u64);` | `word` | `u64` | `Nat` |
+| `u<N>` or a named wrapper such as `struct T(u<4>);` | `word` | `u64` | `Nat` in the core |
 | `id` or `struct T(id);` | `ident` (table `id`) | `[u8; 16]` | A list of exactly 16 bytes |
 
 `JobId` and `WindowId` are distinct types, not aliases of `id`.
-Neither converts implicitly to `id`. A named scalar wraps only `u64` or
-`id`, never another wrapper. It has no constructor at runtime and does
-not validate the origin or contents of the supplied bytes.
+Neither converts implicitly to `id`. A named scalar wraps only a plain
+unsigned integer or `id`, never another wrapper. It has no constructor
+at runtime. Its name says nothing about the origin of the value.
 
 A record is a named product. Its fields may be scalars, other records,
 or type parameters. Once all arguments are supplied, the leaves are
 scalars. An enum is a named sum of variants, each carrying either no
 data or one scalar. Enums can be whole predicate parameters, but cannot
 appear in fields or type arguments. Distinct declarations or different
-type arguments give distinct types even when their layouts agree.
-There are no implicit casts or user-defined subtyping rules.
+generic arguments give distinct types even when their layouts agree.
+There are no casts or user-defined subtyping rules.
 
 The Lean model uses natural numbers to state word properties without
 overflow. Every host word embeds in this model. In particular, the upper
 bound of `within` is a mathematical sum. See the [arithmetic argument](DESIGN.md#from-an-expression-to-bytes)
 for why the host can use a guarded subtraction instead.
+
+### Widths and aliases
+
+In the [narrow quota](../examples/narrow.shk), two four-bit counters
+share the same unit as a five-bit limit:
+
+```rust
+struct Quota {
+    used: u<4>,
+    request: u<4>,
+    limit: u<5>,
+}
+```
+
+The width in `u<N>` is a count of bits, from 1 through 64. The
+`2^N` possible values start at zero, so the maximum is `2^N - 1`.
+The [Lean model](../lean/Shikaku/Widths.lean) uses `Fin (2 ^ N)`
+to express that bound. `u8`, `u16`, `u32`, and `u64` name exactly
+`u<8>`, `u<16>`, `u<32>`, and `u<64>`. Other widths use angle brackets:
+write `u<13>`, not `u13`. Rename any declaration, generic parameter,
+or arm binder previously named `u`, `u8`, `u16`, or `u32`.
+Fields can keep those names.
+
+A host still supplies the full `u64` values. The compiler emits a
+[range check](ARITHMETIC.md#narrow-inputs) for each narrow slot.
+Putting 16 in `q.used` denies even if the mathematical sum fits
+the limit. A decoder that discards the high bit would turn 16 into
+zero before the check. Reject malformed documents before binding
+facts, and never truncate an input to make it fit.
+
+Two plain integers of different widths can be compared directly.
+Every four-bit value is also a five-bit value, so comparing `q.used`
+with `q.limit` loses no information. This rule does not make the
+types equal. A nominal declaration such as `struct Tick(u<4>);`
+still requires another `Tick` or a fitting literal for a comparison.
+Even `u<1>` is an integer: it cannot replace a flag.
 
 ## How the frontend checks a predicate
 
@@ -133,16 +169,16 @@ The letters `a` and `b` in a call stand for whole parameters.
 | `p(a, b)` | Arity and each positional record or enum type match | Expand the body in a fresh scope |
 | `match a { ... }` | Every variant of the enum has exactly one Boolean arm | Combine the arms using selector tests |
 | `!x`, `!p(a, b)`, or `!match a { ... }` | Boolean operand, predicate call, or complete match | Negate that subtree |
-| `x == y`, `x != y` | Same source type, represented by words or identifiers | Equality, optionally followed by negation |
-| `x < y`, `x <= y` | Same source type, represented by words | Unsigned comparison |
-| `x <= y < z` | All three have the same word type | Conjoin the two comparisons, loading `y` twice |
-| `x + y <= z`, `z < x + y`, and other [sum comparisons](GRAMMAR.md#inputs-and-evaluation) | Every term has type `u64`; any may be a word literal | Compare the exact sum with `z`, optionally negating the result |
-| `contains_bits(x, y)`, `intersects_bits(x, y)` | Both terms have type `u64`; either may be a word literal | Test containment or overlap, optionally followed by `!` negation |
+| `x == y`, `x != y` | Two plain integers, two words of the same nominal type, or two identifiers of the same type | Equality, optionally followed by negation |
+| `x < y`, `x <= y` | Two plain integers or two words of the same nominal type | Unsigned comparison |
+| `x <= y < z` | Both order comparisons are legal | Conjoin the two comparisons, loading `y` twice |
+| `x + y <= z`, `z < x + y`, and other [sum comparisons](GRAMMAR.md#inputs-and-evaluation) | Plain integers of any widths; any term may be a word literal | Compare the exact sum with `z`, optionally negating the result |
+| `contains_bits(x, y)`, `intersects_bits(x, y)` | Plain integers of equal width; a literal must fit its partner | Test containment or overlap, optionally followed by `!` negation |
 | `within(x, y, z)` | Same word type for `x` and `z`; any word type for `y` | Test `x <= z < x + y` |
 
-Here "word type" includes every nominal wrapper of `u64`. There is no
-special clock theory. Comparing a `Tick` to a `Timestamp` fails, but
-two `Principal` values can be ordered if both wrap `u64`. Even a
+Here "word type" includes every plain integer and its nominal wrappers.
+Comparing a `Tick` to a `Timestamp` fails, but two `Principal` values
+can be ordered if both wrap `u64`. Even a
 `Principal` could be used as the width in `within`. The host and policy
 author still have to agree on units. A future unit system would need
 more than the names of the wrappers.
@@ -150,13 +186,15 @@ more than the names of the wrappers.
 Alternatives in `require r.clear || r.enrolled;` must each be Boolean.
 Every alternative is evaluated. Use multiple requirements for conjunction.
 
-In `require 0 < r.start;` the literal has the word type of `r.start`.
-A binary comparison can take one literal on either side. A literal width in
-`within(r.start, 61, r.now)` uses the units of the endpoints. These
-decimal constants range from 0 through 18446744073709551615 and take
-no host slots. The parser rejects out-of-range values before converting
-to `UInt64`. Both `255` and `256` have the same type and cost one
-instruction, although the latter takes [eight more bytes](GRAMMAR.md#bytecode).
+In `require 0 < r.start;` the literal must fit the word type of `r.start`.
+A binary comparison can take one literal on either side. The narrow
+quota would reject `require q.used < 16;` because 16 cannot inhabit
+`u<4>`. A literal duration in `within(r.start, 61, r.now)` uses
+the units of the endpoints but has its own `u64` range.
+Decimal constants can be at most 18446744073709551615 and take
+no host slots. The parser rejects larger values before converting
+to `UInt64`. Both `255` and `256` cost one instruction, although the
+latter takes [eight more bytes](GRAMMAR.md#bytecode).
 Slot indices still fit in one byte.
 
 Try replacing the requirement in the [quota policy](../examples/quota.shk)
@@ -174,14 +212,15 @@ fields to a nominal `Principal` and only the second test type checks:
 ordering two principals does not imply that adding one to a principal
 makes sense.
 
-A sum comparison fixes all three terms to plain `u64` before erasure.
-Unlike an ordinary binary comparison, it needs no field to determine
-the type of a literal: even `1 + 2 == 3` is well typed. A payload binder
-of type `u64` can supply any term inside its own arm. Neither a nominal
-payload nor an arbitrary type parameter satisfies that requirement.
+A sum comparison accepts plain integers of different widths. It
+has no result width to constrain its literals: `q.used + 1 <= 16`
+is legal even for the four-bit counter. Even `1 + 2 == 3` is well
+typed. A plain unsigned payload binder can supply any term inside its
+own arm. Neither a nominal payload nor an arbitrary type parameter
+satisfies that requirement.
 
-The [upload policy](../examples/upload.shk) applies the same restriction
-to bit tests:
+Bit tests also exclude nominal words. The [upload policy](../examples/upload.shk)
+checks two permission sets:
 
 ```rust
 require contains_bits(r.granted, r.requested);
@@ -195,6 +234,10 @@ bits of either word. With a grant of 7 and a request of 5, containment
 holds, but the veto applies because bit 2 is set. Changing the grant's
 type to `Principal` would fail before lowering even if it used the same
 word slot. A bit test cannot return a word to another test.
+
+Changing both fields to `u<3>` makes the second test ill typed:
+the mask 12 needs four bits. Accepting only its low bits would silently
+change the policy. Two word literals in a bit test use `u64`.
 
 The [core grammar](GRAMMAR.md#core-expressions) also permits Boolean
 literals and word literals in arbitrary word positions. It has no nominal
@@ -256,6 +299,8 @@ operators cost 10 instructions. With enough budget and complete inputs,
 proves that the emitted match keeps its result when the selected case and
 its answer stay fixed. With missing inputs, the Rust VM can return an
 error. [The enum guide](ENUMS.md) works through the distinction.
+If an inactive payload has a narrow integer type, its slot must
+also pass the entry's range check. Use public zero padding.
 
 ## Calls, layout, and erasure
 
@@ -264,6 +309,10 @@ each variant payload. A slot is a table and an index from 0 through 255.
 The tables are disjoint, so `word:0` and `id:0` can coexist. The job example binds
 `id:2` even though no instruction reads it. The resulting Rust program
 requires only the first two identifiers.
+
+An unused narrow field differs from an unused ID. Its range check
+loads the slot even if the body never refers to it. Expanding several
+calls that use the same entry field still requires just one check.
 
 In the full status policy, the call `matches(grant, request, facts)`
 binds the helper's `g`, `q`, and `t` to those arguments, respectively.
@@ -300,8 +349,9 @@ A Lean term using `Expr.lt` cannot take an `Expr .ident` as its second
 operand. A sum comparison returns an `Expr .flag`, so it cannot supply
 a word to another comparison. The two identifiers in `Expr.eqId`, however,
 have lost their source names. This is where the named frontend's job ends. Lean uses
-dependent types to represent this invariant; Shikaku policies do not
-themselves have dependent types.
+dependent types to represent this invariant. In Shikaku, a width may
+depend on a compile-time constant, never on an arbitrary expression or
+a fact read at runtime.
 
 A future Rust frontend could use three expression enums. The Boolean
 enum's `LessThan` variant would take two word expressions, and its
@@ -409,10 +459,11 @@ abstraction, function-valued fields, or partial application.
 | --- | --- |
 | Declare and apply `Lease<T>` | A fixed-arity type constructor. No general type-level functions are needed. |
 | Check `expires_no_later<T>` for every `T` | Terms abstract over types, the direction of System F. Rank-1 signatures are a restriction. |
+| Declare `Sample<const N: nat>` with a field of type `u<N>` | A type can depend on a [restricted natural index](GENERICS.md#constant-parameters). |
 | Abstract over a constructor `F` and form `F<T>` | Higher-kinded abstraction, going beyond parameters of kind `Type`. |
 | Let a type depend on an arbitrary term in scope | The dependent-type direction. The current Lean implementation uses it; the policy language does not. |
 
-Shikaku implements the first two choices. They do not require
+Shikaku implements the first three choices. They do not require
 passing a predicate as a value or enumerating types at runtime. They
 also say nothing about whether an argument is supplied or produced.
 That is a separate question for [modes](MODES.md). For examples of

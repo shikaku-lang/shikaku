@@ -92,6 +92,21 @@ The opposite question, whether the request would exceed the limit, is
 `q.limit < q.used + q.request`. Both comparisons have a Boolean answer
 even when the exact sum needs 65 bits.
 
+The [narrow quota](../examples/narrow.shk) uses the same predicate with
+smaller input ranges:
+
+```rust
+struct Quota {
+    used: u<4>,
+    request: u<4>,
+    limit: u<5>,
+}
+```
+
+Each counter can hold 15. Their sum can reach 30, so the five-bit limit
+can cover every possible request. The [range checks](ARITHMETIC.md#narrow-inputs)
+are part of the decision even if the predicate is negated.
+
 The [upload policy](../examples/upload.shk) checks that a request
 uses at least one bit, uses only granted bits, excludes two specific
 bits, and fits a size limit:
@@ -111,11 +126,13 @@ host supplies only the actual byte count.
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
 record      = "struct", name, [ typeParams ], "{", namedList, "}" ;
-scalar      = "struct", name, "(", ("u64" | "id"), ")", ";" ;
+scalar      = "struct", name, "(", typeExpr, ")", ";" ;
 enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
-variant     = name, [ "(", name, ")" ] ;
-typeParams  = "<", name, { ",", name }, [ "," ], ">" ;
-typeExpr    = name, [ "<", typeExpr, { ",", typeExpr }, [ "," ], ">" ] ;
+variant     = name, [ "(", typeExpr, ")" ] ;
+typeParams  = "<", typeParam, { ",", typeParam }, [ "," ], ">" ;
+typeParam   = name | "const", name, ":", "nat" ;
+typeExpr    = name, [ "<", argument, { ",", argument }, [ "," ], ">" ] ;
+argument    = typeExpr | literal ;
 namedList   = named, { ",", named }, [ "," ] ;
 named       = name, ":", typeExpr ;
 predicate   = "predicate", name, [ typeParams ], "(", namedList, ")", "{",
@@ -152,6 +169,9 @@ introduces a match. A field `enum.match` and a call `match(r)` remain
 valid. The names `contains_bits` and `intersects_bits` denote bit tests
 when an argument is a field, a decimal literal, or a local payload
 binder. A call with only whole parameters still names a user predicate.
+Recognize `const` and `nat` contextually in a constant parameter
+declaration. The enclosing declaration determines whether an argument
+name denotes a type or a natural number.
 Punctuation separates tokens. Both characters of a two-character
 operator, including `::` and `=>`, must be adjacent. In a type expression,
 `>>` closes two nested applications. In a requirement, `<` still means
@@ -163,31 +183,41 @@ strict ordering. The decimal rules for `byte` and `literal` are
   unique in a record, as are parameter names in a predicate.
 - Fields may contain scalars, records, or type parameters. Record declarations
   cannot depend on themselves, even indirectly or with changed type arguments.
-  Scalars are `bool`, `u64`, `id`, and named wrappers. A declaration like
-  `struct JobId(id);` gives the representation a distinct type.
-  Equality and inequality require two words or two identifiers of the
-  same nominal type. Ordering requires words of the same type.
+  Scalars are `bool`, unsigned integers, `id`, and named wrappers.
+  A declaration like `struct JobId(id);` gives the representation a
+  distinct type. A wrapper's representation must be `id` or a plain
+  unsigned integer with a concrete width.
+- `u<N>` holds the integers from 0 through `2^N - 1`. A width is a
+  decimal literal from 1 through 64 or a [constant parameter](#generic-declarations).
+  The built-ins `u8`, `u16`, `u32`, and `u64` are aliases for `u<8>`,
+  `u<16>`, `u<32>`, and `u<64>`. Only these four abbreviations exist.
+  Neither `u<1>` nor any other integer is a Boolean.
+- Compare two plain unsigned integers of any widths by value. Named
+  words require the same wrapper, even when the widths match.
+  Identifiers of the same type support only `==` and `!=`.
 - An operand is a path to a scalar field or a scalar bound by the current arm.
   Used alone or with `!`, the operand must be Boolean. The chain
-  `a <= b < c` means `(a <= b) and (b < c)`. All three operands have
-  the same word type.
+  `a <= b < c` means `(a <= b) and (b < c)`. Both comparisons must
+  be legal.
   In `within(start, width, now)`, the endpoints must have the same word
   type. The width may be any word type. The host must supply the
   correct units; the compiler does not infer units from type names.
 - A binary comparison may use a decimal word literal on either side
-  of a word operand. A window width may also be a word literal. Neither
-  needs a host slot. Window endpoints and all operands of a chain
-  remain paths.
+  of a word operand. The literal must fit that operand's width,
+  including the representation of a named word. A window duration
+  may be any word literal. Neither needs a host slot. Window endpoints
+  and all operands of a chain remain paths.
 - A sum comparison has exactly one `+`, on either side of `==`, `!=`,
-  `<`, or `<=`. Each of the three terms can be a plain `u64` field
-  (including a nested field), a plain `u64` payload bound in the current
-  arm, or a decimal word literal. Even three literals are legal here. Nominal
+  `<`, or `<=`. Each term can be a plain unsigned field, a plain
+  unsigned payload bound in the current arm, or a decimal word literal.
+  Widths may differ. Even three `u64` literals are legal here. Nominal
   words are excluded. A sum cannot stand alone, appear in a chain, or
   supply another sum or a window argument. The complete comparison can
   appear in a requirement, alternative, or match arm. To apply `!`, put
   the comparison in a predicate and negate the call.
-- A bit test takes exactly two terms, with the same plain `u64` rule as
-  a sum comparison. Its Boolean result can be negated directly with `!`.
+- A bit test takes two plain unsigned terms of equal width. A single
+  literal must fit its partner; two literals use `u64`. Its Boolean
+  result can be negated directly with `!`.
 - A requirement such as `require a.ok || !b.ok || check(c);` succeeds
   if any alternative holds. Each `!` binds only to its flag, call, or bit test.
   Group alternatives to the right and evaluate every branch in source
@@ -201,6 +231,11 @@ strict ordering. The decimal rules for `byte` and `literal` are
   the entry. Use distinct slots within each table: `flag` for Booleans, `word` for
   unsigned words, and `id` for identifiers. Bindings are explicit even
   for unused inputs; only loads affect the VM's input requirements.
+  Every word narrower than 64 bits gets a load and an upper-bound
+  check, including unused fields and inactive payloads. After all
+  selector checks, conjoin these checks with the result in ascending
+  word-slot order. With complete tables and enough budget, a word
+  outside its range denies. A missing loaded slot remains an evaluation error.
 - A nonempty block means all its requirements must hold. For three
   requirements the tree is `(and a (and b c))`. A call expands to one
   subtree. Declaration order does not affect the result; changing
@@ -222,31 +257,54 @@ second argument must agree. Replacing only `y`'s type with
 `Lease<WindowId>` is an error even though both ID types use the same
 table. Another call may infer a different type independently.
 
-- Only records and predicates can declare type parameters. Names in
+In the [counter policy](../examples/counter.shk), the same rule fixes
+a number instead of a type:
+
+```rust
+struct Sample<const N: nat> { count: u<N> }
+
+predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
+    require before.count < after.count;
+}
+```
+
+Calling `advanced` with two `Sample<8>` records fixes `N` to 8. A
+`Sample<16>` in the second position conflicts with that choice.
+
+- Only records and predicates can declare generic parameters. Names in
   one list must be distinct and cannot shadow built-in types or top-level
   declarations. Value parameters and arm binders cannot shadow the
-  predicate's type parameters. A type parameter stands for one complete type, never a
-  constructor. Type arguments may be scalars, records, or enclosing
+  predicate's generic parameters. A type parameter stands for one complete
+  type, never a constructor. Type arguments may be scalars, records, or enclosing
   type parameters. Enums remain whole predicate parameters only.
-- Apply each record to exactly its declared number of type arguments.
+- The argument for `const N: nat` must be a decimal word literal or the name
+  of an enclosing constant parameter. No expressions or runtime facts
+  are allowed. Using `N` in `u<N>` requires 1 through 64 bits. This
+  obligation follows the parameter through other declarations, even
+  for unused fields. Other constant arguments need only fit a word.
+- Apply each record to exactly its declared number and kinds of arguments.
   Equality requires the same declaration and equal arguments in order,
   even when a parameter does not occur in any field. For arity zero,
   omit the brackets. There are no defaults or partial applications.
 - Predicate value parameters must have a known outer record or enum
   type. The entry predicate cannot be generic. At each call, infer
-  every callee type parameter from the positional arguments, keeping
-  the caller's parameters fixed. Explicit type arguments at calls
+  every generic parameter of the callee from the positional arguments, keeping
+  the caller's parameters fixed. Explicit generic arguments at calls
   are not allowed.
 - A generic body must work for every permitted substitution. In
   `expires_no_later`, both deadlines have type `Timestamp`, but
   comparing `a.resource == b.resource` would be an error: nothing
-  guarantees that an arbitrary `T` supports equality.
+  guarantees that an arbitrary `T` supports equality. A literal
+  compared directly with `u<N>` for an unknown width must fit even
+  at `N = 1`, so only 0 and 1 are accepted.
 - If `resource` is a record with a scalar field `id`, bind
   `x.resource.id` at the entry, not `x.resource`. A path can contain
   at most 32 field names after its root. A type expression can have
   at most 32 nodes on any path, counting the outermost name and the
-  leaf. Lists of type parameters and type arguments have at most 32
-  items each.
+  leaf. An unsigned scalar and its width count as a single leaf,
+  whether written `u64` or `u<64>`. Lists of generic parameters and
+  arguments have at most 32 items each, counting both types and
+  constants.
   The compiler also [bounds expansion](DESIGN.md#named-requirements)
   independently of the bytecode limits.
 
@@ -268,7 +326,8 @@ entry satisfied {
 ```
 
 An enum declares 1 to 256 distinct variant names. Each carries nothing
-or one scalar. Match only a whole enum parameter. Qualify every arm
+or one scalar. Use public zero padding for inactive unsigned payloads.
+Match only a whole enum parameter. Qualify every arm
 with its enum name and cover every variant exactly once.
 Supply a binder if and only if the variant carries data.
 It must differ from `_`, every parameter in scope, all top-level declaration

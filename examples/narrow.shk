@@ -1,0 +1,18 @@
+// The device reports used and requested bytes in four bits (0 through 15)
+// and a limit in five bits (0 through 31). Supply the original words.
+// With 15 bytes used, one more fits a limit of 16 but not 15.
+struct Quota {
+    used: u<4>,
+    request: u<4>,
+    limit: u<5>,
+}
+
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+
+entry fits {
+    q.used = word:0;
+    q.request = word:1;
+    q.limit = word:2;
+}

@@ -22,13 +22,14 @@ set_option autoImplicit false
 /-- Assign type arguments by position. The fallback makes substitution
 total on all names, including those outside the record's scope. -/
 def Record.assignment (record : Record) (args : List TypeExpr) : String → TypeExpr :=
-  let env := record.typeParams.zip args
+  let env := record.generics.keys.zip args
   fun k => (env.lookup k).getD (.var k)
 
 /-- Every variable in a field type must belong to the record. A
 constructor introduces no new names, even inside a nested argument. -/
 inductive TypeExpr.Scoped (params : List String) : TypeExpr → Prop where
   | var (k : String) (mem : k ∈ params) : Scoped params (.var k)
+  | num (n : Nat) : Scoped params (.num n)
   | app (key : String) (args : List TypeExpr)
       (scope : ∀ x ∈ args, Scoped params x) : Scoped params (.app key args)
 
@@ -40,6 +41,7 @@ private theorem TypeExpr.subst_congr {params : List String} {x : TypeExpr} (scop
     x.subst s = x.subst t := by
   induction scope with
   | var k mem => simp only [subst, agree k mem]
+  | num n => simp only [subst]
   | app key args scope ih =>
     simp only [subst]
     exact congrArg (TypeExpr.app key) (List.map_congr_left ih)
@@ -69,14 +71,14 @@ private theorem lookup_subst (names : List String) (args : List TypeExpr)
 specializing the record arguments first. Scope and arity exclude the
 fallback case where an unbound field variable could be captured. -/
 theorem Record.project_subst (record : Record) (args : List TypeExpr) (field : TypeExpr)
-    (s : String → TypeExpr) (arity : record.typeParams.length = args.length)
-    (scope : field.Scoped record.typeParams) :
+    (s : String → TypeExpr) (arity : record.generics.keys.length = args.length)
+    (scope : field.Scoped record.generics.keys) :
     (field.subst (record.assignment args)).subst s =
       field.subst (record.assignment (args.map (TypeExpr.subst s))) := by
   -- Composition reduces the claim to agreement of two substitutions.
   -- Lookup by position proves that agreement for each record parameter.
   rw [TypeExpr.subst_comp]
   apply TypeExpr.subst_congr scope
-  exact fun k mem => lookup_subst record.typeParams args s k arity mem
+  exact fun k mem => lookup_subst record.generics.keys args s k arity mem
 
 end Shikaku.Surface

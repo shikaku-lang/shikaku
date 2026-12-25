@@ -114,9 +114,16 @@ match `Lease<T>` even though the resource fields disappear. The
 declaration graph and visits each predicate in its own scope. It
 matches whole argument types, holding the caller's variables fixed.
 Every field used as an operand must already have a known scalar type.
-The checker then walks the entry's concrete records one field at a
-time. Only the scalar leaves need slots. Lowering checks the operators,
-nominal scalar names, and arm binders against this layout.
+Check nominal identities, widths, and literal ranges in this scope.
+Then walk the entry's concrete records one field at a time. Only the
+scalar leaves need slots. Lowering checks VM sorts and arm binders
+against this layout.
+
+The [counter policy](../examples/counter.shk) passes a natural
+constant through both a record and a predicate. At the entry,
+`Sample<8>` fixes the field type to `u<8>`. The word table does
+not change. The compiler records the slot and its bound so that
+even a field ignored by every predicate still gets one check.
 
 Two independent compiler budgets bound the work that can disappear
 before assembly. Each starts at 65,536 units, the same numerical limit
@@ -128,7 +135,9 @@ as the source byte count. These are policy limits, not time estimates:
   charge the total node count of the actual argument types. The
   [size and depth calculations](../lean/Shikaku/Surface/TypeExpr.lean)
   run before substitution. A field path has at most 32 projections,
-  and a type tree has at most 32 levels, including the root.
+  and a type tree has at most 32 levels, including the root. Count
+  each constant argument once. An unsigned scalar's only argument
+  is its width, so both `u64` and `u<64>` occupy one leaf.
 - **Call expansion.** Charge one unit per expanded call and one more
   per value argument of a generic callee, before allocating its scope.
   Calling a generic helper with 128 arguments 512 times costs at least
@@ -178,6 +187,17 @@ in selector order. It exposes the word only while checking the
 its selector test. [The enum guide](ENUMS.md) shows why the VM can
 combine these expressions with OR, and why word selectors need a
 separate range check outside any negation.
+
+The [width checks](../lean/Shikaku/Widths.lean) follow these selector
+checks. For each narrow word slot in ascending order, conjoin the
+accumulated Boolean on the left with the new bound on the right.
+This keeps the old answer live across only a load, a literal, and
+an unsigned comparison. Each conjunction returns to depth one.
+With `g > 0` checks, the [extra cost](ARITHMETIC.md#narrow-inputs)
+is `4 * g` instructions and the peak is `max(previous_peak, 3)`.
+With no narrow slots, there is no change to the emitted program.
+The VM validates this code normally. It needs no width annotations
+or trust in compiler-supplied resource estimates.
 
 ## Specializing a fixed program
 
@@ -269,10 +289,13 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Coverage accepts exactly permutations of the variant list | `Surface.checkCoverage_iff` in Lean |
 | A valid selector chooses one typed body; inactive arm answers do not affect execution | `Surface.select_correct` and `Surface.select_padding` in Lean |
 | A required out-of-range selector guard denies even a negated policy | `Surface.guardPolicy_rejects` in Lean |
+| Given a layout, successful assembly, enough budget, and complete tables, width checks preserve the decision on in-range inputs and deny an out-of-range slot | [`Widths.erase_correct` and `Widths.entry_iff`](../lean/Shikaku/Widths.lean) in Lean |
+| Width checks cost four instructions per narrow slot and need at most three live values after the body | [`Widths.protect_length` and `Widths.protect_stack`](../lean/Shikaku/Widths.lean) in Lean |
 | The 24 caveat bytes implement the case distinction with any padding | `CaveatExample.checked` in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/caveat.rs) checks against those bytes |
 | Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
 | For decoded programs, finite tables add precisely the three length checks | [`requirements_iff`, `executeFinite_eq`, and `preparation_iff`](../lean/Shikaku/Preparation.lean) in Lean |
 | The quota bytes compare the mathematical sum for every triple of machine words | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) in Lean; [Kani comparison](AUDIT.md#check-the-generated-rust) for the fixed Rust program |
+| The 36 narrow quota bytes enforce the range checks as well as the sum bound | [`Widths.quota_decision`](../lean/Shikaku/Widths.lean) in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/narrow.rs) comparisons |
 | Specializing any byte stream preserves the Lean VM result, including rejection | `specialize_correct` in Lean |
 | Specializing the status bytes recovers the typed policy and agrees with the reference | `Status.specialized` and `Status.specialized_iff` |
 | The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
