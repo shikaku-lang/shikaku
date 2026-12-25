@@ -251,6 +251,7 @@ cryptographic operations, credential issuer, or policy I/O.
 - [Language, compiler, and VM references](docs/README.md#the-current-language)
 - [Audit the proofs, rerun them in Nanoda, and try breaking one](docs/AUDIT.md)
 - [Build and test commands](AGENTS.md)
+- [Propose a language change or read the RFCs](rfcs/README.md)
 
 ## Influences
 
