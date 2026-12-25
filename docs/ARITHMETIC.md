@@ -263,8 +263,9 @@ A timeout is not evidence that a policy must deny, or that it is safe.
 ## Byte lengths
 
 Suppose a credential has a fixed 32-byte tag and a variable payload.
-This **proposed** array syntax would use a [constant parameter](GENERICS.md#constant-parameters)
-for a length known when the entry is specialized:
+The [proposed byte types](../rfcs/0000-byte-inputs.md) would use a
+[constant parameter](GENERICS.md#constant-parameters) for a length
+known when the entry is specialized:
 
 ```rust
 struct Credential<const N: nat> {
