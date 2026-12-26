@@ -22,6 +22,9 @@ its explicit window spelling with the [proved bytes](Shikaku/Quota.lean).
 `checkWords` compares the [upload policy](../examples/upload.shk) with
 its core expression and exercises both encodings of word literals.
 
+`checkBytes` runs the [RFC 0002](../rfcs/0002-byte-inputs.md) examples
+against the Lean model, independently of the parser and bytecode.
+
 What should those bytes do on a real input? Find `cert-end` in
 [status.txt](../rust/tests/fixtures/status.txt). The clock reads 500 Unix
 seconds, exactly the exclusive end of the certificate. The expected
@@ -52,6 +55,64 @@ private def reject (source : String) : IO Unit := do
 Choosing `(not ` or `(and true ` lets us stress different limits. -/
 private def nested (op : String) (count : Nat) : String :=
   String.join (List.replicate count op) ++ "true" ++ String.ofList (List.replicate count ')')
+
+open Shikaku.Bytes in
+/-- Check the fingerprint and upload examples at their boundaries.
+Admission errors must remain distinguishable from a negative decision. -/
+private def checkBytes : IO Unit := do
+  let check (actual expected : Except Shikaku.Bytes.Error Bool) : IO Unit := do
+    match actual, expected with
+    | .ok a, .ok b => if a == b then return
+    | .error a, .error b => if a == b then return
+    | _, _ => pure ()
+    throw <| IO.userError s!"fingerprint: expected {repr expected}, got {repr actual}"
+
+  -- Zero is a valid bound in both forms. Neither admits a single byte.
+  let some x := admit (.exact 0) [] | throw <| IO.userError "empty array rejected"
+  let some y := admit (.bounded 0) [] | throw <| IO.userError "empty slice rejected"
+  unless equal x y && (admit (.exact 0) [0]).isNone && (admit (.bounded 0) [0]).isNone do
+    throw <| IO.userError "incorrect zero-length contract"
+
+  -- Sharing a maximum says nothing about the actual lengths.
+  let some short := admit (.bounded 2) [1] | throw <| IO.userError "short slice rejected"
+  let some long := admit (.bounded 2) [1, 0] | throw <| IO.userError "full slice rejected"
+  if equal short long then throw <| IO.userError "slice comparison padded a prefix"
+
+  -- Equal prefixes are insufficient: only length 32 matches. Then
+  -- change exactly one octet at each position without changing length.
+  let bytes (n : Nat) := List.replicate n (0xff : UInt8)
+  let expected := some (bytes 32)
+  for n in List.range 65 do
+    check (fingerprint expected (some (bytes n)) 3 32) (.ok (n == 32))
+  for i in List.range 32 do
+    check (fingerprint expected (some ((bytes 32).set i 0)) 3 32) (.ok false)
+
+  -- Reserve 32 pairs even for an empty candidate. Check both budgets
+  -- before coverage, and coverage before inspecting any present length.
+  check (fingerprint none none 2 32) (.error .budgetExceeded)
+  check (fingerprint none none 3 31) (.error .budgetExceeded)
+  check (fingerprint expected (some []) 3 31) (.error .budgetExceeded)
+  check (fingerprint (some []) none 3 32) (.error .missingInput)
+  check (fingerprint (some (bytes 31)) expected 3 32) (.error .lengthMismatch)
+  check (fingerprint (some (bytes 33)) expected 3 32) (.error .lengthMismatch)
+  let oversized := fingerprint expected (some (bytes 65)) 3 32
+  check (oversized.map (!·)) (.error .lengthMismatch)
+  check (oversized.map (fun _ => true)) (.error .lengthMismatch)
+
+  -- A 12-byte payload ends at 12, not at its upper bound of 4,096.
+  -- Compare against a natural sum, including a sum that would wrap to zero.
+  let some payload := admit (.bounded 4096) (bytes 12)
+    | throw <| IO.userError "short upload rejected"
+  let maximum := UInt64.ofNat (2^64 - 1)
+  for (o, k) in [(10, 2), (10, 3), (12, 0), (12, 1), (13, 0), (maximum, 1)] do
+    unless payload.len == 12 && Shikaku.Bytes.fits payload o k == decide (o.toNat + k.toNat ≤ 12) do
+      throw <| IO.userError s!"wrong upload decision at offset {o}, count {k}"
+
+  -- The maximum total fits. One more pair does not, even when each
+  -- individual charge fits. This test needs no corresponding payloads.
+  let half := UInt64.ofNat (2^63)
+  unless totalCharge [maximum, 0] == some maximum && totalCharge [half, half] == none do
+    throw <| IO.userError "incorrect byte-pair budget at the word limit"
 
 /-- Exercise the [core grammar](../docs/GRAMMAR.md#core-expressions)
 and the exact points where the format limits start rejecting programs. -/
@@ -904,6 +965,7 @@ def main (args : List String) : IO Unit := do
   -- Check the policies against their pinned bytes before comparing
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
+  checkBytes
   checkQuota
   checkNarrowQuota
   checkWidths

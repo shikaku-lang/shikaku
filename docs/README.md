@@ -105,15 +105,18 @@ Start with the [RFC index](../rfcs/README.md) for language design
 decisions, including [unsigned integer widths](../rfcs/0001-unsigned-integers.md).
 The [grammar](GRAMMAR.md) describes what the compiler accepts today.
 
+[RFC 0002](../rfcs/0002-byte-inputs.md) specifies how to check the
+lengths of borrowed arrays and slices before running a policy. The
+[Lean model](../lean/Shikaku/Bytes.lean) covers byte values and their
+contracts. The [window example](ARITHMETIC.md#byte-lengths) reuses
+the quota rule to check a range against the actual length of an input.
+The compiler and VM do not yet support byte inputs.
+
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
 a service should accept, and for what purpose.
 
 The following proposals explore extensions to the language:
 
-- The [byte input RFC](../rfcs/0000-byte-inputs.md) proposes checking
-  the lengths of borrowed arrays and slices before running a policy.
-  The [window example](ARITHMETIC.md#byte-lengths) reuses the quota
-  rule to check a range against the actual length of an input.
 - [Shared data declarations](GENERICS.md) could let Proofbuf and Shikaku
   use the same types while keeping wire tags independent of VM slots.
 - [Modes](MODES.md) works through two ways to run one credential rule:

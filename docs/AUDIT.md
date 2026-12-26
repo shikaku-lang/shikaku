@@ -55,6 +55,42 @@ decoding the suffix and prepending that instruction on success.
 This also covers a suffix that fails to decode. Each literal costs
 one instruction regardless of width.
 
+## Check the byte input model
+
+Start with [RFC 0002](../rfcs/0002-byte-inputs.md). An expected
+fingerprint has exactly 32 bytes. A candidate with one extra byte
+must compare unequal. A candidate with 65 bytes exceeds the bound
+and must produce **no decision**, even under negation.
+
+Read [`Bytes.fingerprint_decision`](../lean/Shikaku/Bytes.lean)
+in both directions. A Boolean result implies the two slots exist,
+their lengths satisfy the contracts, and the caller supplied at least
+three instructions and 32 byte pairs. Conversely, those conditions
+suffice for a decision. Compare `oversized`: even a function that
+ignores its Boolean argument and returns true cannot change that
+length error into a grant when applied with `Except.map`.
+
+Follow the proof back to three separate checks:
+
+- `admit_erasure` recovers the original bytes. `View.len_eq` lets
+  `fits_iff` use the actual payload length in the upload window.
+- `equal_iff` compares complete sequences. `measured_le` bounds
+  the pairs inspected by the smaller declared maximum.
+- [`totalCharge_eq`](../lean/Shikaku/ByteCost.lean) checks the sum
+  of the reservations against natural arithmetic. Two charges of
+  `2^63` must fail validation, not give a zero cost.
+
+After `lake build`, run [`checkBytes`](../lean/Check.lean) with the
+other examples from `lean/`:
+
+```sh
+lake env lean -DwarningAsError=true --run Check.lean
+```
+
+These results concern the Lean value model and the two-slot example.
+They do not extend the three-table VM proof to byte inputs or establish
+native memory costs.
+
 ## Review the status policy
 
 In [Status.lean](../lean/Shikaku/Status.lean), `decision_iff` says, for **every**
@@ -144,6 +180,10 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
   Shikaku.Widths.entry_iff Shikaku.Widths.erase_correct Shikaku.Widths.protect_length \
   Shikaku.Widths.protect_stack Shikaku.Widths.quota_decision \
+  Shikaku.Bytes.admit_erasure Shikaku.Bytes.View.length_le Shikaku.Bytes.View.len_eq \
+  Shikaku.Bytes.fits_iff Shikaku.Bytes.equal_iff Shikaku.Bytes.measured_le \
+  Shikaku.Bytes.totalCharge_eq Shikaku.Bytes.totalCharge_none_iff \
+  Shikaku.Bytes.preparePair_iff Shikaku.Bytes.fingerprint_decision Shikaku.Bytes.oversized \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
   Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
   Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \

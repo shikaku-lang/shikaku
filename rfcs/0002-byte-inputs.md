@@ -1,10 +1,11 @@
-# RFC 0000: Byte arrays and bounded slices
+# RFC 0002: Byte arrays and bounded slices
 
 - Feature name: `bounded_byte_inputs`
 - Start date: 2026-12-24
-- Status: Proposed
-- RFC PR: [#25](https://github.com/shikaku-lang/shikaku/pull/25)
-- Tracking issue: Pending acceptance.
+- Status: Accepted
+- RFC PR: [#32](https://github.com/shikaku-lang/shikaku/pull/32)
+- Original design proposal: [#25](https://github.com/shikaku-lang/shikaku/pull/25)
+- Tracking issue: [#33](https://github.com/shikaku-lang/shikaku/issues/33)
 
 ## Summary
 
@@ -14,8 +15,9 @@ total operations on the admitted bytes: length and whole-value equality.
 
 A verifier expects a 32-byte public fingerprint. The caller supplies
 a candidate of up to 64 bytes. If the first 32 bytes match but there
-is a 33rd byte, the answer must be false. All Shikaku examples below
-use proposed syntax.
+is a 33rd byte, the answer must be false. The examples below use the
+accepted syntax. The [compiler](../docs/GRAMMAR.md) does not accept
+byte inputs yet.
 
 ```rust
 struct FingerprintCheck<const N: nat> {
@@ -42,9 +44,8 @@ Both fields could come from borrowed Rust slices. The host need not
 copy a fingerprint into an array or pad a candidate to 64 bytes. The
 distinction is what the verifier knows about the lengths.
 
-**Question for review:** Should a 65-byte candidate make `matches`
-false, or prevent the policy from running? This RFC proposes the
-latter. The difference matters as soon as someone writes `!matches(f)`.
+A 65-byte candidate prevents the policy from running. If it merely
+made `matches` false, `!matches(f)` would accept an oversized input.
 
 ## Motivation
 
@@ -71,7 +72,7 @@ and `N` a natural number fixed when the entry is specialized. A
 **refinement** restricts the values of an existing type by a predicate.
 Here the predicate concerns only the length of that same value.
 
-| Proposed type | Condition on the value | Example |
+| Type | Condition on the value | Example |
 | --- | --- | --- |
 | `[u8; N]` | `n = N` | A tag of exactly 32 bytes |
 | `[u8; 0..=N]` | `0 <= n <= N` | A payload of at most 4,096 bytes |
@@ -79,7 +80,7 @@ Here the predicate concerns only the length of that same value.
 The range is over lengths, not byte values or positions. Following
 [Rust's range notation][ranges], `0..N` excludes `N`. Reserve that
 spelling; do not silently give it an inclusive meaning. At `N = 0`,
-both proposed types admit exactly the empty string. A present empty
+both types admit exactly the empty string. A present empty
 string is different from a missing input.
 
 Assume the expected fingerprint has 32 bytes. Let the first 32 bytes
@@ -161,8 +162,8 @@ Check representability before converting counts to host indices.
 
 ### A length test is not a binding
 
-Consider a helper that expects an exact field. This proposed fragment
-is intentionally ill-typed:
+Consider a helper that expects an exact field. This fragment is
+intentionally ill-typed:
 
 ```rust
 struct Sample<T> { value: T }
@@ -201,7 +202,7 @@ bound    = literal | name ;
 
 - Treat `..=` as one token. A byte type is a record leaf or type
   argument. Its element is always `u8` (equivalently `u<8>`). This
-  proposal excludes general arrays, byte literals, indexing, byte
+  RFC excludes general arrays, byte literals, indexing, byte
   wrappers, and byte enum payloads. Reserve `[u8; 0..N]` and bare `[u8]`.
 - Reuse [RFC 0001](0001-unsigned-integers.md) and the existing
   [constant parameters](../docs/GENERICS.md#constant-parameters).
@@ -230,9 +231,9 @@ with `n1 <= N` and `n2 <= N`. Neither fact implies `n1 = n2`.
 
 Let `x` and `y` be field paths whose resolved types are either byte
 form. Their bounds need not agree. These are the only ways to inspect
-a byte value in this proposal:
+a byte value in this RFC:
 
-| Proposed expression | Type | Meaning |
+| Expression | Type | Meaning |
 | --- | --- | --- |
 | `len(x)` | `u64` | Actual length of this view in bytes |
 | `bytes_equal(x, y)` | `bool` | Equal lengths and equal bytes at every position |
@@ -472,7 +473,7 @@ that a scalar-only interface cannot express.
 
 - [Dependent ML][dml], section 2.4, contrasts reversing a list of
   length `n` with filtering it to some length `m <= n`. The two
-  proposed forms express just this distinction for byte inputs.
+  byte types express just this distinction for inputs.
 - [Flux's `dot_k` example][flux] requires `k <= N`. A shared array
   size alone cannot justify a prefix read.
 - [Low* buffers][low] connect a runtime length to a logical length.
@@ -485,19 +486,19 @@ that a scalar-only interface cannot express.
   `--complete_wrappers` alongside the prefix validator. Recognition of
   a complete document is a separate obligation from matching a prefix.
 
-## Unresolved questions
+## Design questions
 
 - Should every declared byte slot be mandatory, even when unused?
-  The proposed rule makes the contract independent of optimization.
+  Yes. The contract must be independent of optimization.
   A load-only rule would match today's unused `id` slots but could
   remove a length obligation when a compiler folds `len`.
-- Is a separate, static byte-pair allowance the right public budgeting
-  model? In particular, should a caller able to afford only 31 pairs
-  be able to run `matches` on an empty candidate?
+- Can a caller with a budget of 31 pairs run `matches` on an empty
+  candidate? No. The static bound reserves 32 pairs on every call.
+  How to expose the separate allowance in host APIs remains open.
 - Should the first implementation impose a portable maximum below
   `u64::MAX` for declared lengths? A small target can borrow short
   inputs under a large bound, but cannot necessarily represent an
-  exact array that large. The proposal keeps bounds mathematical and
+  exact array that large. This RFC keeps bounds mathematical and
   requires checked conversion of actual lengths, never truncation.
 
 ## Future possibilities

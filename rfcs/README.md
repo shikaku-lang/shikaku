@@ -2,13 +2,13 @@
 
 A request for comments (RFC) records a design decision, the examples
 that led to it, and what an implementation would have to demonstrate.
-We're trying this process with [RFC 0001](0001-unsigned-integers.md).
 The [grammar](../docs/GRAMMAR.md) and [examples](../examples/) describe
 what you can run today.
 
 | RFC | Question | Status |
 | --- | --- | --- |
 | [0001](0001-unsigned-integers.md) | What does an unsigned integer's width mean? | Accepted |
+| [0002](0002-byte-inputs.md) | When does a byte input's length prevent evaluation? | Accepted |
 
 ## When to write one
 
