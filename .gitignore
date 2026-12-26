@@ -3,4 +3,5 @@
 /tests/wasm/target/
 /tests/proofbuf/target/
 *.shkc
+*.shki
 *.wasm

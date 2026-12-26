@@ -65,17 +65,21 @@ Pick one question and follow it across that boundary.
 | Does substituting before field lookup change its type? | [`TypeExpr.subst_comp`](../lean/Shikaku/Surface/TypeExpr.lean) | [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) |
 | Does a match cover each variant exactly once? | [`checkCoverage_iff`](../lean/Shikaku/Surface/Coverage.lean) | [`lowerCases`](../lean/Shikaku/Surface.lean) |
 | Why can the VM evaluate both arms? | [`select_correct` and `select_padding`](../lean/Shikaku/Surface/Selector.lean) | [`CaveatExample.checked`](../lean/Shikaku/Caveat.lean) and [Rust inputs](../rust/tests/caveat.rs) |
-| Why do two spellings give one program? | [`parse`](../lean/Shikaku/Parser.lean#L166) and [`Expr`](../lean/Shikaku/Core.lean) | [`compileSource`](../lean/Shikaku/Frontend.lean#L28) and [file comparisons](../lean/Check.lean) |
+| Why do two spellings give one program? | [Parser](../lean/Shikaku/Parser.lean) and [`Expr`](../lean/Shikaku/Core.lean) | [Scalar compiler](../lean/Shikaku/Frontend.lean) and [file comparisons](../lean/Check.lean) |
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L92) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
 | Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |
-| Why can validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs#L152) and [VM tests](../rust/tests/vm.rs) |
-| How many inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs#L213) |
-| Where is an opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) | [`step` in Rust](../rust/src/lib.rs#L414) |
+| Why can scalar validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs) and [VM tests](../rust/tests/vm.rs) |
+| How many scalar inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs) |
+| Where is a scalar opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) | [`step` in Rust](../rust/src/lib.rs) |
+| How does a byte comparison reach the VM? | [Byte compiler](../lean/Shikaku/ByteCompile.lean) and [encoding](../lean/Shikaku/ByteWire.lean) | [Rust VM](../rust/src/bytes.rs) and [boundary tests](../rust/tests/byte_inputs.rs) |
+| When can the VM compare two views? | [Admission proof](../lean/Shikaku/ByteVM.lean) | [Comparison budget](ARITHMETIC.md#byte-lengths) and [checked sum](../lean/Shikaku/ByteCost.lean) |
+| Can a new policy use the installed bindings? | [Interface descriptor](INTERFACE.md) | [Encoder](../lean/Shikaku/Interface.lean) and [test vector](../lean/CheckInterface.lean) |
 | Can an instruction panic? | [Argument and scope](AUDIT.md#check-one-rust-instruction) | [Kani harnesses](../rust/src/proofs.rs) |
 | Can I use this VM from C? | [C interface](../rust/FFI.md) and [header](../rust/include/shikaku.h) | [Grant example](../rust/examples/grant.c) and [Rust wrapper](../rust/src/ffi.rs) |
-| Who generates Rust? | [`specialize`](../lean/Shikaku/Specialize.lean#L134) and [`render`](../lean/Shikaku/Rust.lean#L100) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
+| Which clock goes into `word:4`? | [Checked interface](../lean/Shikaku/Surface/Plan.lean) and [Rust bindings](../lean/Shikaku/Bindings.lean) | [Typed inputs](../rust/tests/fixtures/status_bindings.rs) and [packing tests](../rust/tests/status_bindings.rs) |
+| Who generates Rust from bytecode? | [`specialize`](../lean/Shikaku/Specialize.lean#L134) and [`render`](../lean/Shikaku/Rust.lean) | [Generated Rust](../rust/tests/fixtures/status.rs) and [Kani harness](../rust/tests/status.rs#L69) |
 | How does Wasm receive the same facts? | [Input lengths](../lean/Shikaku/Codegen.lean) and [module generator](../lean/Shikaku/Wasm.lean) | [Calling convention](WASM.md#calling-convention) and [Wasmi comparison](../tests/wasm/src/main.rs) |
 | Which fields may the policy see? | [`entry status`](../examples/status.shk) | [`Status.facts`](../lean/Shikaku/Status.lean#L62) and [the Rust host](../rust/examples/status.rs) |
 | Can a retry reveal a private update? | [Independent reference](../lean/Shikaku/Reference.lean) | [`Status.history_noninterference`](../lean/Shikaku/Status.lean#L222) and [axiom audit](../lean/Audit.lean) |
@@ -110,10 +114,10 @@ lengths of borrowed arrays and slices before running a policy. The
 [Lean model](../lean/Shikaku/Bytes.lean) covers byte values and their
 contracts. The [window example](ARITHMETIC.md#byte-lengths) reuses
 the quota rule to check a range against the actual length of an input.
-The [named frontend](GRAMMAR.md#named-policies) checks byte inputs.
-[Checked entries](../lean/Shikaku/Surface/Plan.lean) retain all byte
-contracts separately from the predicate. Bytecode and VM support
-remain open.
+The compiler preserves even unread [contracts](GRAMMAR.md#byte-contracts)
+in marker `02` programs. The [Rust VM](../rust/README.md#borrowed-byte-inputs)
+supports those programs. Generated Rust, Wasm, and C require scalar
+programs.
 
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
 a service should accept, and for what purpose.

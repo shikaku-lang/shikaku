@@ -124,19 +124,22 @@ the third requirement. The size limit is part of the policy, so the
 host supplies only the actual byte count.
 
 The [fingerprint](../examples/fingerprint.shk) and
-[upload window](../examples/upload-window.shk) examples use the
-[RFC 0002](../rfcs/0002-byte-inputs.md) frontend. Check the named
-source from `lean/` after `lake build`:
+[upload window](../examples/upload-window.shk) examples use
+[RFC 0002](../rfcs/0002-byte-inputs.md) byte inputs. Run these commands
+from `lean/` after `lake build`.
 
 ~~~sh
 lake env lean --run Main.lean check ../examples/fingerprint.shk
-lake env lean --run Main.lean check ../examples/upload-window.shk
+lake env lean --run Main.lean compile ../examples/fingerprint.shk .lake/fingerprint.shkc
+lake env lean --run Main.lean inspect .lake/fingerprint.shkc
+lake env lean --run Main.lean compile ../examples/upload-window.shk .lake/upload-window.shkc
+lake env lean --run Main.lean inspect .lake/upload-window.shkc
 ~~~
 
-`check` validates named declarations, calls, and bindings. It does
-not assemble a program or establish final VM costs. `compile` rejects
-any entry with byte inputs until bytecode can carry those contracts,
-including inputs the predicate never reads.
+`check` validates named declarations, calls, and bindings. Use `compile`
+to assemble the program and `inspect` to check the resulting bytes.
+Any declared byte input, even one the predicate never reads, selects
+the [format with byte contracts](#byte-contracts).
 
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
@@ -257,12 +260,12 @@ strict ordering. The decimal rules for `byte` and `literal` are
   A module has at most 32 predicates, all reachable from the single
   entry predicate, and no direct or indirect recursion.
 - Bind every byte leaf to its own `bytes:i` slot, including unused
-  leaves. This separate table has indices 0 through 255. The reference
-  evaluator checks all its declared lengths before evaluating the policy.
+  leaves. This separate table has indices 0 through 255. Check all
+  declared lengths [before the first instruction](#validation-and-budget).
 - Bind every scalar leaf, enum selector, and payload exactly once at
   the entry. Use distinct slots within each table: `flag` for Booleans, `word` for
   unsigned words, and `id` for identifiers. Bindings are explicit even
-  for unused inputs; only loads affect the VM's input requirements.
+  for unused inputs. Only loads affect the scalar table requirements.
   Every word narrower than 64 bits gets a load and an upper-bound
   check, including unused fields and inactive payloads. After all
   selector checks, conjoin these checks with the result in ascending
@@ -397,17 +400,24 @@ for the lowering and the distinction between missing and inactive inputs.
 A semicolon starts a comment through the next CR, LF, or end of file.
 Parentheses are separate tokens even without spaces. Read all other
 tokens maximally. The colon and decimal digits in a slot or literal
-must form one token. Exactly one Boolean expression must consume the file.
+must form one token. After any byte declarations, exactly one Boolean
+expression must consume the remainder of the file.
 
 ```ebnf
-policy  = flag, EOF ;
+policy  = { contract }, flag, EOF ;
+contract = "(", ("exact" | "bounded"), view, "const:", literal, ")" ;
 flag    = "true" | "false" | "flag:", byte
         | "(", "not", flag, ")"
         | "(", ("and" | "or"), flag, flag, ")"
-        | "(", ("eq.word" | "lt" | "le" | "bits.contains" | "bits.intersects"), word, word, ")"
+        | "(", ("eq.word" | "lt" | "le"), word, word, ")"
+        | "(", ("bits.contains" | "bits.intersects"), scalarWord, scalarWord, ")"
         | "(", "eq.id", id, id, ")"
-        | "(", ("within" | "sum.eq" | "sum.lt" | "sum.le"), word, word, word, ")" ;
-word    = "word:", byte | "const:", literal ;
+        | "(", "eq.bytes", view, view, ")"
+        | "(", "within", scalarWord, scalarWord, scalarWord, ")"
+        | "(", ("sum.eq" | "sum.lt" | "sum.le"), word, word, word, ")" ;
+word    = scalarWord | "(", "len", view, ")" ;
+scalarWord = "word:", byte | "const:", literal ;
+view    = "bytes:", byte ;
 id      = "id:", byte ;
 byte    = "0" | nonzero, [ digit, [ digit ] ] ;
 literal = "0" | nonzero, { digit } ;
@@ -422,6 +432,24 @@ but `word:256`, `flag:00`, `flag: 0`, `word:-1`, and
 `const:18446744073709551616` are errors. The longest core token has
 26 bytes: the six-byte `const:` prefix and 20 digits.
 
+In the [core fingerprint](../examples/fingerprint.core.shk), the
+declarations correspond to the types and bindings of the
+[named entry](../examples/fingerprint.shk).
+
+```text
+(exact bytes:0 const:32)
+(bounded bytes:1 const:64)
+(eq.bytes bytes:1 bytes:0)
+```
+
+Declare every referenced byte slot exactly once. Additional declarations
+are mandatory inputs even when unused. Only literals can supply bounds.
+The compiler sorts declarations by slot, preserving the operand order in
+the expression. Both examples above compile to [the same 32 bytes](#byte-contracts).
+The [core upload window](../examples/upload-window.core.shk) and its
+[named form](../examples/upload-window.shk) likewise agree. Both source
+grammars restrict length terms to comparisons and sums.
+
 ## Inputs and evaluation
 
 | Sort | Rust value | Permitted operations |
@@ -429,6 +457,7 @@ but `word:256`, `flag:00`, `flag: 0`, `word:-1`, and
 | `flag` | `bool` | Logical negation, conjunction, and disjunction |
 | `word` | `u64` | Unsigned equality, ordering, window membership, sum comparisons, and bit tests |
 | `id` | `[u8; 16]` | Equality of all 16 bytes |
+| `bytes` | `&[u8]` | Actual length and whole-sequence equality |
 
 Evaluate core arguments from left to right, including both sides of `and` and
 `or`. A missing fact prevents execution even if the other operand determines
@@ -455,9 +484,10 @@ then works as usual: for example, `c < a + b` is true in that case.
 | `c < a + b` | `sum.le` | Yes | 5 |
 | `c <= a + b` | `sum.lt` | Yes | 5 |
 
-Each comparison uses three loads or literals and one test. The optional
-`not` replaces the result in place. The peak is three values above the
-starting stack depth in every case.
+The counts assume scalar terms. Each length term replaces one scalar
+load with a byte load followed by `len`, adding one instruction. Both
+`len` and the optional `not` replace their operands in place. The peak
+remains three values above the starting depth.
 
 For a bit test, load `a` then `b`. Their bitwise AND, written `a & b`
 below, selects just the bits set in both words. The instruction pushes
@@ -476,9 +506,16 @@ containment and the veto in the upload policy. The separate check
 
 ## Bytecode
 
-Shikaku v0.2 bytecode begins with `53 48 4b 01` (hex). This is ASCII
-`SHK` followed by the fixed format marker `01`. The marker does not
-encode the crate version.
+Shikaku v0.2 bytecode begins with `53 48 4b` (ASCII `SHK`) and a one-byte
+format marker. The marker is independent of the crate version.
+
+| Marker (hex) | What follows | Opcodes (decimal) |
+| --- | --- | --- |
+| `01` | Scalar instructions | 0 through 15 |
+| `02` | [Byte contracts](#byte-contracts), then instructions | 0 through 18 |
+
+Reject unknown markers. An implementation that supports only `01` must
+reject an entire `02` program, even if all instructions are scalar.
 
 Each instruction starts with a one-byte opcode and a one-byte operand.
 Opcode 14 alone consumes eight additional bytes, a little-endian `u64`.
@@ -508,6 +545,9 @@ one value.
 | 14 | 0 | `const:n` | none | n from 256 to 2^64 - 1, in the next eight bytes |
 | 15 | 0 | `bits.contains` | word a, word b | All bits of b occur in a |
 | 15 | 1 | `bits.intersects` | word a, word b | At least one bit occurs in both |
+| 16 | i | `bytes:i` | none | Reference to the declared view at slot i |
+| 17 | 0 | `len` | bytes | Actual length in bytes as a word |
+| 18 | 0 | `eq.bytes` | bytes, bytes | Equal lengths and equal contents |
 
 Indices `i` range from 0 through 255. Every literal has one encoding:
 255 is `04 ff`, and 256 is `0e 00 00 01 00 00 00 00 00 00` in hex.
@@ -515,10 +555,10 @@ Reject a truncated wide instruction or one encoding a value below 256.
 Reject every unlisted opcode and operand pair, including `14 1` and
 `15 2` in decimal. No extension encoding is assigned here.
 
-In v0.3 we'll review how well the core serves real policies and decide whether to
-freeze the opcode and operand assignments, stack effects, semantics,
-and costs. That decision is separate from the bytecode container format
-and the design of opt-in extensions.
+The next release targets a **soft freeze** of opcode and operand
+assignments, stack effects, semantics, and costs. After experience with
+that release, review whether to freeze the core permanently. The bytecode
+container and opt-in extensions remain separate design decisions.
 
 Valid v0.1 bytecode keeps its meaning and instruction count.
 A v0.1 interpreter rejects opcodes 13, 14, and 15. Recompiling the [quota policy](../examples/quota.shk)
@@ -529,10 +569,49 @@ For example, `(lt word:0 word:1)` encodes as
 `53 48 4b 01 02 00 02 01 0a 00` in hex. For inputs 12 and 20 it returns
 true. Reversing the loads changes the comparison.
 
-Read the table alongside [`Op.encode` and `decodeBody`](../lean/Shikaku/Wire.lean),
+Read the scalar rows alongside [`Op.encode` and `decodeBody`](../lean/Shikaku/Wire.lean),
 then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) with
-[`step` in Rust](../rust/src/lib.rs#L414). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
+[`step` in Rust](../rust/src/lib.rs). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
 uses opcodes 2 and 12.
+
+### Byte contracts
+
+The [fingerprint](../examples/fingerprint.shk) compiles to the following
+hex bytes. The first line gives the magic, marker, and row count.
+The next two lines declare slots 0 and 1. The last line loads the
+candidate first, loads the expected fingerprint, and compares them.
+
+```text
+53 48 4b 02 02 00
+00 00 20 00 00 00 00 00 00 00
+01 01 40 00 00 00 00 00 00 00
+10 01 10 00 12 00
+```
+
+Immediately after marker `02`, read an unsigned little-endian 16-bit
+count C in 1 through 256. Zero is invalid so a program without byte
+contracts has only the original `01` encoding. Read exactly C consecutive
+10-byte rows in strictly increasing slot order.
+
+| Row offset | Size in bytes | Meaning |
+| ---: | ---: | --- |
+| 0 | 1 | Byte table slot, 0 through 255 |
+| 1 | 1 | `00` for exactly N bytes, `01` for at most N bytes |
+| 2 | 8 | N as an unsigned little-endian word |
+
+Reject truncated tables, unknown tags, duplicate or unordered slots,
+and loads of undeclared slots. Both tags are valid at N = 0. Gaps have
+no contract. The instruction stream follows the last row immediately.
+Every load of the same slot designates the same immutable view. A
+16-byte view remains distinct from an ID. At the VM level, `len` yields
+an ordinary word, so subsequent instructions check the word tag even
+where the source grammars restrict how a length can be used.
+
+Compare [the Lean representation](../lean/Shikaku/ByteWire.lean)
+with [the Rust decoder](../rust/src/bytes.rs). The table contains
+length obligations only. Names and nominal types remain part of the
+separate [policy interface](INTERFACE.md). The scalar Rust API, C API,
+Rust generator, and Wasm backend reject unsupported byte programs.
 
 ## Validation and budget
 
@@ -541,25 +620,64 @@ unknown opcode, unexpected operand, stack underflow, type mismatch, or
 stack deeper than 32 values. The only valid final stack contains one
 Boolean. There must be 1 to 1,024 instructions. Each atom and operator
 in the expanded core expression contributes one instruction, including
-a wide literal.
+a wide literal. Contract declarations contribute no instructions.
 
-For N instructions including W wide literals, the byte length is
-`4 + 2 * N + 8 * W`: four header bytes, two per instruction, and
-eight extra per wide literal. Since W cannot exceed N, a decoder can
-reject anything larger than `4 + 10 * 1024 = 10244` bytes up front.
-This is a conservative bound. A sequence of only wide literals would
-fail the stack checks. Count decoded instructions separately: a short
-file can still exceed 1,024 instructions.
+Let N count instructions, W count wide literals, and C count contracts.
+The instruction stream uses two bytes per instruction plus eight extra
+bytes per wide literal. Add the four-byte header, and for marker `02`
+add the two-byte count and ten bytes per contract. Since W cannot
+exceed N, a decoder can enforce these conservative bounds up front.
 
-The Rust API exposes the required table lengths and peak operand depth
-through `Program::requirements()`. A program that loads only `word:255`
-still needs 256 word slots. The flag and ID tables can be empty in that
-case. A required slot that is absent is an evaluation error.
+| Marker | Encoded bytes | Maximum file size in bytes |
+| --- | --- | ---: |
+| `01` | `4 + 2 * N + 8 * W` | `4 + 10 * 1024 = 10244` |
+| `02` | `6 + 10 * C + 2 * N + 8 * W` | `6 + 10 * 256 + 10 * 1024 = 12806` |
 
-A validated program of N instructions requires a budget of at least N.
-The header and validation pass are outside that budget. Before the
-first instruction, `Program::evaluate` checks the budget, then the three
-table lengths. `BudgetExceeded` takes precedence over `MissingInput`.
-Neither check reads a fact value. There are no jumps,
-partial results, resumptions, or refunds. Execution errors are distinct
-from `false` in the API. Neither authorizes a request.
+Count decoded instructions separately. A short file can still exceed
+1,024 instructions.
+
+For marker `01`, `Program::requirements()` gives the three scalar table
+lengths and peak operand depth. For example, loading only `word:255`
+requires 256 word slots and no flags or IDs. `Program::evaluate` checks
+that the instruction budget covers N before checking the table lengths,
+so `BudgetExceeded` takes precedence over `MissingInput`. Neither check
+reads any fact value. These programs cost zero byte pairs.
+
+Marker `02` uses `bytes::Program::requirements()`, which also reports
+the byte table length and the total reservation in byte pairs.
+
+During validation, keep the declared slot of each byte reference on
+the stack. For two references with maximum lengths A and B, unequal
+actual lengths decide equality without reading any content. If the
+lengths agree, their common value cannot exceed `min(A, B)`. Reserve
+that many pairs for **each** equality, even for unequal exact lengths,
+repeated comparisons, and inactive arms. Reject a total greater than
+`2^64 - 1`. A load or length query compares no pairs. Derive the total
+from the bytecode alone. Validation needs neither host data nor storage
+proportional to any declared length.
+
+| Policy | File bytes | Instructions | Peak operands | Reserved byte pairs |
+| --- | ---: | ---: | ---: | ---: |
+| [Fingerprint](../examples/fingerprint.shk) | 32 | 3 | 2 | 32 |
+| [Upload window](../examples/upload-window.shk) | 26 | 5 | 3 | 0 |
+
+Before executing any instruction under marker `02`, check the following
+conditions in order. Stop on the first error.
+
+1. The instruction budget covers N.
+2. The byte pair budget covers the entire reservation. Even an empty
+   fingerprint candidate requires a budget of 32 pairs.
+3. All four tables are long enough. For each scalar table use the
+   largest **loaded** index plus one, or zero for no loads. For the
+   byte table use the largest **declared** index plus one. Slot 255
+   requires 256 elements, even if it is an unused byte input.
+4. Every declared view meets its length contract. Distinguish a
+   present empty slice from a missing slot. Check only the declared
+   slots, leaving gaps unconstrained.
+
+Execute on that same borrowed snapshot. The header, validation, and
+admission checks are outside the instruction and byte pair budgets.
+These budgets bound logical work and give no timing guarantee. There
+are no jumps, partial results, resumptions, or refunds. A missing input
+or failed contract yields an error even under negation. Only a
+successful `true` can authorize a request.

@@ -1,4 +1,4 @@
-// Frontend example: check the complete value, including its length.
+// Check the complete value, including its length.
 struct FingerprintCheck<const N: nat> {
     expected: [u8; 32],
     candidate: [u8; 0..=N],

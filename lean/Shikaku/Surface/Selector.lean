@@ -35,7 +35,7 @@ def Selector.position (s : Selector) (f : Facts) : Nat :=
   | .ordinal index => f.words index
 
 /-- Construct a test for one position in the entry's binding order. -/
-private def testAt (s : Selector) (n : Nat) : Expr .flag :=
+def testAt (s : Selector) (n : Nat) : Expr .flag :=
   match s with
   | .bit index => if n == 0 then .flag index else .not (.flag index)
   | .ordinal index => .eqWord (.word index) (.lit n.toUInt64)

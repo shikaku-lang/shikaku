@@ -73,6 +73,35 @@ explains why the VM can check the grant's age even if its expiration
 would overflow. See [`Program::evaluate`](https://docs.rs/shikaku/latest/shikaku/struct.Program.html#method.evaluate)
 for the distinction between missing inputs and a denial.
 
+## Borrowed byte inputs
+
+The [fingerprint policy](https://github.com/shikaku-lang/shikaku/blob/main/examples/fingerprint.shk)
+uses a 32-byte public fingerprint and a candidate of at most 64 bytes.
+In this checkout, validate its marker `02` file with
+`shikaku::bytes::Program::validate`. Supply both views from one
+snapshot and set limits of three instructions and 32 byte pairs.
+
+```rust
+use shikaku::{Facts, bytes};
+
+fn matches(
+    program: &bytes::Program<'_>,
+    expected: &[u8; 32],
+    candidate: &[u8],
+) -> Result<bool, bytes::Error> {
+    program.evaluate(Facts::default(), &[expected, candidate], 3, 32)
+}
+```
+
+A 33-byte candidate returns `Ok(false)`. A 65-byte candidate returns
+`Err(bytes::Error::LengthMismatch)` before any comparison. Equality can
+stop early, so use public data. The [module example](https://github.com/shikaku-lang/shikaku/blob/main/rust/src/bytes.rs)
+includes the complete bytecode and runs without Lean.
+
+Use `bytes::MAX_PROGRAM_BYTES` for a marker `02` program buffer.
+The original `Program`, the `eval` example, and the C interface accept
+only marker `01`. Their calling conventions are unchanged.
+
 ## Calling from C
 
 Enable `ffi` for the allocation-free C interface. Add `std` for a
@@ -91,8 +120,10 @@ The Lean compiler, wire specification, and proof audit guide live in the
 cargo run --example eval -- ../grant.shkc --words 10,30,39 --budget 4
 ```
 
-For a complete example of a host that reuses the same program, see
-[the status example](https://github.com/shikaku-lang/shikaku/blob/main/rust/examples/status.rs).
+The [status example](https://github.com/shikaku-lang/shikaku/blob/main/rust/examples/status.rs)
+uses [generated Rust bindings](https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md#generate-typed-rust-bindings)
+to keep Unix seconds and monotonic ticks distinct. It accepts only the
+program that came with those bindings. Use `eval` for other scalar programs.
 The [audit guide](https://github.com/shikaku-lang/shikaku/blob/main/docs/AUDIT.md#check-the-generated-rust)
 explains the shared test cases and fixed-program Kani comparison. General
 equivalence of the Rust and Lean interpreters remains open.

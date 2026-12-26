@@ -50,11 +50,19 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Bytes.preparePair_iff
 #check Shikaku.Bytes.fingerprint_decision
 #check Shikaku.Bytes.oversized
+#check Shikaku.Bytes.rows_roundtrip
+#check Shikaku.Bytes.runLeaves_shape
+#check Shikaku.Bytes.Validated.terminates
+#check Shikaku.Bytes.Validated.admission_iff
+#check Shikaku.Bytes.assemble_valid
+#check Shikaku.Bytes.Validated.accounting
+#check Shikaku.compileProgram_scalar
 #check Shikaku.Op.roundtrip
 #check Shikaku.decoded_size
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
 #check Shikaku.Surface.conjoin_iff
+#check Shikaku.Surface.Interface.run_eq
 #check Shikaku.Surface.TypeExpr.subst_comp
 #check Shikaku.Surface.TypeExpr.substWeight_eq
 #check Shikaku.Surface.TypeExpr.substDepth_eq
@@ -117,11 +125,19 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Bytes.preparePair_iff
 #print axioms Shikaku.Bytes.fingerprint_decision
 #print axioms Shikaku.Bytes.oversized
+#print axioms Shikaku.Bytes.rows_roundtrip
+#print axioms Shikaku.Bytes.runLeaves_shape
+#print axioms Shikaku.Bytes.Validated.terminates
+#print axioms Shikaku.Bytes.Validated.admission_iff
+#print axioms Shikaku.Bytes.assemble_valid
+#print axioms Shikaku.Bytes.Validated.accounting
+#print axioms Shikaku.compileProgram_scalar
 #print axioms Shikaku.Op.roundtrip
 #print axioms Shikaku.decoded_size
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.Surface.conjoin_iff
+#print axioms Shikaku.Surface.Interface.run_eq
 #print axioms Shikaku.Surface.TypeExpr.subst_comp
 #print axioms Shikaku.Surface.TypeExpr.substWeight_eq
 #print axioms Shikaku.Surface.TypeExpr.substDepth_eq

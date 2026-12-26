@@ -38,7 +38,7 @@ def representatives : Facts where
 /-- Preserve each type and position while replacing the value. A stack
 containing one flag always becomes `[.flag false]`, even if the original
 decision was `true`. Using a `Stack` again lets us run `step` unchanged. -/
-private def erase : Stack → Stack
+def erase : Stack → Stack
   | [] => []
   | .flag _ :: s => .flag false :: erase s
   | .word _ :: s => .word 0 :: erase s
@@ -55,7 +55,7 @@ private theorem erase_twice (s : Stack) : erase (erase s) = erase s := by
 and the original stack. On the right it sees arbitrary facts `g` and
 only the stack shape. Like Rust's `Option::map`, `map erase` preserves
 `none`. Equality thus says that both fail or both produce the same shape. -/
-private theorem step_erase (f g : Facts) (op : Op) (s : Stack) :
+theorem step_erase (f g : Facts) (op : Op) (s : Stack) :
     (step f op s).map erase = (step g op (erase s)).map erase := by
   -- Split by opcode. Loads and literals succeed without inspecting s,
   -- and erasing their results forgets any difference between f and g.

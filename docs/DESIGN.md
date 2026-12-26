@@ -12,10 +12,11 @@ that further restricts the local decision.
 
 ## Scope
 
-A program is a pure predicate over three finite tables. Every result is
-a Boolean or an error. The expression tree has no recursive definitions,
-quantifiers, dynamic evaluation, or loops. Its size bounds the work.
-General first-order logic alone would not guarantee decidability.
+A program is a pure predicate over finite tables of flags, words, IDs,
+and optionally borrowed byte views. A successful call returns a Boolean.
+The expression tree has no recursive definitions, quantifiers, dynamic
+evaluation, or loops. Its size bounds the number of instructions. Byte
+equality also needs a [bound on content comparisons](ARITHMETIC.md#byte-lengths).
 
 The reference compiler is a Lean library plus a file driver. The Rust
 crate is an independently written `no_std` interpreter. A contiguous
@@ -34,20 +35,24 @@ secrets into a table exposed to a policy that can choose its own indices.
 For a worked example of the source and core types in the first step,
 see the [type system guide](TYPES.md).
 
-1. [Parser](../lean/Shikaku/Parser.lean) selects either the core grammar or
-   the [named frontend](../lean/Shikaku/Surface.lean). The named
-   frontend first builds a [checked entry](../lean/Shikaku/Surface/Plan.lean).
-   It separates mandatory byte contracts from the decision. For now,
-   only entries without byte inputs can continue to assembly. Both
-   compilation paths produce an `Expr .flag`.
+The [named frontend](../lean/Shikaku/Surface.lean) builds a [checked
+entry](../lean/Shikaku/Surface/Plan.lean) with the slot assignments,
+mandatory byte contracts, and decision. The [core parser](../lean/Shikaku/Parser.lean)
+takes explicit slots. For either syntax, [`compileProgram`](../lean/Shikaku/ByteFrontend.lean)
+selects [marker `02`](#borrowed-byte-views) whenever there is a byte
+contract, even if no instruction loads that slot.
+
+### Scalar programs
+
+1. Without byte contracts, both syntaxes produce an `Expr .flag`.
    [Core](../lean/Shikaku/Core.lean) defines the meaning of that typed tree.
 2. [Compiler](../lean/Shikaku/Compiler.lean) emits left operand, right operand,
    then operator. The continuation argument is the code that should
    follow the expression. Prepending to that list visits each node once.
 3. [Wire](../lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
-   fixed header and an opcode and operand for each instruction. A
-   wide literal also carries eight little-endian bytes. Wire defines a
-   decoder and a separate execution function for proofs.
+   four-byte header ending in `01` and an opcode and operand for each
+   instruction. A wide literal also carries eight little-endian bytes.
+   Wire defines a decoder and a separate execution function for proofs.
 4. [Rust](../rust/src/lib.rs) validates the borrowed bytes before constructing
    a `Program`. It runs the same instructions on representative values
    to check stack shape and types. This works because all v0.2 operations
@@ -102,6 +107,39 @@ Wrapping the endpoint would deny it.
 agree with the natural-number check. This establishes the arithmetic
 for a machine word independently of Rust code generation.
 
+### Borrowed byte views
+
+The [fingerprint policy](../examples/fingerprint.shk) declares an exact
+32-byte view and a candidate of at most 64 bytes. The [compiler](../lean/Shikaku/ByteCompile.lean)
+emits two loads (opcode 16) and equality (18). The [upload window](../examples/upload-window.shk)
+uses a load and length (17) to put the actual number of bytes on the
+stack. An ordinary sum comparison then checks the requested endpoint.
+
+The [encoder](../lean/Shikaku/ByteWire.lean) puts the [contract table](GRAMMAR.md#byte-contracts)
+ahead of the instructions. A validator can reject a load from a gap,
+require a view even for an unused slot, and compute the comparison
+budget from the program alone. For the fingerprint, equal lengths
+can require at most `min(32, 64) = 32` byte pairs. Unequal lengths
+require none. Reserve 32 pairs before seeing any views.
+
+The [Lean VM](../lean/Shikaku/ByteVM.lean) groups a load followed by
+length into one operation producing a word. Two loads followed by
+equality produce a flag. Every instruction leaves a result.
+An intervening scalar result would permanently cover the waiting view
+because no operation combines a view and a scalar. Lean counts the
+instructions before grouping and includes the temporary second view
+in the peak depth.
+
+The [Rust VM](../rust/src/bytes.rs) instead pushes slot indices on the
+shared stack. It borrows the contract rows during validation and the
+host's views during evaluation.
+
+Both check budgets, table coverage, and then each declared length.
+For a candidate of 65 bytes there is no decision, even under negation.
+For 33 bytes the comparison returns false. The admission proof applies
+to the Lean evaluator. Equivalence with Rust and preservation of the
+checked decision by the byte compiler remain open.
+
 ## Named requirements
 
 The [surface parser](../lean/Shikaku/Surface/Parser.lean) collects declarations
@@ -117,11 +155,11 @@ match `Lease<T>` even though the resource fields disappear. The
 [schema checker](../lean/Shikaku/Surface/Schema.lean) checks the
 declaration graph and visits each predicate in its own scope. It
 matches whole argument types, holding the caller's variables fixed.
-Every field used as an operand must already have a known scalar type.
+Every field used as an operand must have a known type in that scope.
 Check nominal identities, widths, and literal ranges in this scope.
 Then walk the entry's concrete records one field at a time. Only the
-scalar leaves need slots. Lowering checks VM sorts and arm binders
-against this layout.
+scalar fields, byte fields, and enum selectors need slots. Lowering
+checks VM sorts and arm binders against this layout.
 
 The [counter policy](../examples/counter.shk) passes a natural
 constant through both a record and a predicate. At the entry,
@@ -205,6 +243,9 @@ or trust in compiler-supplied resource estimates.
 
 ## Specializing a fixed program
 
+Specialization, Rust bindings, and Wasm currently require scalar
+programs. They reject byte contracts even when the body reads no views.
+
 From `lean/`, after `lake build`:
 
 ```sh
@@ -255,6 +296,17 @@ reader for one claimed job, after authentication. The [typed policy and
 proofs](../lean/Shikaku/Status.lean) implement its `allowed` predicate. Slot
 assignments are a host contract, not metadata in the bytecode.
 
+The [named frontend](../lean/Shikaku/Surface.lean) retains a checked
+[interface](../lean/Shikaku/Surface/Plan.lean) before erasing names.
+The [Rust emitter](../lean/Shikaku/Bindings.lean) uses the slot map
+that resolved the body, including fields the body never reads. It
+assembles the program and specializes those bytes in the same call.
+See [typed bindings](THREE-WAYS.md#generate-typed-rust-bindings).
+For independently delivered policies, the [experimental descriptor](INTERFACE.md)
+also covers byte inputs. It records the nominal interface separately
+from the program. The host computes its digest and must authenticate
+the pairing with the exact code before installing an update.
+
 | Slots in order | Meaning |
 | --- | --- |
 | `flag:0`, `flag:1` | Exchange still bound, revoked |
@@ -263,6 +315,14 @@ assignments are a host contract, not metadata in the bytecode.
 | `word:6`, `word:7`, `word:8` | Claim time, grant lifetime, current elapsed time (ticks) |
 | `id:0`, `id:1` | Requested job, granted job |
 | `id:2`, `id:3` | Sampled window, granted window |
+
+For a sparse table, the largest load index plus one determines the
+required length. For example, loading only `word:1` requires two words.
+The packer fills a gap at `word:0` with zero only after checking that
+every load has a binding. `Interface.run_eq` proves that changing the
+values at unbound positions preserves the Lean run under this condition.
+It assumes agreement at every bound slot. A wrong assignment to
+`word:1` violates that assumption.
 
 The grant, request, and table meanings stay fixed across retries. Only
 samples change. The host caches a summary at admission. Each delivery
@@ -284,8 +344,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 
 | Claim | Evidence |
 | --- | --- |
-| Every accepted typed policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
-| A successful text compilation validates and runs like the parsed tree | `compileSource_correct` in Lean |
+| Every assembled scalar policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
+| Successful `compileSource` output validates and runs like the parsed scalar tree | [`compileSource_correct`](../lean/Shikaku/Frontend.lean) in Lean |
 | A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
 | Successful inference binds every parameter and reconstructs the full argument types | [`infer_determined` and `infer_sound`](../lean/Shikaku/Surface/Infer.lean) in Lean |
 | Substitution composes, and specializing before or after projecting one well-scoped field agrees given correct arity | [`TypeExpr.subst_comp`](../lean/Shikaku/Surface/TypeExpr.lean) and [`Record.project_subst`](../lean/Shikaku/Surface/Project.lean) in Lean |
@@ -296,11 +356,20 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Given a layout, successful assembly, enough budget, and complete tables, width checks preserve the decision on in-range inputs and deny an out-of-range slot | [`Widths.erase_correct` and `Widths.entry_iff`](../lean/Shikaku/Widths.lean) in Lean |
 | Width checks cost four instructions per narrow slot and need at most three live values after the body | [`Widths.protect_length` and `Widths.protect_stack`](../lean/Shikaku/Widths.lean) in Lean |
 | The 24 caveat bytes implement the case distinction with any padding | `CaveatExample.checked` in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/caveat.rs) checks against those bytes |
-| Arbitrary bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
-| For decoded programs, finite tables add precisely the three length checks | [`requirements_iff`, `executeFinite_eq`, and `preparation_iff`](../lean/Shikaku/Preparation.lean) in Lean |
+| Scalar bytecode succeeds exactly when valid and within budget, for total facts | `validation_iff` in Lean |
+| For decoded scalar programs, finite tables add precisely the three length checks | [`requirements_iff`, `executeFinite_eq`, and `preparation_iff`](../lean/Shikaku/Preparation.lean) in Lean |
+| Decoding an encoded contract table recovers its rows and leaves the following bytes intact | [`rows_roundtrip`](../lean/Shikaku/ByteWire.lean) in Lean, given the row count |
+| Successful marker `02` assembly passes independent validation | [`Bytes.assemble_valid`](../lean/Shikaku/ByteFrontend.lean) in Lean |
+| Validated marker `02` programs have a fixed peak and return a decision exactly when budgets, coverage, and lengths suffice | [`Validated.terminates` and `Validated.admission_iff`](../lean/Shikaku/ByteVM.lean) in Lean |
+| Every decision obeys the decoded instruction count and logical byte pair reservation | [`Validated.accounting`](../lean/Shikaku/ByteVM.lean) in Lean |
+| Automatic format selection reproduces every successful scalar compilation byte for byte | [`compileProgram_scalar`](../lean/Shikaku/ByteFrontend.lean) in Lean |
+| Fingerprint and upload window have the expected bytes, costs, and boundary decisions | [Lean cases](../lean/CheckBytes.lean) and [Rust cases](../rust/tests/byte_inputs.rs) |
+| Changing an unread lease ID type or swapping the status clocks changes the interface descriptor | [Encoding examples and vector](../lean/CheckInterface.lean) |
 | The quota bytes compare the mathematical sum for every triple of machine words | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) in Lean; [Kani comparison](AUDIT.md#check-the-generated-rust) for the fixed Rust program |
 | The 36 narrow quota bytes enforce the range checks as well as the sum bound | [`Widths.quota_decision`](../lean/Shikaku/Widths.lean) in Lean; [compiler](../lean/Check.lean) and [Rust](../rust/tests/narrow.rs) comparisons |
-| Specializing any byte stream preserves the Lean VM result, including rejection | `specialize_correct` in Lean |
+| Specializing any byte stream preserves the scalar Lean VM result, including rejection | `specialize_correct` in Lean |
+| Unbound slots cannot influence a scalar run when every load has a binding | [`Surface.Interface.run_eq`](../lean/Shikaku/Surface/Plan.lean) in Lean |
+| Packing the independent status field assignment recovers every table and the typed method agrees with the raw function | [Kani harness](../rust/tests/status_bindings.rs) and [clock swap compile failure](../rust/tests/ui/status_clocks.rs) |
 | Specializing the status bytes recovers the typed policy and agrees with the reference | `Status.specialized` and `Status.specialized_iff` |
 | The 12-byte grant predicate accepts precisely the original interval | `Grant.decision_iff` |
 | The status policy emits the specified 72 bytes and costs 34 instructions | `Status.assembled` and `Status.cost` |
@@ -308,7 +377,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | The modeled host preserves reader-visible behavior across private updates | `Status.refines` and `Status.history_noninterference` |
 | The named and core status files produce the same 72 bytes | [Check.lean](../lean/Check.lean) compares both outputs with the pinned program and the CLI file |
 | Rust interprets the example like the specification | 17 shared cases, plus separate VM and boundary tests |
-| One Rust VM step preserves the stack bound and neither stepping nor finishing panics in the model | [Kani harnesses](../rust/src/proofs.rs) and [scope of the induction](AUDIT.md#check-one-rust-instruction) |
+| One scalar Rust VM step preserves the stack bound and neither stepping nor finishing panics in the model | [Kani harnesses](../rust/src/proofs.rs) and [scope of the induction](AUDIT.md#check-one-rust-instruction) |
+| Byte steps respect stack bounds, a pair charge agrees with a widened sum, and equality compares whole views up to two bytes | [Kani harnesses](../rust/src/bytes/proofs.rs) with separate stack, two-row, and short-view models |
 | Wasm's word operations agree with windows, exact sums, and bit tests | [`Wasm.within_eq`, `Wasm.sumCmp_eq`, and `Wasm.bits_eq`](../lean/Shikaku/Wasm.lean) for machine words; [execution tests](WASM.md#check-the-binaries) cover actual modules |
 | The generated Rust predicate agrees with the Rust VM on every input to the fixed status program | [Kani harness](../rust/tests/status.rs) and [instructions](AUDIT.md#check-the-generated-rust) |
 | The Rust interpreter agrees with a Rust transcription of `ShellGuard.allowed` for every input to the fixed status program | [Kani proof](https://github.com/iqlusioninc/shellguard/blob/6c7b69652bac34a7cadebbb02bb93c0b8bb111e35a64693c6b98aadfbccf7367/shellguard-server/src/login/proofs/shikaku.rs#L30) in [ShellGuard](../README.md#model-checking-rust-with-kani) |
@@ -316,11 +386,14 @@ positive dispatch example. The Rust demo makes no real dispatch.
 
 ## Next proof
 
-Prove a one-instruction simulation for the Rust interpreter first. Relate
-the initialized prefix of its stack array, in reverse order, to the Lean
-list. Relate Rust's validation counters and checked reads to the finite
-tables in `Preparation.lean`. Then lift the step result to a whole
-validated byte slice by induction on the number of instructions left.
+Prove a one-instruction simulation for the scalar Rust interpreter.
+Relate the initialized prefix of its stack array, in reverse order,
+to the Lean list. Relate Rust's validation counters and checked reads
+to the finite tables in `Preparation.lean`. For byte inputs, relate
+the two or three Rust steps for each byte operation to a single
+group in `ByteVM.lean`, including its peak and comparison charge.
+Then lift the result to a whole validated byte slice by induction
+on the number of instructions left.
 This requires semantics for the actual Rust implementation, including
 its validator and limits. A second handwritten Lean VM would still leave
 that translation to trust.

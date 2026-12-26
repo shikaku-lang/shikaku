@@ -1,4 +1,4 @@
-// Frontend example: compare the endpoint with the actual payload length.
+// Compare the endpoint with the actual payload length.
 struct Upload<const N: nat> {
     payload: [u8; 0..=N],
     offset: u64,

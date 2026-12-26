@@ -1,0 +1,4 @@
+; The entry requires both slots, even if the candidate is too short to match.
+(exact bytes:0 const:32)
+(bounded bytes:1 const:64)
+(eq.bytes bytes:1 bytes:0)

@@ -15,10 +15,18 @@ Notable changes to the `shikaku` crate follow
 - Opcode 15 checks whether a word contains all or any of the bits
   in a mask. Upgrade interpreters before deploying policies that use
   the new opcodes: v0.1 rejects those policies.
+- Use `bytes::Program` for marker `02` programs with borrowed byte
+  inputs. Opcodes 16, 17, and 18 load a view, read its length, and
+  compare whole views. Pass the byte table and a byte pair budget
+  alongside scalar facts and the instruction budget. The original
+  `Program` and C API continue to accept only marker `01`.
 
 ### Changed
 
-- Rust and C accept up to 10,244 bytes including the header
+- The `status` example now uses generated Rust inputs and checks that
+  the supplied file matches the embedded status program. Use `eval`
+  to run other scalar programs or regenerate the bindings for a new policy.
+- Rust and C accept scalar programs up to 10,244 bytes including the header
   (`MAX_PROGRAM_BYTES`). The instruction limit remains 1,024.
   A wide literal counts as one instruction.
 - `Program::evaluate` now checks all required input table lengths before

@@ -122,6 +122,19 @@ Mask 12 selects bits 2 and 3, counting from zero. With `granted = 7`,
 a request for bits 0 and 1 (mask 3) can pass. A request for bit 2
 (mask 4) fails even though the grant includes it.
 
+The [fingerprint policy](examples/fingerprint.shk) compares a public
+32-byte value with a candidate up to 64 bytes long.
+
+```rust
+predicate matches(f: FingerprintCheck<64>) {
+    require bytes_equal(f.candidate, f.expected);
+}
+```
+
+A matching prefix with a 33rd byte returns false. A 65th byte violates
+the [input contract](docs/GRAMMAR.md#byte-contracts) before evaluation.
+Even a policy that negates the comparison gets no decision in that case.
+
 For a larger example, [follow a software update](docs/TUF.md).
 The [TUF policy](examples/tuf.shk) checks which delegated role can
 supply a file and when the client can reuse cached metadata.
@@ -137,16 +150,24 @@ The [Lean compiler](lean/Main.lean) turns [Shikaku v0.2](docs/GRAMMAR.md)
 source (`.shk`) into bytecode (`.shkc`). [Build the example once](docs/THREE-WAYS.md#build-the-common-input)
 and use the same bytes in each workflow.
 
-**Shikaku v0.2 is in development.** The [instruction set](docs/GRAMMAR.md#bytecode)
-can still change incompatibly. The Rust crate is `0.2.0-pre`.
+**Shikaku v0.2 is in development.** The Rust crate is `0.2.0-pre`.
+The goal for the next release is a soft freeze of the [core instruction set](docs/GRAMMAR.md#bytecode).
+We can decide on a longer-term freeze after testing these encodings
+across hosts. Incompatible changes remain possible.
 
 | I want to... | Start here |
 | --- | --- |
 | Check existing Rust code against an executable rule | [Model checking with Kani](docs/THREE-WAYS.md#model-check-rust) |
-| Build a fixed policy into an application | [Generate and call a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) |
+| Build a fixed policy into an application | [Generate typed Rust bindings](docs/THREE-WAYS.md#generate-typed-rust-bindings) from source or [a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) from bytecode |
 | Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
+| Compare borrowed byte inputs or check an upload range | [Use the Rust byte input API](rust/README.md#borrowed-byte-inputs) |
 | Evaluate bytecode from C, C++, or another language with a C ABI | [Build the optional C interface](rust/FFI.md) |
+
+For either source syntax, `compile` selects the marker and `inspect`
+reads it. Scalar programs retain marker `01`. Byte inputs use marker
+`02` and the Rust VM's `bytes::Program`. Rust code generation, Wasm,
+and the C interface currently support only scalar programs.
 
 The host chooses a policy, supplies fresh facts, and acts on the result.
 None of these execution paths needs Lean at runtime.
@@ -156,9 +177,8 @@ None of these execution paths needs Lean at runtime.
 **Every admitted authorization program must terminate with a well-defined
 result, within a statically established resource bound.** The VM checks
 stack depth, instruction budget, and input table lengths before running
-a policy. The [finite-input proof](lean/Shikaku/Preparation.lean) explains
-why these checks suffice in the Lean model. Future byte operations
-will also need [workspace bounds](docs/ARITHMETIC.md#three-different-memory-bounds).
+a policy. For byte inputs it also checks every length contract and
+the [byte comparison budget](docs/ARITHMETIC.md#byte-lengths).
 
 **Central policy, local decisions.** A security team should be able to
 [write and publish one policy](docs/DEPLOYMENT.md) for production
@@ -166,6 +186,8 @@ services written in different languages. Each service would run the VM
 locally. Given the same facts, a gateway and a worker should reach
 the same decision. The worker checks again before delivery, so it can
 withhold a reply if the grant has since been revoked.
+The [experimental interface descriptor](docs/INTERFACE.md) records
+which named inputs a new policy expects from an existing host.
 
 **Delegation.** An access control list (ACL) can name Alice as a reader
 of job 7. We also want to support the [object-capability
@@ -224,7 +246,10 @@ delivery (certificate expired): false
 ```
 
 The four delivery cases are independent. Each reuses the same compiled
-policy and supplies fresh facts for the admitted request.
+policy and supplies fresh facts for the admitted request. The example
+checks the file against the program in its [generated Rust bindings](docs/THREE-WAYS.md#generate-typed-rust-bindings)
+and compares the VM and Rust decisions. Try the [clock swap](docs/THREE-WAYS.md#embed-the-vm)
+to see why checking table lengths alone would be insufficient.
 To run bytecode without installing Lean, see the [Rust quick start](rust/README.md#quick-start).
 
 ## Model checking Rust with Kani
@@ -248,9 +273,13 @@ function with the interpreter for every input to the status program.
 
 ## What Lean checks
 
-The compiler preserves the meaning of the typed expression produced by the
-parser. For arbitrary bytecode, validation predicts whether execution can
-finish with complete inputs and a sufficient budget. The [ShellGuard proof](lean/Shikaku/Status.lean)
+For scalar programs the compiler preserves the meaning of the typed
+expression produced by the parser. The [finite-input proof](lean/Shikaku/Preparation.lean)
+characterizes successful execution of arbitrary scalar programs.
+For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
+predicts the peak stack depth and when an invocation yields a decision.
+Proving the byte compiler preserves the source decision remains open.
+The [ShellGuard proof](lean/Shikaku/Status.lean)
 also compares reader-visible reply bytes across different private histories.
 
 Lean proves that combining the typed requirements gives their conjunction.

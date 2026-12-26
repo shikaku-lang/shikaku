@@ -18,9 +18,10 @@ The two services should agree on what `revoked` means. They should
 **not** necessarily get the same answer. The grant might be revoked
 between admission and delivery. Each decision needs a fresh snapshot.
 
-Shikaku currently provides a compiler and local evaluation. Everything
-below is a proposed integration. It requires no networking, clock,
-key management, or mutable global state in the policy language.
+Shikaku currently provides a compiler, local evaluation, and an
+[experimental interface descriptor](INTERFACE.md). Distribution and
+installation are proposals. They require no networking, clock, key
+management, or mutable global state in the policy language.
 
 ## What travels with a policy?
 
@@ -49,8 +50,30 @@ the other a monotonic tick sample. Swapping them passes the VM type
 checker. A useful contract says which clock and epoch to use, how to
 compare samples across processes, and when to reject an unavailable
 sample. Two unrelated machine uptime counters are not a shared clock.
-A future schema generator could produce the bindings, but the service
-still has to obtain the right facts.
+
+For a fixed policy, [generate Rust bindings](THREE-WAYS.md#generate-typed-rust-bindings)
+from the named source. Rust will reject a `Tick` in a `Timestamp` field.
+It cannot tell if the host constructed the timestamp from the wrong clock.
+The generated module embeds the matching program. Neither bytecode
+marker carries the nominal layout. Marker `02` carries [length contracts](GRAMMAR.md#byte-contracts)
+so the VM can validate byte comparisons independently of the source.
+
+Two changes illustrate why program identity and interface identity
+serve different purposes.
+
+- Tightening a deadline can change the decision while leaving every
+  binding intact. The host still needs authorization for the new rule.
+- Changing the nominal type of an unused field in the [lease](../examples/lease.shk)
+  can change the interface without changing a single instruction.
+  Conversely, a new rule can start reading that field. A packer sized
+  only for the old program's loads may then omit a required slot.
+
+For independent updates, `Main.lean interface` emits a [canonical
+description of the checked entry](INTERFACE.md#experimental-encoding-1).
+The host computes its SHA-256 digest. Authenticate the exact code and
+the interface digest together. Compare the digest with the one pinned
+by the local bindings before activation. Also check the program's loads,
+contracts, and budgets against the [installation rules](INTERFACE.md#what-the-installer-must-check).
 
 ## Replace a policy between requests
 

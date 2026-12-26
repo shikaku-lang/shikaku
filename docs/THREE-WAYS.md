@@ -7,7 +7,7 @@ if the reader is still entitled to it. Where should that rule live?
 | Goal | Use Shikaku as | What you ship |
 | --- | --- | --- |
 | Load a different reviewed policy without rebuilding the host | [An embedded VM](#embed-the-vm) | The `shikaku` crate and selected bytecode |
-| Bake one rule into a binary | [A Rust code generator](#generate-a-rust-function) | A compiled Rust function |
+| Bake one rule into a binary | [A Rust code generator](#generate-typed-rust-bindings) | A compiled Rust function |
 | Check an existing implementation against a rule | [A model for Kani](#model-check-rust) | Your own code. The model can stay in tests. |
 
 These are separate choices. You can use the VM in a test harness, check
@@ -67,7 +67,7 @@ delivery (lease expired): false
 delivery (certificate expired): false
 ```
 
-Open [the host](../rust/examples/status.rs) at `let check`. Each row
+Open [the host](../rust/examples/status.rs) at `snapshot`. Each row
 below changes the inputs of a **separate** attempted delivery after
 one successful admission. The reader, owner, job, and window stay fixed.
 
@@ -86,8 +86,27 @@ and computes the [minimum table lengths](DESIGN.md#shellguard-bindings).
 For status they are two flags, nine words, and four IDs. The peak stack
 depth is six.
 
-For each check, fill `Facts` from the same snapshot, then call
-`program.evaluate(facts, 34)`. Supply your own work limit. A larger
+Those numbers cannot identify the policy. Try the clock swap in the
+example's test, which changes every load of `word:4` to `word:8` and
+vice versa. Both programs validate with identical resource requirements.
+At Unix second 10 and tick 250 the certificate has yet to start and the
+lease has expired. The altered program sees Unix second 250 and tick 10
+and **allows** the request.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml --example status
+```
+
+For this fixed build, `load_status` accepts only the exact program that
+accompanies the [generated bindings](#generate-typed-rust-bindings).
+Even a compatible change to the decision will require a rebuild.
+[Independent updates](DEPLOYMENT.md#what-travels-with-a-policy)
+need a separate check of the input contract.
+
+For each check, `inputs.pack()` builds the tables for `shikaku::Facts`.
+The example compares `program.evaluate(facts, 34)` with `inputs.allowed()`
+on that same snapshot. An application can run either backend.
+Supply your own work limit for the VM. A larger
 program cannot consume more instructions than you allow. A smaller
 program could implement a completely different rule, so check where
 the bytes came from separately.
@@ -103,6 +122,51 @@ The application supplied attributes describing an action and used the
 answer to decide what to do. Here the [Rust application](../rust/examples/status.rs)
 owns the snapshot and the send decision. The VM sees only indexed values.
 For a smaller copyable integration, see the [Rust quick start](../rust/README.md#quick-start).
+
+## Generate typed Rust bindings
+
+Which clock goes in `word:4`? If you have [the named policy](../examples/status.shk),
+let the compiler read its `entry` block and generate the Rust module.
+
+```sh
+(
+  cd lean
+  lake env lean --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+  cmp .lake/status_bindings.rs ../rust/tests/fixtures/status_bindings.rs
+)
+```
+
+Put [the module](../rust/tests/fixtures/status_bindings.rs) in your
+application as `status.rs`. Its `Inputs` contains a `Grant`, a `Request`,
+and `Facts`. The two samples have different types even though each fits
+in a `u64`. This caller can evaluate the decision without linking the VM.
+
+```rust
+mod status;
+
+fn recheck(mut inputs: status::Inputs, unix: status::Timestamp, elapsed: status::Tick) -> bool {
+    inputs.facts.unix = unix;
+    inputs.facts.elapsed = elapsed;
+    inputs.allowed()
+}
+```
+
+Try assigning `elapsed` to `inputs.facts.unix`. Rust rejects the swap.
+The host still chooses which sample to wrap in `Timestamp` in the first
+place. It can also confuse two fields of the same type.
+
+For the VM, validate `status::PROGRAM` and use `inputs.pack()` to get
+the three arrays for `shikaku::Facts`. The [integration test](../rust/tests/status_bindings.rs)
+shows both paths. Pair these tables with the embedded program. A different
+`.shkc` file can have identical table lengths and different meanings.
+
+The first emitter accepts flat, non-generic entry records of flags, words,
+IDs, and their nominal wrappers. It passes narrow integers as full `u64`
+values so the policy can reject out-of-range inputs. It rejects byte
+inputs, enum selectors, nested records, and generic entry records.
+Type names must start with an uppercase letter. `Self`, `Inputs`,
+`Tables`, and `PROGRAM` are reserved. Rust keywords such as `type` become
+raw identifiers (`r#type`). The emitter rejects names Rust cannot escape.
 
 ## Generate a Rust function
 

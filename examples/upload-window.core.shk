@@ -1,0 +1,3 @@
+; Compare the endpoint with the supplied payload's actual length.
+(bounded bytes:0 const:4096)
+(sum.le word:0 word:1 (len bytes:0))

@@ -357,8 +357,14 @@ Expr.bits   : BitTest → Expr .word → Expr .word → Expr .flag
 A Lean term using `Expr.lt` cannot take an `Expr .ident` as its second
 operand. A sum comparison returns an `Expr .flag`, so it cannot supply
 a word to another comparison. The two identifiers in `Expr.eqId`, however,
-have lost their source names. This is where the named frontend's job ends. Lean uses
-dependent types to represent this invariant. In Shikaku, a width may
+have lost their source names. The [checked interface](../lean/Shikaku/Surface/Plan.lean)
+keeps them alongside the expression. It records the concrete entry
+parameters, each leaf's path, nominal type, storage type, and slot,
+and each selector's variant order. Even an unread field remains part
+of the interface. [Rust bindings](THREE-WAYS.md#generate-typed-rust-bindings)
+use it to distinguish `JobId` from `WindowId` before packing the tables.
+
+Lean uses dependent types to represent expression sorts. In Shikaku, a width may
 depend on a compile-time constant, never on an arbitrary expression or
 a fact read at runtime.
 
