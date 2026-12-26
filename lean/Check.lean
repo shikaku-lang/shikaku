@@ -114,8 +114,9 @@ private def checkBytes : IO Unit := do
   unless totalCharge [maximum, 0] == some maximum && totalCharge [half, half] == none do
     throw <| IO.userError "incorrect byte-pair budget at the word limit"
 
-/-- Exercise the named frontend directly. Calling `reject` on a bad
-byte policy alone would be vacuous while the VM lacks byte inputs. -/
+/-- Exercise the named frontend directly. The scalar compiler used by
+`reject` rejects even a valid byte policy. [CheckBytes](CheckBytes.lean)
+exercises the corresponding marker 02 programs. -/
 private def checkByteSyntax : IO Unit := do
   let checked (source : String) : IO Surface.Checked := do
     match Surface.checkNamed source with
@@ -261,6 +262,52 @@ private def checkFrontend : IO Unit := do
   -- literal arrives. That makes 31 pending operands plus one, or 32 slots.
   discard <| requireOk (nested "(and true " 31)
   reject (nested "(and true " 32)
+
+/-- What would be lost by reconstructing the interface from bytecode?
+Check an unread ID, a selector, and two different byte contracts even
+though this first Rust emitter accepts none of those record shapes. -/
+private def checkBindings : IO Unit := do
+  let inspect (source : String) : IO Surface.Interface := do
+    let .ok checked := Surface.checkNamed source | throw <| IO.userError "invalid entry"
+    if let .ok _ := Rust.bindings source then
+      throw <| IO.userError s!"unexpected Rust support for {checked.inputs.name}"
+    return checked.inputs
+  let lease ← inspect (← IO.FS.readFile "../examples/lease.shk")
+  let some (path, field) := lease.slot "id" 3 | throw <| IO.userError "missing unused ID"
+  unless path == ("x", "resource") && field.ty == .app "JobId" [] &&
+      field.storage == .app "id" [] && lease.params.lookup "x" == some (.app "Lease" [field.ty]) do
+    throw <| IO.userError "lost the concrete lease type"
+
+  let caveat ← inspect (← IO.FS.readFile "../examples/caveat.shk")
+  unless (caveat.choices.lookup "c").map (·.order) == some ["ReadOnly", "ExpiresAt"] do
+    throw <| IO.userError "lost the entry selector order"
+  let bytes ← inspect (← IO.FS.readFile "../examples/fingerprint.shk")
+  unless (bytes.slot "bytes" 0).map (·.2.storage) == some (.app "[u8;]" [.num 32]) &&
+      (bytes.slot "bytes" 1).map (·.2.storage) == some (.app "[u8;0..=]" [.num 64]) do
+    throw <| IO.userError "lost byte contracts in the interface"
+
+  -- The entry, not source order, determines the packing. Swapping
+  -- slots changes the adapter even when the table lengths agree.
+  let source := "struct Sample { type: u<4>, spare: id }
+    predicate ordered(a: Sample, b: Sample) { require a.type < b.type; }
+    entry ordered { b.type = word:255; a.type = word:1; b.spare = id:4; a.spare = id:6; }"
+  let emit (s : String) : IO String := do
+    match Rust.bindings s with
+    | .ok out => return out
+    | .error msg => throw <| IO.userError msg
+  let out ← emit source
+  let change := source.replace "b.type = word:255; a.type = word:1;"
+  unless out == (← emit (change "a.type = word:1; b.type = word:255;")) &&
+      out != (← emit (change "a.type = word:255; b.type = word:1;")) &&
+      out.contains "pub r#type: u64" && out.contains "[u64; 256]" do
+    throw <| IO.userError "unstable or truncated Rust layout"
+  discard <| inspect (source.replace "Sample" "Inputs")
+  discard <| inspect (source.replace "type" "self")
+  discard <| inspect ((source.replace "spare: id" "spare: [u8; 4]").replace "id:" "bytes:")
+  discard <| inspect ("struct Inner { value: id } " ++
+    ((source.replace "spare: id" "spare: Inner").replace ".spare =" ".spare.value ="))
+  if let .ok _ := Rust.bindings (← IO.FS.readFile "../examples/status.core.shk") then
+    throw <| IO.userError "accepted unnamed inputs"
 
 /-- Check named syntax against independently written core expressions.
 Matching bytes tests slot choices and evaluation order as well as the
@@ -1092,6 +1139,7 @@ def main (args : List String) : IO Unit := do
   checkExpansion
   checkCaveat
   checkSelectors
+  checkBindings
   let code ← checkSurface
   let grantCode ← requireOk (← IO.FS.readFile "../examples/grant.shk")
   unless grantCode == Shikaku.Grant.program do

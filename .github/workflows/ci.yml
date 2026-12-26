@@ -51,8 +51,12 @@ jobs:
             Shikaku.Bytes.fits_iff Shikaku.Bytes.equal_iff Shikaku.Bytes.measured_le \
             Shikaku.Bytes.totalCharge_eq Shikaku.Bytes.totalCharge_none_iff \
             Shikaku.Bytes.preparePair_iff Shikaku.Bytes.fingerprint_decision Shikaku.Bytes.oversized \
+            Shikaku.Bytes.rows_roundtrip Shikaku.Bytes.runLeaves_shape Shikaku.Bytes.Validated.terminates \
+            Shikaku.Bytes.Validated.admission_iff Shikaku.Bytes.assemble_valid \
+            Shikaku.Bytes.Validated.accounting Shikaku.compileProgram_scalar \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
-            Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
+            Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
+            Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
             Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
             Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
             Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
@@ -66,10 +70,25 @@ jobs:
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
-      - name: Check named byte inputs without emitting bytecode
+      - name: Check byte contracts, admission, and interface identity
         run: |
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/upload-window.shk
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/fingerprint.shk ../fingerprint.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/upload-window.shk ../upload-window.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../fingerprint.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../upload-window.shkc
+          lake env lean -DwarningAsError=true --run CheckBytes.lean
+          lake env lean -DwarningAsError=true --run CheckInterface.lean
+          lake env lean -DwarningAsError=true --run Main.lean interface ../examples/fingerprint.shk .lake/fingerprint.shki
+          echo 'dd0b65866f9ca014535944db3390701bbe4cab08f87d490f335e4f92267c1e2f  .lake/fingerprint.shki' | sha256sum --check
+          for target in specialize wasm; do
+            if lake env lean --run Main.lean "$target" ../fingerprint.shkc .lake/unsupported 2>.lake/rejection; then
+              echo "unexpectedly accepted byte inputs for $target"
+              exit 1
+            fi
+            grep -F "$target requires scalar bytecode" .lake/rejection
+          done
       - name: Compare compiler output to the proved programs
         run: |
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
@@ -90,6 +109,15 @@ jobs:
           cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
           lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
           cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
+      - name: Check typed Rust bindings and reject swapped clocks
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+          cmp .lake/status_bindings.rs ../rust/tests/fixtures/status_bindings.rs
+          if rustc +stable --edition=2024 --crate-type=lib --emit=metadata --out-dir .lake ../rust/tests/ui/status_clocks.rs 2>.lake/clocks.err; then
+            echo 'unexpectedly accepted Tick as Timestamp'
+            exit 1
+          fi
+          grep -F 'expected `Timestamp`, found `Tick`' .lake/clocks.err
       - name: Compare standalone Wasm modules with the Rust VM
         run: |
           mkdir -p .lake/wasm
@@ -109,6 +137,7 @@ jobs:
           SHIKAKU_LEASE_FILE=../lease.shkc cargo +stable test --locked --test lease
           SHIKAKU_QUOTA_FILE=../quota.shkc cargo +stable test --locked --test quota
           SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
+          SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
           cargo +stable test --locked --test tuf -- --include-ignored
 
   rust:

@@ -15,6 +15,17 @@ int main(void) {
      * an error, even though the complete expression can only deny. */
     const uint8_t both[] = {'S', 'H', 'K', 1, 0, 0, 1, 0, 6, 0};
     ShikakuFacts facts = {0};
+    /* A marker 02 program can have a constant true body and still
+     * require a present empty view. The scalar ABI cannot supply it. */
+    const uint8_t unused[] = {
+        'S', 'H', 'K', 2, 1, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 1
+    };
+    assert(shikaku_validate(unused, sizeof unused).status == SHIKAKU_INVALID_HEADER);
+    expect(shikaku_evaluate(unused, sizeof unused, facts, 1),
+           SHIKAKU_INVALID_HEADER, 0);
+
     expect(shikaku_evaluate(both, sizeof both, facts, 2),
            SHIKAKU_BUDGET_EXCEEDED, 0);
     expect(shikaku_evaluate(both, sizeof both, facts, 3),

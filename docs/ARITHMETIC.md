@@ -262,23 +262,27 @@ A timeout is not evidence that a policy must deny, or that it is safe.
 
 ## Byte lengths
 
-Suppose a credential has a fixed 32-byte tag and a variable payload.
-[RFC 0002](../rfcs/0002-byte-inputs.md) uses a
-[constant parameter](GENERICS.md#constant-parameters) for a length
-known when the entry is specialized. The named frontend checks
-this declaration, but byte inputs cannot yet be emitted as bytecode:
+The [upload window](../examples/upload-window.shk) uses a
+[constant parameter](GENERICS.md#constant-parameters) for the largest
+payload it will accept. Its predicate compares the requested endpoint
+with the **actual** length of the borrowed view.
 
 ```rust
-struct Credential<const N: nat> {
-    tag: [u8; 32],
+struct Upload<const N: nat> {
     payload: [u8; 0..=N],
+    offset: u64,
+    count: u64,
+}
+
+predicate fits(upl: Upload<4096>) {
+    require upl.offset + upl.count <= len(upl.payload);
 }
 ```
 
-For `Credential<4096>`, the payload can be empty or contain all 4,096
-bytes. The range describes possible **lengths**, not byte values or
-valid indices. The syntax borrows Rust's [array notation][array] and
-[range endpoints][range]. The bounded form is specific to Shikaku.
+For `Upload<4096>`, the payload can be empty or contain all 4,096
+bytes. [RFC 0002](../rfcs/0002-byte-inputs.md) borrows Rust's
+[array notation][array] and [range endpoints][range]. The bounded
+form describes a range of lengths and is specific to Shikaku.
 
 | Type | Constraint on actual length `n` |
 | --- | --- |
@@ -286,7 +290,7 @@ valid indices. The syntax borrows Rust's [array notation][array] and
 | `[u8; 0..=N]` | `0 <= n <= N` |
 | `[u8; 0..N]` (reserved) | `0 <= n < N`, excluding `N` |
 
-Start with the first two forms and only `u8` elements. At `N = 0`
+The compiler accepts the first two forms with `u8` elements. At `N = 0`
 both admit exactly the empty string. The exclusive range `0..0`
 would admit no length. Keep the inclusive endpoint directly rather
 than computing `N + 1` in a machine word. Check concrete sizes against
@@ -309,10 +313,17 @@ from the bytes, not trust a length field inside them. For a malformed
 credential within the input bound, recognition failure is an ordinary
 outcome that the verifier must handle before using any fields.
 
-The [generic declaration](GENERICS.md#other-use-cases) fixes a maximum
-at specialization. A refinement connects a runtime value to it, here
-`n <= N`. Neither tells us how many copies are live. Leave the array
-ABI, slicing API, wire format, and crypto extensions to separate proposals.
+The [bytecode](GRAMMAR.md#byte-contracts) loads both words and one
+view, replaces the view with its length, and compares the sum.
+That takes five instructions and three live operands at peak.
+The VM examines no byte pairs to obtain the length.
+
+For [fingerprint equality](../examples/fingerprint.shk) the VM reserves
+work in **byte pairs**. Unequal lengths require no content comparison.
+Equal lengths fit both declared maxima, so at most `min(32, 64) = 32`
+pairs can be compared. Reserve all 32 even for an empty candidate.
+Two such comparisons reserve 64 pairs, even in different match arms.
+The validator rejects a total above `u64::MAX` before execution.
 
 ## Admission before execution
 
@@ -328,17 +339,19 @@ request and again before sending the reply.
 1. **Validate the bytes once.** The [Rust VM](../rust/src/lib.rs)
    already checks the stack shape and the limits of 32 live values and
    1,024 instructions. It derives the peak depth, required table lengths,
-   and exact instruction count without reading facts. Keep deriving
-   these from arbitrary bytecode. No header change is needed. A future
-   hint is worth adding only if checking it independently costs less
-   than deriving the bound. A smaller claim must never lower the cost
-   the VM charges.
+   and exact instruction count without reading facts. For marker `02`
+   it also checks the contract table and derives the pair budget from
+   every byte comparison.
 2. **Prepare each invocation.** Before executing any instruction,
    `Program::evaluate` checks the instruction budget, then compares the
    lengths of the flag, word, and ID tables with the validated minima.
    With two words and a budget of three the quota example returns
    `BudgetExceeded`. Raising the budget to four gives `MissingInput`.
-   All three loads are unconditional.
+   All three loads are unconditional. For marker `02`,
+   [`bytes::Program::evaluate`](../rust/src/bytes.rs) checks both
+   budgets first, instructions before pairs. Then it checks coverage
+   of all four tables before checking individual view lengths, even
+   for unused slots.
 3. **Return a decision.** With the third word supplied and a budget
    of four, the quota returns a Boolean. A false predicate is a
    completed decision.
@@ -348,11 +361,12 @@ request and again before sending the reply.
 
 The Lean theorem [`preparation_iff`](../lean/Shikaku/Preparation.lean)
 extends [`validation_iff`](../lean/Shikaku/Validation.lean) to finite
-facts. For any decoded program the three checks above are necessary
-and sufficient for a Boolean result in the model. This does not prove
-the Rust implementation or a byte workspace bound. Nor does a count of VM
-instructions measure cycles or guarantee a deadline. Validation itself
-must remain bounded on malformed input, outside the execution budget.
+facts for scalar programs. For marker `02`, [`Validated.admission_iff`](../lean/Shikaku/ByteVM.lean)
+characterizes when the Lean evaluator returns a decision. The [view
+proofs](../lean/Shikaku/Bytes.lean) establish the per-comparison bound
+and [`totalCharge_eq`](../lean/Shikaku/ByteCost.lean) accounts for a
+given list of charges. Equivalence with the Rust VM remains open.
+Neither budget measures native cycles.
 
 ### Three different memory bounds
 
@@ -379,7 +393,6 @@ maxima, or validated input lengths when available at preparation.
 A length discovered only by running a decoder cannot be a prerequisite
 for budgeting that decoder. Count all eagerly evaluated arms. Reject
 unknown costs, missing primitive contracts, and unrepresentable bounds.
-This adds no new metering scheme to v0.2.
 
 The proof target is a bound at **every step**, including work internal
 to an instruction, for every input the preparation checks accept. It
@@ -408,12 +421,14 @@ meet their contracts for results, termination, and resource use.
    and `u64::MAX` for each field and there are `18 * 18 * 34 = 11,016`
    cases. The [oracle](../rust/tests/fixtures/narrow_cases.rs) checks
    the ranges and the sum independently of the compiler.
+5. [Byte input tests](../rust/tests/byte_inputs.rs) check the two
+   programs against independent byte literals, borrowed subviews,
+   and a widened sum, including admission and budget errors.
 
-**Future work.** Apply constant parameters to byte lengths and
-prove the slice relation using actual lengths. Require a
-workspace proof and an independently checkable cost rule before admitting
-byte operations. Defer reusable word results until their safety conditions
-survive lowering.
+**Future work.** Prove the byte compiler preserves the checked plan.
+Require a workspace bound and a checkable cost rule for operations
+that produce new bytes. Defer reusable word results until their
+safety conditions survive lowering.
 
 ## Prior art
 

@@ -1,4 +1,5 @@
 import Shikaku.Bytes
+import Shikaku.Surface.Parser
 import Shikaku.Surface.Selector
 import Shikaku.Widths
 
@@ -12,7 +13,8 @@ list. Even if a helper ignores a field, admission still checks it.
 
 For the Lean reference evaluator, specialize the byte operations on
 a single snapshot, then use the scalar core on total scalar facts.
-This is a frontend model, without VM budgets or an encoding for bytes.
+The [compiler](../ByteCompile.lean) instead preserves each byte operation
+until the VM receives an admitted snapshot.
 -/
 
 set_option autoImplicit false
@@ -64,9 +66,82 @@ inductive Plan where
   | block (first : Plan) (rest : List Plan)
   | casesOf (selector : Selector) (first : Plan) (rest : List Plan)
 
+/-- Keep both answers to "what kind of value is this?" For `request.job`,
+`ty` is `JobId` and `storage` is `id`. The fields `table` and `index`
+tell the VM to read `id:0`. -/
+structure Field where
+  ty : TypeExpr
+  storage : TypeExpr
+  table : String
+  index : UInt8
+
+/-- The order in an entry binding determines VM selector values. This
+is independent of declaration order, arm order, and any wire format. -/
+structure Choice where
+  owner : String
+  selector : Selector
+  order : List String
+
+/-- What a host needs to supply to the named entry. Keep all declared
+paths, even if specialization needs only a shorter table prefix. The
+root type retains its concrete arguments, e.g. `Lease<JobId>`. A
+selector's path has an empty suffix and its order lives in `choices`.
+The compiler retains this information separately from VM code. -/
+structure Interface where
+  name : String
+  params : List Named
+  fields : List (Path × Field)
+  choices : List (String × Choice)
+
+/-- Reverse lookup for a host packer. Widen the index, never the
+other way around: the length of a full table is 256, not zero. -/
+def Interface.slot (host : Interface) (table : String) (index : Nat) : Option (Path × Field) :=
+  host.fields.find? fun (_, f) => f.table == table && f.index.toNat == index
+
+/-- A missing slot is legal padding only if no instruction loads it. -/
+def Interface.coversLoad (host : Interface) : Op → Bool
+  | .flag i => (host.slot "flag" i.toNat).isSome
+  | .word i => (host.slot "word" i.toNat).isSome
+  | .ident i => (host.slot "id" i.toNat).isSome
+  | _ => true
+
+/-- The caller fixes the value at each bound slot. Unbound positions
+may differ: compare any two choices of padding in the total model. -/
+structure Interface.Agrees (host : Interface) (a b : Facts) : Prop where
+  flags : ∀ i, host.coversLoad (.flag i) = true → a.flags i = b.flags i
+  words : ∀ i, host.coversLoad (.word i) = true → a.words i = b.words i
+  ids : ∀ i, host.coversLoad (.ident i) = true → a.ids i = b.ids i
+
+/-- If every load names a binding, changing only padding preserves
+the entire run, including errors. This covers gaps inside an input
+table as well as unused positions beyond the last load. -/
+theorem Interface.run_eq (host : Interface) (a b : Facts) (agree : host.Agrees a b)
+    (ops : List Op) (covered : ops.all host.coversLoad = true) (s : Stack) :
+    run a ops s = run b ops s := by
+  induction ops generalizing s with
+  | nil => rfl
+  | cons op ops ih =>
+    -- Only a load can observe the snapshot. Its slot is bound, so
+    -- agreement makes the next stack identical on both sides.
+    rw [List.all_cons, Bool.and_eq_true] at covered
+    obtain ⟨head, tail⟩ := covered
+    have same : step a op s = step b op s := by
+      unfold step
+      split <;> try rfl
+      · rw [agree.flags _ head]
+      · rw [agree.words _ head]
+      · rw [agree.ids _ head]
+
+    -- Either both steps failed, or the suffix runs on the same stack.
+    simp only [run, same]
+    cases step b op s with
+    | none => rfl
+    | some next => exact ih tail next
+
 /-- All bound byte fields are mandatory. The remaining checks are
 ordinary Boolean guards: an out-of-range word still denies. -/
 structure Checked where
+  inputs : Interface
   contracts : List (UInt8 × Bytes.Contract)
   widths : List (UInt8 × Nat)
   guards : List (Expr .flag)
@@ -118,6 +193,12 @@ private def resolveAll (table : Views) : List Plan → ByteResult (List (Expr .f
   | [] => .ok []
   | e :: rest => do return (← resolvePlan table e) :: (← resolveAll table rest)
 end
+
+/-- Recover the scalar expression for a core program without contracts.
+Resolving against the empty table ensures that a byte load cannot slip
+through this path and turn into a literal. -/
+def Plan.scalarPolicy (body : Plan) : Except String (Expr .flag) :=
+  (resolvePlan [] body).mapError fun _ => "undeclared byte input"
 
 /-- Check coverage of every declared slot before checking any lengths.
 A gap needs no contract. Preserve each successful view, even if the

@@ -3,18 +3,20 @@
 
 use super::*;
 
-// Every operand can have any of the three tags and any payload.
+// Even a scalar step can start with a byte slot on its stack when
+// running a marker 02 program. Include all four tags and payloads.
 impl kani::Arbitrary for Value {
     fn any() -> Self {
         match kani::any::<u8>() {
             0 => Self::Flag(kani::any()),
             1 => Self::Word(kani::any()),
-            _ => Self::Id(kani::any()),
+            2 => Self::Id(kani::any()),
+            _ => Self::Bytes(kani::any()),
         }
     }
 }
 
-fn arbitrary_stack(len: usize) -> Stack {
+pub(super) fn arbitrary_stack(len: usize) -> Stack {
     // No instruction can observe more than three live values. All
     // other slots are either overwritten or inaccessible in this step.
     let mut stack = Stack {
@@ -90,7 +92,11 @@ fn transition(len: usize) {
 
 // Isolate the wire boundary: every payload must be readable in full,
 // have no short spelling, and leave the next instruction untouched.
+// Stack setup visits three slots. Comparing the returned tail with
+// the expected suffix visits at most two bytes. Four unwindings
+// include loop exit in both cases.
 #[kani::proof]
+#[kani::unwind(4)]
 fn wide_literal() {
     let n: u64 = kani::any();
     let mut suffix = [0; 10];

@@ -1,7 +1,10 @@
+import Shikaku.Bindings
+import Shikaku.ByteFrontend
 import Shikaku.Bytes
 import Shikaku.Caveat
 import Shikaku.Frontend
 import Shikaku.Grant
+import Shikaku.Interface
 import Shikaku.Lease
 import Shikaku.Preparation
 import Shikaku.Quota
@@ -23,14 +26,17 @@ The names below give several ways to explore the language.
   to the bytes that the [Rust VM](../rust/src/lib.rs) consumes.
   [Quota](Shikaku/Quota.lean) reuses that proof to check an exact sum
   without computing it in a word.
-* Start with a file. [Main](Main.lean) calls `compileSource` in
-  [Frontend](Shikaku/Frontend.lean). Follow `parse` to the typed tree
+* Start with a file. [Main](Main.lean) calls `compileProgram` in
+  [ByteFrontend](Shikaku/ByteFrontend.lean). For the scalar path, follow
+  [Frontend](Shikaku/Frontend.lean) through `parse` to the typed tree
   and `assemble` to the bytes. [Validation](Shikaku/Validation.lean)
   explains how to check even bytes that never went through this compiler.
   [Preparation](Shikaku/Preparation.lean) adds finite host tables and
   proves exactly when every requested input is available.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
+  [Bindings](Shikaku/Bindings.lean) also uses the named entry to keep
+  `Tick` and `Timestamp` distinct when constructing the input tables.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
 * Start with a type. [Inference](Shikaku/Surface/Infer.lean) checks
   that two leases agree on a resource type. [Lease](Shikaku/Lease.lean)
@@ -38,8 +44,10 @@ The names below give several ways to explore the language.
   proves that an entry can check narrow counters without changing the
   meaning of the mathematical sum.
   [Bytes](Shikaku/Bytes.lean) models exact and bounded byte inputs.
-  [Plan](Shikaku/Surface/Plan.lean) uses that model to evaluate
-  checked named entries before bytecode support is available.
+  [ByteCompile](Shikaku/ByteCompile.lean) lowers a checked
+  [plan](Shikaku/Surface/Plan.lean) to marker 02. [ByteVM](Shikaku/ByteVM.lean)
+  checks the file before admitting any inputs. [Interface](Shikaku/Interface.lean)
+  encodes the nominal identities absent from both bytecode formats.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.

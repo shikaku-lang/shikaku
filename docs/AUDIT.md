@@ -80,16 +80,47 @@ Follow the proof back to three separate checks:
   of the reservations against natural arithmetic. Two charges of
   `2^63` must fail validation, not give a zero cost.
 
-After `lake build`, run [`checkBytes`](../lean/Check.lean) with the
-other examples from `lean/`:
+Now follow a marker 02 program from wire bytes to a decision.
+[The decoder](../lean/Shikaku/ByteWire.lean) proves that decoding an
+encoded table preserves every contract and the suffix. The
+[verifier](../lean/Shikaku/ByteVM.lean) groups loads with their consumer.
+The intermediate depth still counts. `runLeaves_shape` proves that
+changing fact values preserves failure or the exact peak. For every
+validated program, `Validated.admission_iff` characterizes the calls
+that get a Boolean in terms of both budgets, coverage, and lengths.
+`Validated.accounting` counts the original instructions in each group
+and bounds the logical work of all comparisons by the reservation,
+including when the policy denies. `compileProgram_scalar` proves that
+automatic format selection preserves every successful scalar compilation.
+
+After `lake build`, run these checks from `lean/`.
 
 ```sh
 lake env lean -DwarningAsError=true --run Check.lean
+lake env lean -DwarningAsError=true --run CheckBytes.lean
+lake env lean -DwarningAsError=true --run CheckInterface.lean
 ```
 
-These results concern the Lean value model and the two-slot example.
-They do not extend the three-table VM proof to byte inputs or establish
-native memory costs.
+[`Bytes.assemble_valid`](../lean/Shikaku/ByteFrontend.lean) guarantees
+that successful byte assembly passes the verifier. The correspondence
+between source and bytecode for marker 02 is tested on examples. A
+general lowering proof and equivalence with Rust remain open. Check the
+[interface vector](INTERFACE.md#a-test-vector) separately since neither
+format carries names.
+
+From `rust/`, run the [byte tests](../rust/tests/byte_inputs.rs) and
+[Kani checks](../rust/src/bytes/proofs.rs) with Kani 0.69.0.
+
+```sh
+cargo test --locked --test byte_inputs
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --harness byte_ --output-format terse --solver minisat
+```
+
+The checks cover one byte instruction over symbolic stack shapes,
+the charge for a pair of contracts with an arbitrary previous total,
+and comparisons over all prefixes of two symbolic two-byte buffers.
+These bounds describe the harnesses. They give no native timing or
+memory bound for a host.
 
 ## Review the status policy
 
@@ -184,8 +215,12 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.Bytes.fits_iff Shikaku.Bytes.equal_iff Shikaku.Bytes.measured_le \
   Shikaku.Bytes.totalCharge_eq Shikaku.Bytes.totalCharge_none_iff \
   Shikaku.Bytes.preparePair_iff Shikaku.Bytes.fingerprint_decision Shikaku.Bytes.oversized \
+  Shikaku.Bytes.rows_roundtrip Shikaku.Bytes.runLeaves_shape Shikaku.Bytes.Validated.terminates \
+  Shikaku.Bytes.Validated.admission_iff Shikaku.Bytes.assemble_valid \
+  Shikaku.Bytes.Validated.accounting Shikaku.compileProgram_scalar \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
-  Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
+  Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
+  Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
   Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
   Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
   Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
@@ -223,10 +258,30 @@ lake env lean --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 lake env lean --run Main.lean specialize ../quota.shkc .lake/quota.rs
 cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
+lake env lean --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+cmp .lake/status_bindings.rs ../rust/tests/fixtures/status_bindings.rs
 ```
 
-CI checks this reproduction and runs both Rust paths on the 17 cases
-derived from `ShellGuard.allowed`. For an optional exhaustive comparison,
+CI reproduces the generated files and runs the [typed bindings](../rust/tests/status_bindings.rs)
+on the 17 cases derived from `ShellGuard.allowed`. Distinct values at
+each position also catch swaps that preserve a comparison. CI checks
+that [assigning ticks to the Unix clock](../rust/tests/ui/status_clocks.rs)
+fails for the expected reason.
+
+The typed adapter has its own exhaustive check. Run it from `rust/`
+with Kani 0.69.0 and optimized MIR.
+
+```sh
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --tests --harness status_packing_preserves_tables --output-format terse
+```
+
+The [harness](../rust/tests/status_bindings.rs) maps symbolic tables to
+named fields in the independent fixture order. It checks that packing
+returns the original tables and that `Inputs::allowed` agrees with the
+raw array function. This checks the generated status module against a
+specific field assignment. It cannot check how a host samples a clock.
+
+For the separate comparison of the raw array function with the VM,
 run the following from `rust/` with Kani 0.68.0:
 
 ```sh
@@ -282,16 +337,17 @@ Can a malformed instruction panic the interpreter? For example,
 even if both are `u64::MAX`. A literal at depth 32 must also fail
 without writing past the stack. Both cases are possible in the
 [Kani harnesses](../rust/src/proofs.rs). These call the same
-[`step`](../rust/src/lib.rs#L414) as validation and evaluation.
+[`step`](../rust/src/lib.rs#L447) as scalar validation and evaluation.
 
-From `rust/`, use Kani 0.68.0 on x86-64 with optimized MIR:
+From `rust/`, use Kani 0.69.0 on x86-64 with optimized MIR.
 
 ```sh
-RUSTFLAGS="-Zmir-opt-level=3" cargo kani --output-format terse
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --output-format terse --solver minisat
 ```
 
 Expect 33 depth checks, `step_00` through `step_32`, plus `wide_literal`
-and `final_result`. To lower peak memory, run the command separately
+and `final_result`, along with the [three byte checks](#check-the-byte-input-model).
+To run just the scalar checks in smaller groups, repeat the command
 with each of `--harness step_0`, `--harness step_1`, `--harness step_2`,
 `--harness step_3`, `--harness wide_literal`, and `--harness final_result`.
 Check for no failures and both covers at each depth: a successful
@@ -306,16 +362,20 @@ The `wide_literal` harness starts with an empty stack and the pair
 payload bytes must fail as truncated, and a complete word below 256
 must fail as noncanonical. Otherwise the step must push exactly that
 word and return the remaining bytes unchanged. The harness uses
-zero, one, or two trailing bytes after a complete payload.
+zero, one, or two trailing bytes after a complete payload. Four loop
+unwindings cover three slots in the stack setup and the loop exit.
 
 Review the following argument when changing the VM:
 
-1. [`run`](../rust/src/lib.rs#L391) starts at depth zero. The stack invariant
+1. [`run_with`](../rust/src/lib.rs#L411) starts at depth zero. The stack invariant
    is just `len <= MAX_STACK_DEPTH`. No well-typed prefix is assumed.
 2. At each possible depth, Kani varies the opcode, operand, and up to
    ten arbitrary following bytes. Only opcode 14 can read past the pair,
    and it reads at most eight bytes. The top three live values can
-   have any tags and payloads. This suffices because the [opcode
+   have any of the four tags and arbitrary payloads. The loop sends
+   opcodes 16 through 18 to a separate handler. The scalar handler
+   rejects those opcodes, and [the byte handler](../rust/src/bytes.rs)
+   uses at most two slots. This suffices because the [opcode
    table](GRAMMAR.md) has no operation that reads below those values.
    Once exposed, a deeper value is arbitrary in the next step's model.
 3. Validation starts with arbitrary requirement counters. Evaluation
@@ -327,7 +387,7 @@ Review the following argument when changing the VM:
    two bytes for the pair plus eight for a wide literal. The remaining
    slice is strictly shorter and still even in length. The loop counts
    each instruction once and checks the limit before incrementing.
-   [`finish`](../rust/src/lib.rs#L535) checks the final result for an
+   [`finish`](../rust/src/lib.rs#L568) checks the final result for an
    arbitrary bounded depth, including an empty stack and a lone ID.
 
 Kani checks the transition and final result. The argument that these

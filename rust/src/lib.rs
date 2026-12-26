@@ -61,6 +61,9 @@
 //! [status host]: https://github.com/shikaku-lang/shikaku/blob/main/rust/examples/status.rs
 //! [generate a Rust function or check it with Kani]: https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md
 //! [proof guide]: https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md
+//!
+//! Programs with borrowed byte inputs use [`bytes::Program`]. Its separate
+//! format carries the contracts that bound whole-sequence comparisons.
 
 #![no_std]
 #![cfg_attr(not(feature = "ffi"), forbid(unsafe_code))]
@@ -80,7 +83,9 @@ use core::fmt;
 /// Maximum number of instructions, independent of the caller's budget.
 pub const MAX_INSTRUCTIONS: usize = 1024;
 
-/// Byte limit including the four-byte header. A wide literal is the
+pub mod bytes;
+
+/// Scalar program limit including the four-byte header. A wide literal is the
 /// longest instruction: two bytes of opcode and operand, then eight
 /// bytes for the word. Shorter instructions still count toward the
 /// independent limit of [`MAX_INSTRUCTIONS`] steps.
@@ -125,6 +130,20 @@ pub struct Requirements {
     pub ids: usize,
     /// Maximum number of simultaneously live operand values.
     pub stack_depth: usize,
+}
+
+impl Requirements {
+    // Every scalar load has a fixed index. Sufficient prefixes cover
+    // even inactive arms and stay borrowed throughout the invocation.
+    fn check(&self, facts: &Facts<'_>) -> Result<(), Error> {
+        if facts.flags.len() < self.flags
+            || facts.words.len() < self.words
+            || facts.ids.len() < self.ids
+        {
+            return Err(Error::MissingInput);
+        }
+        Ok(())
+    }
 }
 
 /// A validated view of a complete Shikaku v0.2 bytecode program.
@@ -215,17 +234,7 @@ impl<'a> Program<'a> {
             return Err(Error::BudgetExceeded);
         }
 
-        // Every load has a fixed slot. Validation recorded the largest
-        // required prefix of each table, including loads in inactive
-        // arms. These immutable slices keep those lengths for the run.
-        let needed = self.requirements;
-        if facts.flags.len() < needed.flags
-            || facts.words.len() < needed.words
-            || facts.ids.len() < needed.ids
-        {
-            return Err(Error::MissingInput);
-        }
-
+        self.requirements.check(&facts)?;
         run(self.code, &mut facts).map(|(answer, _)| answer)
     }
 }
@@ -285,6 +294,8 @@ enum Value {
     Flag(bool),
     Word(u64),
     Id([u8; 16]),
+    // Keep just an index. The invocation owns all borrowed views.
+    Bytes(u8),
 }
 
 /// Only `slots[..len]` is live, with the newest value at the right.
@@ -388,7 +399,20 @@ fn read<T: Copy>(table: &[T], index: u8) -> Result<T, Error> {
 /// `lean/Shikaku/Compiler.lean` and the opcode table in `docs/GRAMMAR.md`.
 /// After each instruction the stack holds the values of completed
 /// subexpressions that a later operator still needs to consume.
-fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<(bool, usize), Error> {
+fn run(code: &[u8], inputs: &mut impl Inputs) -> Result<(bool, usize), Error> {
+    // Marker 01 has no contract table. Reject even a length operation
+    // on an empty stack as an unknown opcode, as earlier readers do.
+    run_with(code, inputs, |_, _, _| Err(Error::UnknownOpcode))
+}
+
+/// Both formats count the original instructions, including each byte
+/// load. Only the marker 02 caller can supply byte operations. Its
+/// additional errors stay outside the scalar API and C interface.
+fn run_with<E: From<Error>>(
+    mut code: &[u8],
+    inputs: &mut impl Inputs,
+    mut byte_step: impl FnMut(&mut Stack, u8, u8) -> Result<Value, E>,
+) -> Result<(bool, usize), E> {
     let mut stack = Stack {
         slots: [Value::Flag(false); MAX_STACK_DEPTH],
         len: 0,
@@ -400,9 +424,18 @@ fn run(mut code: &[u8], inputs: &mut impl Inputs) -> Result<(bool, usize), Error
     let mut count = 0;
     while let Some((&[op, arg], rest)) = code.split_first_chunk::<2>() {
         if count == MAX_INSTRUCTIONS {
-            return Err(Error::TooLong);
+            return Err(Error::TooLong.into());
         }
-        code = step(&mut stack, inputs, op, arg, rest)?;
+        // Byte operations always consume one pair. Each pushes one
+        // result, so record the depth here just as in the scalar step.
+        if matches!(op, 16..=18) {
+            let value = byte_step(&mut stack, op, arg)?;
+            stack.push(value)?;
+            inputs.pushed(stack.len);
+            code = rest;
+        } else {
+            code = step(&mut stack, inputs, op, arg, rest)?;
+        }
         count += 1;
     }
 

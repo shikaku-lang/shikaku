@@ -7,8 +7,9 @@ The host owns trust decisions and effects.
 
 ## Design principles
 
-- [v0.2](docs/GRAMMAR.md#bytecode) is in development. Breaking changes
-  are still possible. Revisit whether to freeze the core in v0.3.
+- [v0.2](docs/GRAMMAR.md#bytecode) is in development. Aim for a soft
+  freeze of the core VM in the next release. Revisit a longer-term
+  freeze after testing the formats across hosts.
   Before adding an opcode, show a policy that needs it and compare
   the best lowering to existing instructions. Account for validation,
   resource bounds, proofs, and backend support. Explore specialized
@@ -66,6 +67,10 @@ The host owns trust decisions and effects.
 - Keep the named and core status examples in sync. Both must compile
   to the independent byte literal in `lean/Shikaku/Status.lean`. Check
   the `entry` bindings against `Status.facts` when reviewing field names.
+  Generate [typed bindings](lean/Shikaku/Bindings.lean) from the checked
+  entry. Never reconstruct nominal types from bytecode. Check packing
+  independently of decisions, and keep the [clock swap](rust/tests/ui/status_clocks.rs)
+  ill-typed.
 - Check [the caveat](examples/caveat.shk) against `CaveatExample.bytes`
   and the [Rust host test](rust/tests/caveat.rs). Selector positions
   come from `entry`, never declaration order or wire tags.
@@ -79,6 +84,16 @@ The host owns trust decisions and effects.
   host words against the declared ranges. Keep invalid words in the
   [shared cases](rust/tests/fixtures/narrow_cases.rs): a valid sum
   does not excuse an out-of-range counter.
+- For [borrowed bytes](docs/GRAMMAR.md#byte-contracts), keep every
+  declared contract, including unused slots. Check the instruction
+  and byte pair budgets, coverage, and lengths before any decision.
+  Compare [Lean](lean/CheckBytes.lean) and [Rust](rust/tests/byte_inputs.rs)
+  against independent vectors for fingerprint and upload window.
+  Keep marker `01` programs and scalar callers working unchanged.
+- Check [interface identity](docs/INTERFACE.md) separately from program
+  identity. Include unused fields and selector order. Compare the
+  descriptor with the [fixed vector](lean/CheckInterface.lean) before
+  hashing on the host. Keep deployment metadata out of VM instructions.
 - Keep the ShellGuard specification independent of the compiler and VM.
   Never weaken a theorem or change the oracle to accommodate an implementation.
   No proof holes, new axioms, or compiler-trusting proof shortcuts.
@@ -167,7 +182,9 @@ the generator and regenerate fixtures instead of annotating them by hand.
 
 - Use `.shk` for source and `.shkc` for compiled bytecode. Use the crate's
   major and minor versions for both the language and bytecode (Shikaku
-  v0.2). The final header byte is a format marker, not a release number.
+  v0.2). The fourth byte identifies the format. Marker `01` is scalar
+  and `02` includes byte contracts. Use `.shki` for the separate
+  experimental interface descriptor.
 - Lead the README with a short example of Shikaku's named syntax.
   Show the code before installation instructions or compiler details.
 - Introduce each language feature with an example, then explain what
@@ -194,12 +211,20 @@ lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk 
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
 lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
+lake env lean -DwarningAsError=true --run CheckBytes.lean
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/fingerprint.shk ../fingerprint.shkc
+lake env lean -DwarningAsError=true --run Main.lean compile ../examples/upload-window.shk ../upload-window.shkc
+lake env lean -DwarningAsError=true --run Main.lean inspect ../fingerprint.shkc
+lake env lean -DwarningAsError=true --run CheckInterface.lean
+lake env lean -DwarningAsError=true --run Main.lean interface ../examples/fingerprint.shk .lake/fingerprint.shki
 lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
 cmp .lake/status.rs ../rust/tests/fixtures/status.rs
 lake env lean -DwarningAsError=true --run Main.lean specialize ../quota.shkc .lake/quota.rs
 cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
 lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
 cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
+lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+cmp .lake/status_bindings.rs ../rust/tests/fixtures/status_bindings.rs
 ```
 
 Also run the [independent checker](docs/AUDIT.md#a-second-implementation).
@@ -221,6 +246,7 @@ SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo test --locked --test caveat
 SHIKAKU_LEASE_FILE=../lease.shkc cargo test --locked --test lease
 SHIKAKU_QUOTA_FILE=../quota.shkc cargo test --locked --test quota
 SHIKAKU_NARROW_FILE=../narrow.shkc cargo test --locked --test narrow
+SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo test --locked --test byte_inputs
 cargo test --locked --test tuf -- --include-ignored
 ```
 
@@ -240,9 +266,12 @@ the linked C callers. Keep pointer preconditions in the generated header.
 For changes to the interpreter, review the [step model](docs/AUDIT.md#check-one-rust-instruction)
 and rerun it. Check the maximum number of pops, the table reads, and
 the depth range against every opcode before relying on the result.
+For opcodes 16 through 18, include the [byte harnesses](rust/src/bytes/proofs.rs)
+for stack effects, comparison charges, and short views.
 
 For changes to specialization or the VM, run the [Kani comparisons](docs/AUDIT.md#check-the-generated-rust)
-against the checked status and quota bytes. Regenerate the Rust fixtures
+against the checked status and quota bytes. For binding changes, run
+`status_packing_preserves_tables` too. Regenerate the Rust fixtures
 with `specialize` and review the diff instead of editing them by hand.
 
 Only for an intentional change to the shared vectors, use

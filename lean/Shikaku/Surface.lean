@@ -21,7 +21,8 @@ policy such as the one above, the remaining steps are the same:
 
 For a [byte policy](../../examples/fingerprint.shk), `checkNamed`
 retains a [plan](Surface/Plan.lean) with typed loads and all entry
-contracts. Only scalar entries reach `parse`'s bytecode path.
+contracts. [ByteFrontend](ByteFrontend.lean) uses the contracts
+to choose the bytecode format before lowering the plan.
 
 This translation is called *lowering*. The [typed core](Core.lean) needs
 only two identifier loads and equality. The
@@ -39,20 +40,6 @@ private def lookup {α : Type} (xs : List (String × α)) (key kind : String) : 
   match xs.lookup key with
   | some v => .ok v
   | none => .error s!"unknown {kind} '{key}'"
-
-/-- Keep both answers to "what kind of value is this?" For `request.job`,
-`ty` is `JobId`, while `table` and `index` tell the VM to read `id:0`. -/
-private structure Field where
-  ty : TypeExpr
-  table : String
-  index : UInt8
-
-/-- The order in an entry binding determines VM selector values. This
-is independent of declaration order, arm order, and any wire format. -/
-private structure Choice where
-  owner : String
-  selector : Selector
-  order : List String
 
 private structure Layout where
   fields : List (Path × Field) := []
@@ -90,7 +77,8 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
         pure (Selector.bit index)
       | "word" => pure (Selector.ordinal index)
       | _ => throw s!"{root}: expected a flag or word selector"
-    slots ← insertSlot slots (root, "") ⟨.app ty [], table, index⟩
+    let storage := if table == "flag" then TypeExpr.app "bool" [] else .app "u" [.num 64]
+    slots ← insertSlot slots (root, "") ⟨.app ty [], storage, table, index⟩
     slots := { slots with choices := (root, ⟨ty, selector, order⟩) :: slots.choices }
 
     -- Use <= last so even a 256-way selector uses a compact literal.
@@ -105,7 +93,8 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     let some ty := leaves.lookup path | throw s!"unknown field or payload '{path.1}.{path.2}'"
     let expected ← Schema.tableFor m ty
     unless table == expected do throw s!"{path.1}.{path.2}: expected a {expected} slot"
-    slots ← insertSlot slots path ⟨ty, table, index⟩
+    let storage := Schema.representation m ty
+    slots ← insertSlot slots path ⟨ty, storage, table, index⟩
 
     -- Retain even an unused byte field. A byte contract governs
     -- admission, so it cannot be lowered as a negatable Boolean.
@@ -120,7 +109,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     -- may be unused, read multiple times, or belong to an inactive
     -- arm. Only the closed entry has a concrete width for every slot.
     if table == "word" then
-      let .app "u" [.num n] := Schema.representation m ty
+      let .app "u" [.num n] := storage
         | throw s!"unresolved width for {path.1}.{path.2}"
       if n < 64 then slots := { slots with widths := (index, n) :: slots.widths }
 
@@ -424,8 +413,7 @@ predicate must be reachable, so an unchecked helper cannot hide in an
 accepted file. `conjoin_iff` proves the meaning of grouping typed clauses.
 [Check.lean](../Check.lean) tests the earlier parsing and binding steps
 against the independently specified bytes for the status policy. -/
-def checkNamed (source : String) : Except String Checked := do
-  let m ← readModule source
+def checkModule (m : Module) : Except String Checked := do
   let entry ← lookup m.predicates m.entry "entry predicate"
   let slots ← layout m entry
 
@@ -446,17 +434,31 @@ def checkNamed (source : String) : Except String Checked := do
   -- Keep both sets of obligations outside the decision. Sort by
   -- index so reordering entry bindings cannot change the contracts.
   let contracts := slots.contracts.mergeSort fun a b => a.1 <= b.1
-  return ⟨contracts, checks, slots.checks, policy⟩
+  -- Reuse the exact layout used to resolve the body. Do not infer the
+  -- host interface from loads: an unread field would disappear, and
+  -- neither a word nor its index distinguishes seconds from ticks.
+  let fields := slots.fields.mergeSort fun a b =>
+    if a.2.table == b.2.table then a.2.index <= b.2.index else a.2.table < b.2.table
+  let choices := slots.choices.mergeSort fun a b => a.1 < b.1
+  let host := Interface.mk m.entry entry.params fields choices
+  return ⟨host, contracts, checks, slots.checks, policy⟩
+
+/-- Parse and check the same module used to resolve nominal types. -/
+def checkNamed (source : String) : Except String Checked := do
+  checkModule (← readModule source)
 
 /-- Only a byte-free entry can be represented by the scalar compiler.
 Check the entire layout before resolving the plan, even when all byte
 fields are unused. No byte input can become a constant in bytecode. -/
-def parse (source : String) : Except String (Expr .flag) := do
-  let entry ← checkNamed source
+def Checked.scalarPolicy (entry : Checked) : Except String (Expr .flag) := do
   unless entry.contracts.isEmpty do
-    throw "byte inputs are supported by check, but not yet by compile"
+    throw "byte inputs require the marker 02 compiler and a byte-aware backend"
   match entry.specializeBytes [] with
   | .ok policy => return policy
   | .error _ => throw "undeclared byte input"
+
+/-- Ordinary compilation erases the interface only after checking it. -/
+def parse (source : String) : Except String (Expr .flag) := do
+  (← checkNamed source).scalarPolicy
 
 end Shikaku.Surface

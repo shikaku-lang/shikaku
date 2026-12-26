@@ -29,15 +29,15 @@ namespace Shikaku
 
 /-- Byte i is the low base-256 digit left after dropping i lower digits.
 The conversion to UInt8 takes the remainder modulo 256. -/
-private def digit (n : UInt64) (i : Nat) : UInt8 := (n.toNat / 256 ^ i).toUInt8
+def digit (n : UInt64) (i : Nat) : UInt8 := (n.toNat / 256 ^ i).toUInt8
 
 /-- Rebuild a word from least to most significant byte. Each step
 multiplies the higher part by 256 to make room for the next digit. -/
-private def fromLE (a b c d e f g h : UInt8) : UInt64 :=
+def fromLE (a b c d e f g h : UInt8) : UInt64 :=
   (a.toNat + 256 * (b.toNat + 256 * (c.toNat + 256 * (d.toNat +
     256 * (e.toNat + 256 * (f.toNat + 256 * (g.toNat + 256 * h.toNat))))))).toUInt64
 
-private theorem digits_roundtrip (n : UInt64) :
+theorem digits_roundtrip (n : UInt64) :
     fromLE (digit n 0) (digit n 1) (digit n 2) (digit n 3)
       (digit n 4) (digit n 5) (digit n 6) (digit n 7) = n := by
   -- Expand the eight divisions by powers of 256. Recombining successive
