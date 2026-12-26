@@ -1,10 +1,9 @@
 import Shikaku.Surface.Coverage
-import Shikaku.Surface.Selector
+import Shikaku.Surface.Plan
 import Shikaku.Surface.Schema
-import Shikaku.Widths
 
 /-!
-# Lowering a named policy to the typed core
+# Checking a named policy before lowering it to the typed core
 
 Where does `require q.job == g.job;` in [status.shk](../../examples/status.shk)
 get its operands? Start with the declarations from [`readModule`](Surface/Parser.lean).
@@ -20,6 +19,10 @@ policy such as the one above, the remaining steps are the same:
    It builds the same tree as `(eq.id id:0 id:1)` in
    [status.core.shk](../../examples/status.core.shk).
 
+For a [byte policy](../../examples/fingerprint.shk), `checkNamed`
+retains a [plan](Surface/Plan.lean) with typed loads and all entry
+contracts. Only scalar entries reach `parse`'s bytecode path.
+
 This translation is called *lowering*. The [typed core](Core.lean) needs
 only two identifier loads and equality. The
 [type guide](../../docs/TYPES.md#two-identifiers-two-jobs-for-the-type-checker)
@@ -29,26 +32,6 @@ shows why replacing one job with a window must be caught before this point.
 set_option autoImplicit false
 
 namespace Shikaku.Surface
-
-/-- A block has at least one requirement. Use the last one directly so
-we need no constant `true` at the end. In `status` the three calls give
-`eligible AND (matches AND valid)`. Each helper remains one subtree.
-This grouping fixes where the compiler will emit each AND. -/
-def conjoin (first : Expr .flag) : List (Expr .flag) → Expr .flag
-  | [] => first
-  | c :: rest => .and first (conjoin c rest)
-
-/-- On one fixed set of facts, the whole block is true exactly when
-each member is true. The quantifier ranges over the typed requirements
-in this Lean theorem. The policy itself executes a finite tree of ANDs. -/
-theorem conjoin_iff (f : Facts) (first : Expr .flag) (rest : List (Expr .flag)) :
-    (conjoin first rest).eval f = true ↔
-      ∀ c ∈ first :: rest, c.eval f = true := by
-  -- With no tail, both sides ask only about first. With a tail c :: rest,
-  -- the recursive call uses c as its new first. Generalize first so the
-  -- induction hypothesis applies there. Both sides then split into the
-  -- test of the old head and the condition on the remaining members.
-  induction rest generalizing first <;> simp [conjoin, Expr.eval, *]
 
 private abbrev Result := Except String
 
@@ -76,6 +59,7 @@ private structure Layout where
   choices : List (String × Choice) := []
   checks : List (Expr .flag) := []
   widths : List (UInt8 × Nat) := []
+  contracts : List (UInt8 × Bytes.Contract) := []
 
 /-- A single address space per table covers record fields, selectors,
 and payloads, including those that are mutually exclusive at runtime.
@@ -122,6 +106,15 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     let expected ← Schema.tableFor m ty
     unless table == expected do throw s!"{path.1}.{path.2}: expected a {expected} slot"
     slots ← insertSlot slots path ⟨ty, table, index⟩
+
+    -- Retain even an unused byte field. A byte contract governs
+    -- admission, so it cannot be lowered as a negatable Boolean.
+    if table == "bytes" then
+      let contract ← match ty with
+        | .app "[u8;]" [.num n] => pure (Bytes.Contract.exact n.toUInt64)
+        | .app "[u8;0..=]" [.num n] => pure (Bytes.Contract.bounded n.toUInt64)
+        | _ => throw s!"unresolved byte length for {path.1}.{path.2}"
+      slots := { slots with contracts := (index, contract) :: slots.contracts }
 
     -- Collect a guard at the binding, not the use. A narrow field
     -- may be unused, read multiple times, or belong to an inactive
@@ -177,6 +170,7 @@ private def word (f : Field) : Result (Expr .word) := do
 before erasure: a nominal timestamp is also a VM word. -/
 private def plainWord (getField : Path → Result Field) : Operand → Result (Expr .word)
   | .lit n => pure (.lit n)
+  | .len _ => throw "expected a scalar word"
   | .path p => do
     let f ← getField p
     let .app "u" [_] := f.ty | throw s!"expected a plain unsigned integer, got {f.ty}"
@@ -185,7 +179,7 @@ private def plainWord (getField : Path → Result Field) : Operand → Result (E
 /-- Erase the checked scalar types to v0.2 loads. `getField` uses
 the current scope and entry layout after `expand` handles calls. Every
 branch must produce an `Expr .flag`, so a bare word cannot act as a Boolean. -/
-private def lowerTest (getField : Path → Result Field) (test : Condition) :
+private def scalarTest (getField : Path → Result Field) (test : Condition) :
     Result (Expr .flag) := do
   match test with
   | .flag p =>
@@ -226,10 +220,7 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     let a ← getField start
     let c ← getField now
     return .within (← word a) (.lit width) (← word c)
-  | .sumCmp op negated a b c =>
-    let read := plainWord getField
-    let result := Expr.sumCmp op (← read a) (← read b) (← read c)
-    return if negated then .not result else result
+  | .sumCmp .. | .compareLen .. | .bytesEqual .. => throw "expected a scalar test"
   | .bits op a b =>
     -- Containment is directional: the second operand is the mask.
     let read := plainWord getField
@@ -255,6 +246,39 @@ private def lowerTest (getField : Path → Result Field) (test : Condition) :
     -- test that avoids adding the width to a machine word.
     return .within (← word a) (← word b) (← word c)
   | .call .. => throw "unexpanded predicate call"
+
+/-- The table check keeps a byte load distinct from an identifier
+or a word at the same numeric index. -/
+private def byteSlot (getField : Path → Result Field) (p : Path) : Result UInt8 := do
+  let f ← getField p
+  unless f.table == "bytes" do throw s!"expected a byte field, got {f.ty}"
+  return f.index
+
+private def wordTerm (getField : Path → Result Field) (arg : Operand) : Result WordTerm := do
+  match arg with
+  | .len p => return .len (← byteSlot getField p)
+  | _ => return .scalar (← plainWord getField arg)
+
+/-- Keep byte references symbolic through expansion. Plain sums take
+the same path as sums with lengths, including a sum on the right. -/
+private def lowerTest (getField : Path → Result Field) (test : Condition) :
+    Result Plan := do
+  let term := wordTerm getField
+  match test with
+  | .bytesEqual x y => return .bytesEqual (← byteSlot getField x) (← byteSlot getField y)
+  | .compareLen op a b =>
+    let x ← term a
+    let y ← term b
+    match op with
+    | "<" => return .compare .lt x y
+    | "<=" => return .compare .le x y
+    | "==" => return .compare .eq x y
+    | "!=" => return .neg (.compare .eq x y)
+    | _ => throw "unknown comparison"
+  | .sumCmp op negated a b c =>
+    let sum := Plan.sum op (← term a) (← term b) (← term c)
+    return if negated then .neg sum else sum
+  | _ => return .scalar (← scalarTest getField test)
 
 /-- State shared across sibling calls. `remaining` tracks the early size
 check, `callBudget` bounds repeated generic bindings, and `visited` records
@@ -298,7 +322,7 @@ list, not a lookup table where two arms could overwrite one another.
 The entry order then fixes both selector values and instruction order. -/
 private def lowerCases (m : Module) (slots : Layout) (scope : Scope)
     (param : String) (arms : List Arm)
-    (lower : LocalPayload → Condition → Build (Expr .flag)) : Build (Expr .flag) := do
+    (lower : LocalPayload → Condition → Build Plan) : Build Plan := do
   let root ← lookup scope param "parameter"
   let choice ← lookup slots.choices root "enum parameter"
   for arm in arms do
@@ -315,15 +339,15 @@ private def lowerCases (m : Module) (slots : Layout) (scope : Scope)
     let payload ← bindPayload m slots scope root arm
     if arm.negated then reserve 1
     let body ← lower payload arm.test
-    bodies := (if arm.negated then Expr.not body else body) :: bodies
+    bodies := (if arm.negated then Plan.neg body else body) :: bodies
   let first :: rest := bodies.reverse | throw "empty match"
-  return select choice.selector first rest
+  return .casesOf choice.selector first rest
 
 /-- The active path rejects cycles but allows a helper to be used twice.
 Passing a smaller depth to every call also makes termination explicit to
 Lean. A simple path visits at most the number of declared predicates. -/
 private def expand (m : Module) (slots : Layout) (active : List String)
-    (key : String) (scope : Scope) : Nat → Build (Expr .flag)
+    (key : String) (scope : Scope) : Nat → Build Plan
   | 0 => throw s!"recursive predicate '{key}'"
   | depth + 1 => do
     if active.contains key then throw s!"recursive predicate '{key}'"
@@ -354,11 +378,11 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         let nested ← bind scope target.params args
         expand m slots (key :: active) callee nested depth
       | _ =>
-        -- Each word costs one instruction, including a wide literal.
-        -- Charge the test and any negation even in inactive arms.
+        -- A plain word costs one instruction. A length needs at
+        -- least that much. This lower bound also counts inactive arms.
         reserve (match test with
           | .sumCmp _ negated .. => if negated then 5 else 4
-          | .bits .. => 3
+          | .bits .. | .bytesEqual .. | .compareLen .. => 3
           | _ => 1)
         liftM (lowerTest (resolve slots scope payload) test)
 
@@ -379,28 +403,28 @@ private def expand (m : Module) (slots : Layout) (active : List String)
             for (deny, test) in items do
               if deny then reserve 1
               let expr ← lower none test
-              terms := (if deny then Expr.not expr else expr) :: terms
+              terms := (if deny then Plan.neg expr else expr) :: terms
 
             -- Prepending gave us [c, b, a]. Starting at c yields
             -- a || (b || c) without emitting a synthetic false operand.
             let last :: rest := terms | throw "empty disjunction"
-            pure (rest.foldl (fun acc lhs => Expr.or lhs acc) last)
+            pure (rest.foldl (fun acc lhs => Plan.either lhs acc) last)
           | .cases param arms => lowerCases m slots scope param arms lower
-        clauses := (if clause.negated then Expr.not term else term) :: clauses
+        clauses := (if clause.negated then Plan.neg term else term) :: clauses
       catch msg =>
         throw s!"byte {clause.offset} in '{key}': {msg}"
 
     -- Undo the constant-time prepends before grouping the clauses.
     -- Changing this order could change both bytes and peak stack use.
     let first :: rest := clauses.reverse | throw "empty predicate"
-    return conjoin first rest
+    return .block first rest
 
 /-- Check one named module and return the entry's typed tree. Every
 predicate must be reachable, so an unchecked helper cannot hide in an
 accepted file. `conjoin_iff` proves the meaning of grouping typed clauses.
 [Check.lean](../Check.lean) tests the earlier parsing and binding steps
 against the independently specified bytes for the status policy. -/
-def parse (source : String) : Except String (Expr .flag) := do
+def checkNamed (source : String) : Except String Checked := do
   let m ← readModule source
   let entry ← lookup m.predicates m.entry "entry predicate"
   let slots ← layout m entry
@@ -412,17 +436,27 @@ def parse (source : String) : Except String (Expr .flag) := do
   -- the work before expanding the body; assemble still checks the
   -- entire emitted program independently of this early lower bound.
   let checks := slots.widths.mergeSort fun a b => a.1 <= b.1
-  let build : Build (Expr .flag) := do
+  let build : Build Plan := do
     reserve (4 * checks.length)
     expand m slots [] m.entry scope m.predicates.length
   let (policy, state) ← build.run {}
 
   for (key, _) in m.predicates do
     unless state.visited.contains key do throw s!"unreachable predicate '{key}'"
-  -- Hoist all word range checks outside calls and negations. A failed
-  -- check must deny even when the caller negates the entire match.
-  -- Keep a single accumulated Boolean live below each comparison.
-  -- Sorting by word index makes source binding order immaterial.
-  return Widths.protect checks (guardPolicy slots.checks policy)
+  -- Keep both sets of obligations outside the decision. Sort by
+  -- index so reordering entry bindings cannot change the contracts.
+  let contracts := slots.contracts.mergeSort fun a b => a.1 <= b.1
+  return ⟨contracts, checks, slots.checks, policy⟩
+
+/-- Only a byte-free entry can be represented by the scalar compiler.
+Check the entire layout before resolving the plan, even when all byte
+fields are unused. No byte input can become a constant in bytecode. -/
+def parse (source : String) : Except String (Expr .flag) := do
+  let entry ← checkNamed source
+  unless entry.contracts.isEmpty do
+    throw "byte inputs are supported by check, but not yet by compile"
+  match entry.specializeBytes [] with
+  | .ok policy => return policy
+  | .error _ => throw "undeclared byte input"
 
 end Shikaku.Surface

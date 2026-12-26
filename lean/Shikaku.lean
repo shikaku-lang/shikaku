@@ -37,8 +37,9 @@ The names below give several ways to explore the language.
   shows why only their deadlines need to reach the VM. [Widths](Shikaku/Widths.lean)
   proves that an entry can check narrow counters without changing the
   meaning of the mathematical sum.
-  [Bytes](Shikaku/Bytes.lean) models exact and bounded byte inputs
-  before their integration into the compiler and VM.
+  [Bytes](Shikaku/Bytes.lean) models exact and bounded byte inputs.
+  [Plan](Shikaku/Surface/Plan.lean) uses that model to evaluate
+  checked named entries before bytecode support is available.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.

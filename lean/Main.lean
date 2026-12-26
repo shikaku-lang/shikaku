@@ -100,11 +100,19 @@ private def inspectProgram (path : String) : IO Unit := do
     IO.println s!"{pc}  {stack.length} -> {next.length}  {mnemonic op}"
     stack := next
 
-/-- `compile` reads Shikaku v0.2 source (`.shk`). The other commands
+/-- `check` validates named source without asking a backend to emit
+it. `compile` reads Shikaku v0.2 source (`.shk`). The other commands
 start from v0.2 bytecode (`.shkc`), so they can inspect or specialize
 a file without its original source. -/
 def main (args : List String) : IO Unit := do
   match args with
+  | ["check", input] =>
+    let some text := String.fromUTF8? (← readBounded input 65536)
+      | throw <| IO.userError s!"{input}: expected UTF-8 source"
+    match Surface.checkNamed text with
+    | .error msg => throw <| IO.userError s!"{input}: {msg}"
+    | .ok entry => IO.println s!"checked named policy: {entry.contracts.length} byte inputs"
+
   | ["compile", input, output] =>
     -- The source limit counts UTF-8 bytes, including comments. Check
     -- that limit before decoding characters or invoking either parser.
@@ -135,4 +143,4 @@ def main (args : List String) : IO Unit := do
 
   | _ =>
     throw <| IO.userError
-      "usage: lake env lean --run Main.lean (compile INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"
+      "usage: lake env lean --run Main.lean (check INPUT | compile INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"

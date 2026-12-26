@@ -16,8 +16,8 @@ total operations on the admitted bytes: length and whole-value equality.
 A verifier expects a 32-byte public fingerprint. The caller supplies
 a candidate of up to 64 bytes. If the first 32 bytes match but there
 is a 33rd byte, the answer must be false. The examples below use the
-accepted syntax. The [compiler](../docs/GRAMMAR.md) does not accept
-byte inputs yet.
+accepted syntax. The [named frontend](../docs/GRAMMAR.md#named-policies)
+can check both examples. Bytecode emission is still pending.
 
 ```rust
 struct FingerprintCheck<const N: nat> {

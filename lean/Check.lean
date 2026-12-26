@@ -114,6 +114,121 @@ private def checkBytes : IO Unit := do
   unless totalCharge [maximum, 0] == some maximum && totalCharge [half, half] == none do
     throw <| IO.userError "incorrect byte-pair budget at the word limit"
 
+/-- Exercise the named frontend directly. Calling `reject` on a bad
+byte policy alone would be vacuous while the VM lacks byte inputs. -/
+private def checkByteSyntax : IO Unit := do
+  let checked (source : String) : IO Surface.Checked := do
+    match Surface.checkNamed source with
+    | .ok entry => return entry
+    | .error msg => throw <| IO.userError s!"unexpected frontend error: {msg}"
+  let bad (source : String) : IO Unit := do
+    if let .ok _ := Surface.checkNamed source then
+      throw <| IO.userError s!"frontend accepted invalid source: {source.take 180}"
+  let expect (actual wanted : Except Bytes.Error Bool) : IO Unit := do
+    match actual, wanted with
+    | .ok a, .ok b => if a == b then return
+    | .error a, .error b => if a == b then return
+    | _, _ => pure ()
+    throw <| IO.userError s!"byte frontend: expected {repr wanted}, got {repr actual}"
+
+  -- Reuse one checked tree for all snapshots. The RFC model receives
+  -- the two slots separately and uses its own preparation function.
+  let source ← IO.FS.readFile "../examples/fingerprint.shk"
+  let fingerprint ← checked source
+  let tag := List.replicate 32 (7 : UInt8)
+  for n in List.range 66 do
+    let candidate := List.replicate n (7 : UInt8)
+    expect (fingerprint.eval representatives [tag, candidate])
+      (Bytes.fingerprint (some tag) (some candidate) 3 32)
+  for i in List.range 32 do
+    expect (fingerprint.eval representatives [tag, tag.set i 8]) (.ok false)
+  expect (fingerprint.eval representatives [[]]) (.error .missingInput)
+  expect (fingerprint.eval representatives [[], tag]) (.error .lengthMismatch)
+  reject source
+
+  -- Moving the expected field to slot 2 leaves slot 0 unconstrained.
+  -- The third view must now satisfy the exact length contract.
+  let swapped ← checked (source.replace "bytes:0" "bytes:2")
+  expect (swapped.eval representatives [[], [], tag]) (.ok false)
+  expect (swapped.eval representatives [tag, tag, []]) (.error .lengthMismatch)
+
+  -- The upload example must use the current length, even at the word
+  -- boundary. Compare with addition in Nat, independently of lowering.
+  let uploadSource ← IO.FS.readFile "../examples/upload-window.shk"
+  let upload ← checked uploadSource
+  for (offset, count) in [(10, 2), (10, 3), (12, 0), (UInt64.ofNat (2^64 - 1), 1)] do
+    let f : FiniteFacts := { words := [offset, count] }
+    expect (upload.eval f.total [tag.take 12]) (.ok (decide (offset.toNat + count.toNat ≤ 12)))
+  reject uploadSource
+
+  -- Unused fields are mandatory before disjunction or negation.
+  -- The last policy has no byte operations at all. It still cannot
+  -- be emitted as a scalar program without losing its contract.
+  let byteSample (test : String) :=
+    "struct R { a: [u<8>; 0], b: [u8; 0..=4], ok: bool } " ++
+    "predicate p(r: R) { require " ++ test ++ "; } " ++
+    "entry p { r.ok = flag:0; r.b = bytes:1; r.a = bytes:0; }"
+  let yes : Facts := { representatives with flags := fun _ => true }
+  for test in ["!bytes_equal(r.a, r.b,)", "r.ok || bytes_equal(r.a, r.b)", "r.ok"] do
+    let entry ← checked (byteSample test)
+    expect (entry.eval yes [[], [1]]) (.ok true)
+    expect (entry.eval yes [[], tag]) (.error .lengthMismatch)
+    expect (entry.eval yes [[]]) (.error .missingInput)
+    reject (byteSample test)
+
+  -- Both orientations of a binary comparison and all three sum
+  -- positions accept length terms. The empty view has length zero.
+  for test in ["0 == len(r.a,)", "len(r.b) != 0", "len(r.a) < len(r.b)",
+      "len(r.a) + 1 <= len(r.b)", "0 + len(r.b) == 1", "len(r.a) < 1 + len(r.b)"] do
+    let entry ← checked (byteSample test)
+    expect (entry.eval yes [[], [1]]) (.ok true)
+  for test in ["r.a", "r.a == r.a", "r.a != 0", "len(r.ok) == 0",
+      "bytes_equal(r.a, r.ok)", "len(r.b)", "bytes_equal(r.a, r.b, r.a)",
+      "within(len(r.b), 1, 2)", "contains_bits(len(r.b), 1)", "0 <= len(r.b) < 2"] do
+    bad (byteSample test)
+
+  -- A length can exceed 64; a width sharing that parameter cannot.
+  -- Reject wrong kinds and malformed ranges even in unused records.
+  let good := byteSample "r.ok"
+  for ty in ["[u8]", "[u16; 1]", "[u8; 0..1]", "[u8; 1..=2]", "[u8; 0.. =2]",
+      "[u8; 0. .=2]", "[u8; 01]", "[u8; M]", "[u8; 18446744073709551616]"] do
+    bad (good.replace "[u8; 0..=4]" ty)
+  for decl in ["struct Bad([u8; 16]);", "enum Bad { Tag([u8; 1]) }",
+      "struct Bad<T> { x: [u8; T] }",
+      "struct S<const N: nat> { x: [u8; N], y: u<N> } struct Bad { s: S<65> }"] do
+    bad (decl ++ good)
+  for address in ["bytes:0", "bytes:256", "id:1", "word:1"] do
+    bad (good.replace "bytes:1" address)
+  bad (good.replace "r.b = bytes:1;" "")
+  discard <| checked (good.replace "0..=4" "0..=18446744073709551615")
+
+  -- Infer N from the declared bound, not the length supplied later.
+  -- Whole-parameter calls retain their names alongside both built-ins.
+  let generic :=
+    "struct Box<T> { item: T } " ++
+    "predicate len<const N: nat>(b: Box<[u8; 0..=N]>) { require len(b.item) == 0; } " ++
+    "predicate bytes_equal<T>(a: Box<T>, b: Box<T>) { require 0 + 0 == 0; } " ++
+    "predicate p(a: Box<[u8; 0..=0]>, b: Box<[u8; 0..=0]>) { " ++
+    "require len(a); require bytes_equal(a, b); require bytes_equal(a.item, b.item); } " ++
+    "entry p { a.item = bytes:0; b.item = bytes:1; }"
+  let entry ← checked generic
+  expect (entry.eval yes [[], []]) (.ok true)
+  bad (generic.replace "b: Box<[u8; 0..=0]>" "b: Box<[u8; 0]>")
+  bad (generic.replace "b: Box<[u8; 0..=0]>" "b: Box<[u8; 0..=1]>")
+  bad (generic.replace "0 + 0 == 0" "bytes_equal(a.item, b.item)")
+
+  -- An inactive arm cannot excuse an invalid input. A valid payload
+  -- still follows the host's selector order through a negated call.
+  let choice := "enum Op { Skip, Verify } struct V { x: [u8; 1], y: [u8; 0..=1] } " ++
+    "predicate p(o: Op, v: V) { require match o { Op::Verify => !bytes_equal(v.x, v.y), " ++
+    "Op::Skip => len(v.x) == 1, }; } " ++
+    "entry p { o = flag:0 [Skip, Verify]; v.x = bytes:0; v.y = bytes:1; }"
+  let selected ← checked choice
+  let no : Facts := { representatives with flags := fun _ => false }
+  expect (selected.eval yes [[7], [7]]) (.ok true)
+  expect (selected.eval no [[7], [7]]) (.ok false)
+  expect (selected.eval yes [[7], tag]) (.error .lengthMismatch)
+
 /-- Exercise the [core grammar](../docs/GRAMMAR.md#core-expressions)
 and the exact points where the format limits start rejecting programs. -/
 private def checkFrontend : IO Unit := do
@@ -966,6 +1081,7 @@ def main (args : List String) : IO Unit := do
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
   checkBytes
+  checkByteSyntax
   checkQuota
   checkNarrowQuota
   checkWidths

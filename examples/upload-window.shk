@@ -1,0 +1,16 @@
+// Frontend example: compare the endpoint with the actual payload length.
+struct Upload<const N: nat> {
+    payload: [u8; 0..=N],
+    offset: u64,
+    count: u64,
+}
+
+predicate fits(upl: Upload<4096>) {
+    require upl.offset + upl.count <= len(upl.payload);
+}
+
+entry fits {
+    upl.payload = bytes:0;
+    upl.offset = word:0;
+    upl.count = word:1;
+}
