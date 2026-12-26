@@ -263,9 +263,10 @@ A timeout is not evidence that a policy must deny, or that it is safe.
 ## Byte lengths
 
 Suppose a credential has a fixed 32-byte tag and a variable payload.
-The [proposed byte types](../rfcs/0000-byte-inputs.md) would use a
+[RFC 0002](../rfcs/0002-byte-inputs.md) uses a
 [constant parameter](GENERICS.md#constant-parameters) for a length
-known when the entry is specialized:
+known when the entry is specialized. The compiler does not yet accept
+this syntax:
 
 ```rust
 struct Credential<const N: nat> {
@@ -277,7 +278,7 @@ struct Credential<const N: nat> {
 For `Credential<4096>`, the payload can be empty or contain all 4,096
 bytes. The range describes possible **lengths**, not byte values or
 valid indices. The syntax borrows Rust's [array notation][array] and
-[range endpoints][range]. The bounded form is specific to this proposal.
+[range endpoints][range]. The bounded form is specific to Shikaku.
 
 | Type | Constraint on actual length `n` |
 | --- | --- |
@@ -299,6 +300,8 @@ offset 10 can take two bytes, not three. Reuse the quota relation with
 offset + count <= n
 ```
 
+In the [Lean model](../lean/Shikaku/Bytes.lean), `Bytes.fits_iff`
+proves this rule for any admitted view and any two `u64` operands.
 A zero-byte slice at offset 12 fits. A byte read there does not.
 Checking against 4,096 would authorize reading beyond the supplied
 data. The host or a checked decoder must establish the actual length

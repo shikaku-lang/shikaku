@@ -39,6 +39,17 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Widths.erase_correct
 #check Shikaku.Widths.entry_iff
 #check Shikaku.Widths.quota_decision
+#check Shikaku.Bytes.admit_erasure
+#check Shikaku.Bytes.View.length_le
+#check Shikaku.Bytes.View.len_eq
+#check Shikaku.Bytes.fits_iff
+#check Shikaku.Bytes.equal_iff
+#check Shikaku.Bytes.measured_le
+#check Shikaku.Bytes.totalCharge_eq
+#check Shikaku.Bytes.totalCharge_none_iff
+#check Shikaku.Bytes.preparePair_iff
+#check Shikaku.Bytes.fingerprint_decision
+#check Shikaku.Bytes.oversized
 #check Shikaku.Op.roundtrip
 #check Shikaku.decoded_size
 #check Shikaku.bytecode_correct
@@ -95,6 +106,17 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Widths.erase_correct
 #print axioms Shikaku.Widths.entry_iff
 #print axioms Shikaku.Widths.quota_decision
+#print axioms Shikaku.Bytes.admit_erasure
+#print axioms Shikaku.Bytes.View.length_le
+#print axioms Shikaku.Bytes.View.len_eq
+#print axioms Shikaku.Bytes.fits_iff
+#print axioms Shikaku.Bytes.equal_iff
+#print axioms Shikaku.Bytes.measured_le
+#print axioms Shikaku.Bytes.totalCharge_eq
+#print axioms Shikaku.Bytes.totalCharge_none_iff
+#print axioms Shikaku.Bytes.preparePair_iff
+#print axioms Shikaku.Bytes.fingerprint_decision
+#print axioms Shikaku.Bytes.oversized
 #print axioms Shikaku.Op.roundtrip
 #print axioms Shikaku.decoded_size
 #print axioms Shikaku.bytecode_correct

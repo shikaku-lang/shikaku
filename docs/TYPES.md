@@ -138,10 +138,11 @@ types equal. A nominal declaration such as `struct Tick(u<4>);`
 still requires another `Tick` or a fitting literal for a comparison.
 Even `u<1>` is an integer: it cannot replace a flag.
 
-The [byte input proposal](../rfcs/0000-byte-inputs.md) uses the same
-constant parameters for a different unit. In `[u8; 0..=N]`, the 8 is
+[RFC 0002](../rfcs/0002-byte-inputs.md) uses the same constant
+parameters for a different unit. In `[u8; 0..=N]`, the 8 is
 the width of an element in bits. `N` bounds the number of **bytes**.
 Two fields with the same bound can have different actual lengths.
+The compiler does not yet accept byte types.
 
 ## How the frontend checks a predicate
 

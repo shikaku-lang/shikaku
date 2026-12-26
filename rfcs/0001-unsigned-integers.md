@@ -475,7 +475,7 @@ could later bind the first octet to two `u<4>` values. A pattern
 would have to specify bit order, bounds, and what happens on a short
 input. A width alone says none of that.
 
-The [byte proposal](https://github.com/shikaku-lang/shikaku/pull/25)
-could share the constant machinery. In `[u8; 0..=N]` the 8 counts
-bits per element and `N` bounds the number of **bytes**. Neither
-type chooses a parser or permits reading beyond the actual input.
+[RFC 0002](0002-byte-inputs.md) reuses constant parameters for byte
+lengths. In `[u8; 0..=N]` the 8 counts bits per element and `N`
+bounds the number of **bytes**. Neither type chooses a parser or
+permits reading beyond the actual input.

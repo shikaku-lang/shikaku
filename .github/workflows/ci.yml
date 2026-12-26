@@ -47,6 +47,10 @@ jobs:
             Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
             Shikaku.Widths.entry_iff Shikaku.Widths.erase_correct Shikaku.Widths.protect_length \
             Shikaku.Widths.protect_stack Shikaku.Widths.quota_decision \
+            Shikaku.Bytes.admit_erasure Shikaku.Bytes.View.length_le Shikaku.Bytes.View.len_eq \
+            Shikaku.Bytes.fits_iff Shikaku.Bytes.equal_iff Shikaku.Bytes.measured_le \
+            Shikaku.Bytes.totalCharge_eq Shikaku.Bytes.totalCharge_none_iff \
+            Shikaku.Bytes.preparePair_iff Shikaku.Bytes.fingerprint_decision Shikaku.Bytes.oversized \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
             Shikaku.Surface.conjoin_iff Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
             Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
