@@ -113,6 +113,13 @@ Write `start`, `width`, and `now` for the three words, in ticks.
 four-instruction program accepts exactly when
 `start <= now < start + width`, using mathematical addition.
 
+Here the grant fixes `width`. The prover supplies two auxiliary values
+to justify a decision about that grant. In the
+[lifetime construction example](WITNESSES.md#how-long-must-a-grant-last),
+the issuer may choose `width` itself. That witness becomes part of the
+grant. A verifier must never replace a supplied lifetime with a longer
+one to make an expired grant pass.
+
 For an accepted grant, `age` counts elapsed ticks. The current tick
 uses one more tick of the lifetime. Call the number of valid ticks
 *after* this one `left`. A witness generator can compute both:

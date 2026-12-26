@@ -62,6 +62,25 @@ predicate satisfied(c: Caveat, r: Request) {
 The compiler checks that each [enum variant](docs/ENUMS.md) appears
 exactly once. Only the `ExpiresAt` arm can use `deadline`.
 
+**Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
+Today Shikaku checks the facts you supply. Our goal is to write one
+rule for both **issuing and verifying** a credential. Given a request
+for read access before tick 100, an issuer would construct credential
+bytes. Under the same conditions, the verifier must recover exactly
+those restrictions from the bytes. The bytes are the witness.
+See [future work on non-Boolean outputs](docs/WITNESSES.md).
+
+**The witness can itself be a program.** We can ask for one credential
+that passes the check, or for an issuer that constructs a credential
+for every feasible request. Even a [compiler](docs/WITNESSES.md#can-a-checker-produce-a-compiler)
+can be built this way. When designing language features, we favor rules
+that let Lean [derive a reusable procedure](docs/WITNESSES.md#from-one-witness-to-a-program)
+before the first request arrives.
+
+[Shikaku's design philosophy](docs/PHILOSOPHY.md) starts with a quota
+and asks what changes when we leave the request, the limit, or the
+program itself blank.
+
 In [the lease policy](examples/lease.shk), one predicate works for
 any resource type:
 
@@ -174,6 +193,14 @@ None of these execution paths needs Lean at runtime.
 
 ## Where we're headed
 
+**Smart compiler, deliberately simple VM.** Suppose a [grant](examples/grant.shk)
+began at tick 10. What's the shortest lifetime that still covers tick 39?
+An [eight-bit SAT experiment](docs/WITNESSES.md#can-sat-find-a-program)
+suggested a formula. [Lean proves](lean/Shikaku/Grant.lean) that the
+guarded formula gives the shortest lifetime for any feasible request.
+With a cap of 32 ticks it returns 30. The Rust VM can check coverage
+in four instructions. The search stays in Lean.
+
 **Every admitted authorization program must terminate with a well-defined
 result, within a statically established resource bound.** The VM checks
 stack depth, instruction budget, and input table lengths before running
@@ -195,10 +222,10 @@ model](docs/GENERICS.md#other-use-cases) (OCap). Alice could give a
 monitor an unforgeable handle that lets it read just that job's status.
 Passing the number 7 grants no such authority.
 
-**Smart contracts.** Today's VM returns a Boolean. We want to build a
-smart contract language on that foundation. Given the current state,
-a transaction, and explicit facts, a contract would describe the
-permitted next state and effects. The host would enforce the transition.
+**Smart contracts.** Given the current state, a transaction, and explicit
+facts, a contract could check a proposed next state and list of effects.
+Together they would be a [witness to a permitted transition](docs/WITNESSES.md#state-transitions).
+The host would commit the transition and perform the effects.
 
 **Denying an effect and consuming authority are independent operations.**
 For example, a request with the wrong token leaves the owner's launch
@@ -276,6 +303,13 @@ function with the interpreter for every input to the status program.
 For scalar programs the compiler preserves the meaning of the typed
 expression produced by the parser. The [finite-input proof](lean/Shikaku/Preparation.lean)
 characterizes successful execution of arbitrary scalar programs.
+
+Can the instructions themselves be a witness? In a [Lean experiment](docs/WITNESSES.md#can-a-checker-produce-a-compiler),
+we wrote one emission rule per scalar expression form. **Three lines of
+Lean** then [build the instruction list](lean/Shikaku/ScalarWitness.lean)
+and prove it follows the rules. For every typed scalar tree and every
+continuation, the list agrees exactly with the production compiler.
+
 For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
 predicts the peak stack depth and when an invocation yields a decision.
 Proving the byte compiler preserves the source decision remains open.

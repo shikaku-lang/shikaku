@@ -9,6 +9,7 @@ import Shikaku.Lease
 import Shikaku.Preparation
 import Shikaku.Quota
 import Shikaku.Rust
+import Shikaku.ScalarWitness
 import Shikaku.Status
 import Shikaku.Validation
 import Shikaku.Wasm
@@ -48,6 +49,9 @@ The names below give several ways to explore the language.
   [plan](Shikaku/Surface/Plan.lean) to marker 02. [ByteVM](Shikaku/ByteVM.lean)
   checks the file before admitting any inputs. [Interface](Shikaku/Interface.lean)
   encodes the nominal identities absent from both bytecode formats.
+* Start with a missing output. [ScalarWitness](Shikaku/ScalarWitness.lean)
+  constructs instructions from rules for each typed expression. Check
+  the stack effect first, then compare the exact code with `emit`.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.

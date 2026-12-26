@@ -29,6 +29,11 @@ limit? Can old programs change meaning? State what stays unchanged.
 
 ### How to check the design
 
+For a language feature, can Lean [derive a constructive solution](../docs/WITNESSES.md#evaluating-a-language-feature)
+ahead of time? Show what the host fixes, what the procedure could
+construct, and how a second requirement affects its choices. If the
+feature is useful only for checking, explain why.
+
 State the intended theorem and assumptions in plain language. Identify
 independent test oracles, boundary cases, and affected backends. Separate
 existing evidence from obligations for the implementation.

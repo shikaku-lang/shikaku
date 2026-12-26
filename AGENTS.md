@@ -7,6 +7,32 @@ The host owns trust decisions and effects.
 
 ## Design principles
 
+- **[Write Shikaku specifications from first principles](docs/PHILOSOPHY.md#write-shikaku-specifications-from-first-principles).**
+  Derive each `require` from the protocol, threat model, or an explicit
+  policy decision. Avoid translating the Rust under review line by line.
+  Where both outcomes are possible, give an allowed case and the
+  smallest change that must cause denial. A proof of agreement can
+  miss a mistake shared by the specification and the implementation.
+- **Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
+  For a proposed output, show how to supply it as an input to the same
+  rule. Name the facts the host fixes and the fields the builder may
+  choose. Prove that success satisfies the rule for that exact request.
+  Keep construction outside the v0.2 VM. See
+  [Future work on non-Boolean outputs](docs/WITNESSES.md) for the
+  grant example, proof obligations, and [Lean survey](docs/WITNESSES.md#tools-to-try-in-lean).
+- **Prefer language features that admit constructive solutions.** Can Lean
+  derive a bounded procedure ahead of time that finds a witness for
+  every feasible request? Show what the host fixes, what the procedure
+  may choose, and how a second requirement affects those choices.
+  Separate the costs of deriving the procedure, running it, and checking
+  its answer. A feature can be useful for checking alone. Explain where
+  construction stops and why. See the
+  [feature design questions](docs/WITNESSES.md#evaluating-a-language-feature).
+- **Smart compiler, deliberately simple VM.** Keep synthesis and search
+  in Lean. Emit only direct, statically bounded work for the Rust VM.
+  Show the cost of the whole generated program as inputs grow. Hiding
+  a quadratic search in one instruction or unrolling it into straight-line
+  code defeats the goal. See the [possible VM boundary](docs/WITNESSES.md#could-the-vm-return-a-witness).
 - [v0.2](docs/GRAMMAR.md#bytecode) is in development. Aim for a soft
   freeze of the core VM in the next release. Revisit a longer-term
   freeze after testing the formats across hosts.

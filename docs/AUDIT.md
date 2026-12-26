@@ -23,6 +23,15 @@ theorems are worth reading before the ShellGuard example:
   `executeFinite`, which tries each lookup, with `executeFinite_eq`,
   which justifies checking all three table lengths up front.
 
+The [witness experiments](WITNESSES.md) ask what happens when we leave
+an output open. [`Grant.shortest_spec`](../lean/Shikaku/Grant.lean) checks
+the proposed lifetime formula for all natural numbers, independently of
+the search that suggested it. In [ScalarWitness](../lean/Shikaku/ScalarWitness.lean),
+`Emits.sound` checks every derivation directly against the Lean VM.
+`emits_iff` identifies the unique instruction list. Compare `source_eq`
+with `driver_agrees`. The scalar paths agree even on errors, while
+the driver also supports marker 02 and can accept additional sources.
+
 For [the quota](../examples/quota.shk), read
 [`Quota.finite_decision`](../lean/Shikaku/Quota.lean). Check that the
 specification converts each word to a natural number **before** adding.
@@ -206,6 +215,10 @@ checks the exported terms without relying on Lean's kernel to judge them.
 ```sh
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+  Shikaku.ScalarWitness.build Shikaku.ScalarWitness.Emits.sound \
+  Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.emits_iff \
+  Shikaku.ScalarWitness.assemble_eq Shikaku.ScalarWitness.source_eq \
+  Shikaku.ScalarWitness.driver_agrees Shikaku.Grant.shortest_spec \
   Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
   Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
   Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
@@ -414,6 +427,26 @@ equivalent to `unix <= validUntil ↔ unix < validUntil` under the other
 conditions. The `cert-end` vector sets both to 500 and satisfies those
 conditions. The changed policy grants access, while the reference denies.
 The pinned-byte theorem also fails. Restore the original before rebuilding.
+
+Can the VM compute the right value while the instructions differ? In
+[`ScalarWitness.lean`](../lean/Shikaku/ScalarWitness.lean), reverse the
+operands in just the premises of the `and` rule. Add commutativity to
+the simplifier in `Emits.sound` to justify the reversed Boolean result.
+
+```diff
+-      Emits b (.and :: k) m → Emits a m out → Emits (.and a b) k out
++      Emits a (.and :: k) m → Emits b m out → Emits (.and a b) k out
+```
+
+```diff
+-    simp [*, Expr.eval, pack, run, step, window]
++    simp [*, Expr.eval, pack, run, step, window, Bool.and_comm]
+```
+
+Run `lake env lean Shikaku/ScalarWitness.lean`. The stack proof still
+passes. The `and` case of `Emits.agrees` fails. In particular, reading
+two different flag slots in opposite orders produces different programs.
+Restore both edits.
 
 For a different failure, change only `lt` to `le` in
 `../examples/status.core.shk`, or swap the `request.valid_from` and

@@ -111,6 +111,11 @@ Determinism describes how many solutions are possible on normal return.
 See [Compiling two procedures from one credential rule](MODES.md) for
 the difference between a producer and an implied check.
 
+Can we derive a producer from the rules themselves? The
+[witness survey](WITNESSES.md#how-to-find-a-witness) follows that
+question from Isabelle's predicate compiler and relational programming
+to [generator synthesis in Lean](WITNESSES.md#tools-to-try-in-lean).
+
 These are precedents for different parts of the [type system](TYPES.md).
 They do not all make the same choices about recursion or polymorphism.
 

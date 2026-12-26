@@ -10,6 +10,8 @@
    theorem, and follow the result all the way to a reader's reply.
 4. [Which role can supply an update?](TUF.md) Check a TUF delegation
    search, including what happens when the first role has no match.
+5. [What would make an answer right?](PHILOSOPHY.md) Start with one
+   rule and follow it from checking a request to constructing a program.
 
 Have Rust and no Lean installation? Start with the [12-byte example](../rust/README.md#quick-start).
 For the full demo, [compile and run the status policy](../README.md#run-the-policy).
@@ -42,8 +44,13 @@ path it uses and decides what to do with the answer.
 
 ## Future directions
 
-These guides describe proposals, not implemented features.
+These guides distinguish proposed features from the experiments you can run today.
 
+- [Non-Boolean outputs as witnesses](WITNESSES.md). Find a grant
+  lifetime, a credential, or a compiled program that satisfies a rule.
+  Try [synthesizing a formula with SAT](WITNESSES.md#can-sat-find-a-program).
+  Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
+  and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).
 - [One policy across services](DEPLOYMENT.md): publish a rule centrally,
   update local evaluators, and enforce it in a Rack application.
 - [Downstream backends](BACKENDS.md): write a generator in the target
@@ -68,6 +75,7 @@ Pick one question and follow it across that boundary.
 | Why do two spellings give one program? | [Parser](../lean/Shikaku/Parser.lean) and [`Expr`](../lean/Shikaku/Core.lean) | [Scalar compiler](../lean/Shikaku/Frontend.lean) and [file comparisons](../lean/Check.lean) |
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L92) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
+| Can Lean construct the same instructions from rules? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Construction, semantics, and exact agreement](../lean/Shikaku/ScalarWitness.lean) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
 | Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |
 | Why can scalar validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs) and [VM tests](../rust/tests/vm.rs) |

@@ -61,6 +61,13 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.decoded_size
 #check Shikaku.bytecode_correct
 #check Shikaku.compileSource_correct
+#check Shikaku.ScalarWitness.build
+#check Shikaku.ScalarWitness.Emits.sound
+#check Shikaku.ScalarWitness.build_eq
+#check Shikaku.ScalarWitness.emits_iff
+#check Shikaku.ScalarWitness.assemble_eq
+#check Shikaku.ScalarWitness.source_eq
+#check Shikaku.ScalarWitness.driver_agrees
 #check Shikaku.Surface.conjoin_iff
 #check Shikaku.Surface.Interface.run_eq
 #check Shikaku.Surface.TypeExpr.subst_comp
@@ -91,6 +98,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Status.specialized
 #check Shikaku.Status.specialized_iff
 #check Shikaku.Grant.decision_iff
+#check Shikaku.Grant.shortest_spec
 #check Shikaku.Status.decision_iff
 #check Shikaku.Status.refines
 #check Shikaku.Status.noninterference
@@ -136,6 +144,13 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.decoded_size
 #print axioms Shikaku.bytecode_correct
 #print axioms Shikaku.compileSource_correct
+#print axioms Shikaku.ScalarWitness.build
+#print axioms Shikaku.ScalarWitness.Emits.sound
+#print axioms Shikaku.ScalarWitness.build_eq
+#print axioms Shikaku.ScalarWitness.emits_iff
+#print axioms Shikaku.ScalarWitness.assemble_eq
+#print axioms Shikaku.ScalarWitness.source_eq
+#print axioms Shikaku.ScalarWitness.driver_agrees
 #print axioms Shikaku.Surface.conjoin_iff
 #print axioms Shikaku.Surface.Interface.run_eq
 #print axioms Shikaku.Surface.TypeExpr.subst_comp
@@ -163,6 +178,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Status.specialized
 #print axioms Shikaku.Status.specialized_iff
 #print axioms Shikaku.Grant.decision_iff
+#print axioms Shikaku.Grant.shortest_spec
 #print axioms Shikaku.Status.decision_iff
 #print axioms Shikaku.Status.refines
 #print axioms Shikaku.Status.noninterference
