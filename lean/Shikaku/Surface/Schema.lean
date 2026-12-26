@@ -33,6 +33,7 @@ def tableFor (m : Module) (ty : TypeExpr) : Result String := do
   | .app "bool" [] => return "flag"
   | .app "u" [_] => return "word"
   | .app "id" [] => return "id"
+  | .app "[u8;]" [_] | .app "[u8;0..=]" [_] => return "bytes"
   | _ => throw s!"expected a scalar, got {ty}"
 
 private def checkNames (m : Module) (keys : List String) : Result Unit := do
@@ -81,6 +82,9 @@ private def constraints (m : Module) (known : WidthParams) (vars : Parameters) :
       throw s!"expected a type parameter, got '{key}'"
     return []
   | .app "u" [width] => constant vars true width
+  -- A length alone imposes no width constraint. If another field
+  -- uses the same parameter in u<N>, its obligation still propagates.
+  | .app "[u8;]" [n] | .app "[u8;0..=]" [n] => constant vars false n
   | .app key args => do
     if let some record := m.records.lookup key then
       let some widths := known[key]? | throw s!"unresolved record '{key}'"
@@ -139,7 +143,7 @@ private def checkDeclarations (m : Module) : Result Unit := do
     for (_, payload) in variants do
       if let some ty := payload then
         discard <| constraints m known {} ty
-        discard <| tableFor m ty
+        if (← tableFor m ty) == "bytes" then throw "byte enum payloads are not supported"
 
   -- Every inferred argument is matched at a position whose kind and
   -- width constraint have already been checked in both signatures.
@@ -157,13 +161,14 @@ private def checkDeclarations (m : Module) : Result Unit := do
         discard <| constraints m known pred.generics ty
 
 /-- Keep counts across every predicate and entry parameter. Even an
-unused leaf needs its own slot. The three byte-sized index spaces are
+unused leaf needs its own slot. The four byte-sized index spaces are
 independent, so filling the flag table leaves all 256 ID slots free. -/
 private structure Budget where
   remaining : Nat := 65536
   flags : Nat := 0
   words : Nat := 0
   ids : Nat := 0
+  byteViews : Nat := 0
   leaves : List (Path × TypeExpr) := []
 
 private abbrev Check := StateT Budget Result
@@ -231,11 +236,27 @@ matched structurally. `infer_sound` lets us discard each substitution
 once all occurrences of every variable have agreed. -/
 private def checkCondition (m : Module) (pred : Predicate) (payload : Option Named)
     (test : Condition) : Check Unit := do
-  let field := project m pred payload
+  -- Classify before specialization. A generic T cannot acquire byte
+  -- operations just because one particular caller supplies a byte array.
+  let projected := project m pred payload
+  let field : Path → Check TypeExpr := fun p => do
+    let ty ← projected p
+    if (← tableFor m ty) == "bytes" then throw "use len or bytes_equal on byte fields"
+    return ty
+  let bytes : Path → Check Unit := fun p => do
+    let ty ← projected p
+    unless (← tableFor m ty) == "bytes" do throw s!"expected a byte field, got {ty}"
   let plain := fun (p : Path) => do
     let ty ← field p
     let .app "u" [_] := ty | throw s!"expected a plain unsigned integer, got {ty}"
     return ty
+  -- A length is a plain u64. Literals must already fit that width;
+  -- every other path must name a plain unsigned field or payload.
+  let term : Operand → Check Unit := fun arg => do
+    match arg with
+    | .lit _ => pure ()
+    | .path p => discard <| plain p
+    | .len p => bytes p
   match test with
   | .call key args =>
     let some target := m.predicates.lookup key | throw s!"unknown predicate '{key}'"
@@ -253,11 +274,19 @@ private def checkCondition (m : Module) (pred : Predicate) (payload : Option Nam
     let mid ← field b
     compareTypes (← field a) mid
     compareTypes mid (← field c)
+  | .bytesEqual a b =>
+    bytes a
+    bytes b
+  | .compareLen _ a b =>
+    term a
+    term b
   | .sumCmp _ _ a b c =>
-    for arg in [a, b, c] do
-      if let .path p := arg then discard <| plain p
+    term a
+    term b
+    term c
   | .bits _ a b =>
     match a, b with
+    | .len _, _ | _, .len _ => throw "lengths are not bit-test operands"
     | .lit _, .lit _ => pure ()
     | .lit n, .path p | .path p, .lit n => checkLiteral m (← plain p) n
     | .path p, .path q =>
@@ -300,8 +329,9 @@ private def addLeaf (m : Module) (path : Path) (ty : TypeExpr) : Check Unit := d
   let next := match table with
     | "flag" => { s with flags := s.flags + 1 }
     | "word" => { s with words := s.words + 1 }
+    | "bytes" => { s with byteViews := s.byteViews + 1 }
     | _ => { s with ids := s.ids + 1 }
-  if next.flags > 256 || next.words > 256 || next.ids > 256 then
+  if next.flags > 256 || next.words > 256 || next.ids > 256 || next.byteViews > 256 then
     throw s!"entry exceeds 256 {table} slots"
   set { next with leaves := (path, ty) :: next.leaves }
 

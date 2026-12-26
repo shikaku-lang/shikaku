@@ -110,7 +110,10 @@ lengths of borrowed arrays and slices before running a policy. The
 [Lean model](../lean/Shikaku/Bytes.lean) covers byte values and their
 contracts. The [window example](ARITHMETIC.md#byte-lengths) reuses
 the quota rule to check a range against the actual length of an input.
-The compiler and VM do not yet support byte inputs.
+The [named frontend](GRAMMAR.md#named-policies) checks byte inputs.
+[Checked entries](../lean/Shikaku/Surface/Plan.lean) retain all byte
+contracts separately from the predicate. Bytecode and VM support
+remain open.
 
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
 a service should accept, and for what purpose.

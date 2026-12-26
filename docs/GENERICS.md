@@ -227,6 +227,16 @@ for `3 + 2 * 4 = 11` total. Inputs 254 and 255 allow. Inputs 255 and
 256 deny: the comparison succeeds, but the second word exceeds 255.
 This is ordinary ordering, not a wraparound counter.
 
+For the [fingerprint example](../examples/fingerprint.shk), matching
+`FingerprintCheck<N>` against `FingerprintCheck<64>` would infer 64
+even for an empty candidate. A byte count alone need only fit a word.
+If a field also uses `u<N>`, the width constraint still applies.
+
+A helper accepting `Box<[u8; N]>` cannot take `Box<[u8; 0..=N]>`,
+even at zero. Structural matching checks the constructor as well as
+the argument. A helper accepting `Box<T>` may receive either, but
+cannot apply `len` to a field of unconstrained type `T`.
+
 ## What the type checker must establish
 
 ```rust
@@ -433,7 +443,7 @@ produce a missing discharge.
 | `Signed<Grant>` | A reusable envelope with a concrete payload. | Authenticated purpose, key selection, and verification. Compare [RFC 8725, sections 3.11 and 3.12][purpose]. |
 | `Redactable<T>` and `Disclosure<T>` | A salted original and a later choice of opening or commitment. | Prove the same commitment for a valid opening. A hidden subtree alone cannot establish that all critical fields were understood. |
 | `Instant<Clock>`, `Duration<Clock>` | A phantom argument could distinguish Unix seconds from monotonic ticks without storing another value. | Generic scalar wrappers and a shared-clock rule for `within`. [Today's rule](TYPES.md#how-the-frontend-checks-a-predicate) accepts any word as width. |
-| `[u8; 16]`, `[u8; 0..=32]` | Exactly 16 bytes versus at most 32. | The [length proposal](ARITHMETIC.md#byte-lengths) starts with byte strings. General collections need their own traversal bounds. |
+| `[u8; 16]`, `[u8; 0..=32]` | Exactly 16 bytes versus at most 32. | The [named frontend](GRAMMAR.md#named-policies) checks both forms. General collections need their own traversal bounds. |
 | `Signed<T, Scheme>` | Distinguish algorithms and tie key and signature types together. | A choice of algorithm must determine the related types. A signing method also needs the corresponding key and a correctness law. |
 | `Capability<R, A>` and C-lists | Describe the resource and allowed operations on a host-issued handle. A closed sum can describe a fixed set of handle types. | The host protects references and resolves them in the right C-list. A decoded record grants no authority. Open-ended collections might later need existential types. |
 

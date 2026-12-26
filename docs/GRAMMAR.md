@@ -123,6 +123,21 @@ The mask 12 selects bits 2 and 3, counting from bit 0 at the low end:
 the third requirement. The size limit is part of the policy, so the
 host supplies only the actual byte count.
 
+The [fingerprint](../examples/fingerprint.shk) and
+[upload window](../examples/upload-window.shk) examples use the
+[RFC 0002](../rfcs/0002-byte-inputs.md) frontend. Check the named
+source from `lean/` after `lake build`:
+
+~~~sh
+lake env lean --run Main.lean check ../examples/fingerprint.shk
+lake env lean --run Main.lean check ../examples/upload-window.shk
+~~~
+
+`check` validates named declarations, calls, and bindings. It does
+not assemble a program or establish final VM costs. `compile` rejects
+any entry with byte inputs until bytecode can carry those contracts,
+including inputs the predicate never reads.
+
 ```ebnf
 module      = { record | scalar | enumeration | predicate | entry }, EOF ;
 record      = "struct", name, [ typeParams ], "{", namedList, "}" ;
@@ -131,7 +146,8 @@ enumeration = "enum", name, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant     = name, [ "(", typeExpr, ")" ] ;
 typeParams  = "<", typeParam, { ",", typeParam }, [ "," ], ">" ;
 typeParam   = name | "const", name, ":", "nat" ;
-typeExpr    = name, [ "<", argument, { ",", argument }, [ "," ], ">" ] ;
+typeExpr    = byteType | name, [ "<", argument, { ",", argument }, [ "," ], ">" ] ;
+byteType    = "[", ("u8" | "u", "<", "8", ">"), ";", [ "0", "..=" ], (literal | name), "]" ;
 argument    = typeExpr | literal ;
 namedList   = named, { ",", named }, [ "," ] ;
 named       = name, ":", typeExpr ;
@@ -140,22 +156,25 @@ predicate   = "predicate", name, [ typeParams ], "(", namedList, ")", "{",
 requirement = "require", (condition, { "||", condition } | [ "!" ], matchExpr), ";" ;
 matchExpr   = "match", name, "{", arm, { ",", arm }, [ "," ], "}" ;
 arm         = name, "::", name, [ "(", name, ")" ], "=>", condition ;
-condition   = [ "!" ], (operand | call | bitTest)
-            | operand, comparison, term
-            | literal, comparison, operand
+condition   = [ "!" ], (operand | call | bitTest | byteTest)
+            | (operand | length), comparison, term
+            | literal, comparison, (operand | length)
             | operand, "<=", operand, "<", operand
             | sum, comparison, term
             | term, comparison, sum
-            | "within", "(", operand, ",", term, ",", operand, ")" ;
+            | "within", "(", operand, ",", scalarTerm, ",", operand, ")" ;
 comparison  = "==" | "!=" | "<" | "<=" ;
 sum         = term, "+", term ;
-bitTest     = ("contains_bits" | "intersects_bits"), "(", term, ",", term, [ "," ], ")" ;
-term        = operand | literal ;
+bitTest     = ("contains_bits" | "intersects_bits"), "(", scalarTerm, ",", scalarTerm, [ "," ], ")" ;
+byteTest    = "bytes_equal", "(", field, ",", field, [ "," ], ")" ;
+length      = "len", "(", field, [ "," ], ")" ;
+term        = scalarTerm | length ;
+scalarTerm  = operand | literal ;
 operand     = field | name ;
 call        = name, "(", name, { ",", name }, [ "," ], ")" ;
 field       = name, ".", name, { ".", name } ;
 entry       = "entry", name, "{", binding, { binding }, "}" ;
-binding     = field, "=", ("flag" | "word" | "id"), ":", byte, ";"
+binding     = field, "=", ("flag" | "word" | "id" | "bytes"), ":", byte, ";"
             | name, "=", ("flag" | "word"), ":", byte,
               "[", name, { ",", name }, [ "," ], "]", ";" ;
 ```
@@ -181,7 +200,7 @@ strict ordering. The decimal rules for `byte` and `literal` are
 - Declarations may appear in any order. Record, scalar, enum, and predicate
   names share a namespace with the built-in types. Field names are
   unique in a record, as are parameter names in a predicate.
-- Fields may contain scalars, records, or type parameters. Record declarations
+- Fields may contain scalars, byte types, records, or type parameters. Record declarations
   cannot depend on themselves, even indirectly or with changed type arguments.
   Scalars are `bool`, unsigned integers, `id`, and named wrappers.
   A declaration like `struct JobId(id);` gives the representation a
@@ -192,6 +211,16 @@ strict ordering. The decimal rules for `byte` and `literal` are
   The built-ins `u8`, `u16`, `u32`, and `u64` are aliases for `u<8>`,
   `u<16>`, `u<32>`, and `u<64>`. Only these four abbreviations exist.
   Neither `u<1>` nor any other integer is a Boolean.
+- `[u8; N]` requires exactly N bytes. `[u8; 0..=N]` accepts zero
+  through N bytes. Write `..=` without spaces inside the token. Each
+  form counts as one leaf. A bound is a decimal word or a constant
+  parameter. Neither byte form is a wrapper representation, an enum
+  payload, an identifier, or a Boolean.
+- Use `bytes_equal(a.x, b.y)` for whole-sequence equality across
+  any two byte fields. Use `len(a.x)` for the actual length as a
+  plain `u64` on either side of a comparison or in any sum position.
+  Lengths cannot occur in chains, bit tests, or `within`. Calls with
+  whole arguments such as `len(a)` still name user predicates.
 - Compare two plain unsigned integers of any widths by value. Named
   words require the same wrapper, even when the widths match.
   Identifiers of the same type support only `==` and `!=`.
@@ -209,7 +238,7 @@ strict ordering. The decimal rules for `byte` and `literal` are
   and all operands of a chain remain paths.
 - A sum comparison has exactly one `+`, on either side of `==`, `!=`,
   `<`, or `<=`. Each term can be a plain unsigned field, a plain
-  unsigned payload bound in the current arm, or a decimal word literal.
+  unsigned payload bound in the current arm, a length, or a decimal word literal.
   Widths may differ. Even three `u64` literals are legal here. Nominal
   words are excluded. A sum cannot stand alone, appear in a chain, or
   supply another sum or a window argument. The complete comparison can
@@ -219,7 +248,7 @@ strict ordering. The decimal rules for `byte` and `literal` are
   literal must fit its partner; two literals use `u64`. Its Boolean
   result can be negated directly with `!`.
 - A requirement such as `require a.ok || !b.ok || check(c);` succeeds
-  if any alternative holds. Each `!` binds only to its flag, call, or bit test.
+  if any alternative holds. Each `!` binds only to its flag, call, bit test, or byte test.
   Group alternatives to the right and evaluate every branch in source
   order. A match is a whole requirement. Use a helper predicate to
   include a match or several requirements in one alternative.
@@ -227,6 +256,9 @@ strict ordering. The decimal rules for `byte` and `literal` are
   position, with matching nominal types. Predicates cannot capture caller names.
   A module has at most 32 predicates, all reachable from the single
   entry predicate, and no direct or indirect recursion.
+- Bind every byte leaf to its own `bytes:i` slot, including unused
+  leaves. This separate table has indices 0 through 255. The reference
+  evaluator checks all its declared lengths before evaluating the policy.
 - Bind every scalar leaf, enum selector, and payload exactly once at
   the entry. Use distinct slots within each table: `flag` for Booleans, `word` for
   unsigned words, and `id` for identifiers. Bindings are explicit even
@@ -275,7 +307,7 @@ Calling `advanced` with two `Sample<8>` records fixes `N` to 8. A
   one list must be distinct and cannot shadow built-in types or top-level
   declarations. Value parameters and arm binders cannot shadow the
   predicate's generic parameters. A type parameter stands for one complete
-  type, never a constructor. Type arguments may be scalars, records, or enclosing
+  type, never a constructor. Type arguments may be scalars, byte types, records, or enclosing
   type parameters. Enums remain whole predicate parameters only.
 - The argument for `const N: nat` must be a decimal word literal or the name
   of an enclosing constant parameter. No expressions or runtime facts

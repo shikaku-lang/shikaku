@@ -56,10 +56,11 @@ structure Record where
   generics : Parameters
   fields : List Named
 
-/-- Each operand is a single path or a decimal word. A sum is never
+/-- An operand is a path, a byte length, or a decimal word. A sum is never
 itself an operand, so the syntax cannot demand a word for its result. -/
 inductive Operand where
   | path (p : Path)
+  | len (p : Path)
   | lit (n : UInt64)
 
 /-- The alternatives in a simple requirement or a match arm.
@@ -69,6 +70,8 @@ inductive Condition where
   | flag (field : Path)
   | compare (op : String) (lhs rhs : Path)
   | compareLit (op : String) (literalFirst : Bool) (field : Path) (value : UInt64)
+  | compareLen (op : String) (a b : Operand)
+  | bytesEqual (a b : Path)
   | chain (lo mid hi : Path)
   | sumCmp (op : SumCmp) (negated : Bool) (a b c : Operand)
   | bits (op : BitTest) (a b : Operand)
@@ -156,12 +159,18 @@ private def lex (source : String) : Except String (List Token) := do
     -- Only adjacent punctuation forms a compound token. In particular,
     -- whitespace cannot turn two slashes into a comment.
     if let some prev := out.back? then
+      -- A second dot starts the range token. Only an immediately
+      -- adjacent '=' can complete it. No grammar rule accepts '..'.
+      if prev.text == ".." && prev.offset + 2 == pos && c == '=' then
+        out := out.pop.push ⟨"..=", prev.offset⟩
+        continue
       if prev.offset + 1 == pos then
         if c == '/' && prev.text == "/" then
           out := out.pop
           comment := true
           continue
-        if (c == '=' && ["!", "<", "="].contains prev.text) ||
+        if (c == '.' && prev.text == ".") ||
+            (c == '=' && ["!", "<", "="].contains prev.text) ||
             (c == '>' && prev.text == "=") || (c == ':' && prev.text == ":") ||
             (c == '|' && prev.text == "|") then
           out := out.pop.push ⟨prev.text.push c, prev.offset⟩
@@ -303,6 +312,31 @@ private def readWidth (params : List String) : P TypeExpr := do
   expect ">"
   return .app "u" [arg]
 
+/-- After '[', read one octet type and one bound. The first zero
+in `[u8; 0]` is already a complete bound unless followed by `..=`.
+Keep the constructor separate from the bound so that ordinary type
+inference distinguishes exact zero from bounded zero. -/
+private def byteType (params : List String) : P TypeExpr := do
+  unless ← accept "u8" do
+    expect "u"
+    expect "<"
+    expect "8"
+    expect ">"
+  expect ";"
+  let bound : P TypeExpr := do
+    if ← startsNumber then return .num (← wordValue).toNat
+    let key ← name
+    unless params.contains key do throw s!"unknown byte length '{key}'"
+    return .var key
+  let first ← bound
+  if ← accept "..=" then
+    unless first == TypeExpr.num 0 do throw "byte length range must start at zero"
+    let limit ← bound
+    expect "]"
+    return .app "[u8;0..=]" [limit]
+  expect "]"
+  return .app "[u8;]" [first]
+
 /-- Each recursive call consumes one level of the type depth budget.
 We know the enclosing parameters now. The schema pass checks whether
 a positional argument must be a type or a number, even for forward
@@ -310,6 +344,7 @@ references. A decimal is always a leaf, never a constructor. -/
 private def readType (params : List String) : Nat → P TypeExpr
   | 0 => throw "type expression exceeds 32 levels"
   | depth + 1 => do
+    if ← accept "[" then return ← byteType params
     if ← startsNumber then return .num (← wordValue).toNat
     let key ← name
     if params.contains key then
@@ -363,6 +398,17 @@ def parseIndex (s : String) (offset : Nat) : Except String UInt8 := do
 
 private def operand : P Operand := do
   if ← startsNumber then return .lit (← wordValue)
+  -- A projected argument distinguishes the length operation from
+  -- a user predicate named len taking whole parameters. Leave those
+  -- calls untouched for the ordinary predicate parser.
+  if let callee :: paren :: _ :: dot :: _ ← get then
+    if callee.text == "len" && paren.text == "(" && dot.text == "." then
+      discard takeToken
+      discard takeToken
+      let p ← path
+      discard <| accept ","
+      expect ")"
+      return .len p
   return .path (← path)
 
 /-- The instruction always compares `a + b` with `c`. Equality is
@@ -383,6 +429,14 @@ private def sumComparison (op : Token) (sumFirst : Bool) (a b c : Operand) : P C
 parameters. Preserve calls such as `contains_bits(r)` even for a helper
 declared later. Inside an arm, a bare payload name is a scalar too. -/
 private def call (key : String) (binder : Option String) : P Condition := do
+  -- Whole parameters still name a helper, even if it is declared
+  -- later. The built-in requires exactly two projected fields.
+  if key == "bytes_equal" then
+    let args ← separated ")" path
+    if args.all (fun p => p.2.isEmpty) then return .call key (args.map Prod.fst)
+    let [a, b] := args | throw "bytes_equal expects two fields"
+    if a.2.isEmpty || b.2.isEmpty then throw "bytes_equal expects two fields"
+    return .bytesEqual a b
   unless key == "contains_bits" || key == "intersects_bits" do
     return .call key (← separated ")" name)
   let args ← separated ")" operand
@@ -441,6 +495,7 @@ private def condition (binder : Option String) : P Condition := do
   | .lit n, .path p => return .compareLit op.text true p n
   | .path p, .lit n => return .compareLit op.text false p n
   | .lit _, .lit _ => throw s!"byte {op.offset}: expected a path in a binary comparison"
+  | .len _, _ | _, .len _ => return .compareLen op.text lhs rhs
 
 /-- Check the shape after parsing the whole condition. This keeps
 leading '!' unambiguous without a precedence rule for comparisons. -/
@@ -449,7 +504,7 @@ private def simple (negated : Bool) (binder : Option String := none) : P Conditi
   let test ← condition binder
   if negated then
     match test with
-    | .flag _ | .call .. | .bits .. => pure ()
+    | .flag _ | .call .. | .bits .. | .bytesEqual .. => pure ()
     | _ => throw s!"byte {start.offset}: '!' expects a flag or predicate call"
   return test
 

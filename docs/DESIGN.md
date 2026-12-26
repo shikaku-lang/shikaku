@@ -35,7 +35,11 @@ For a worked example of the source and core types in the first step,
 see the [type system guide](TYPES.md).
 
 1. [Parser](../lean/Shikaku/Parser.lean) selects either the core grammar or
-   the [named frontend](../lean/Shikaku/Surface.lean). Both produce an `Expr .flag`.
+   the [named frontend](../lean/Shikaku/Surface.lean). The named
+   frontend first builds a [checked entry](../lean/Shikaku/Surface/Plan.lean).
+   It separates mandatory byte contracts from the decision. For now,
+   only entries without byte inputs can continue to assembly. Both
+   compilation paths produce an `Expr .flag`.
    [Core](../lean/Shikaku/Core.lean) defines the meaning of that typed tree.
 2. [Compiler](../lean/Shikaku/Compiler.lean) emits left operand, right operand,
    then operator. The continuation argument is the code that should

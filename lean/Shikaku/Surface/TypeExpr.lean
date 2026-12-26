@@ -65,6 +65,8 @@ instance : LawfulBEq TypeExpr where
 def render : TypeExpr → String
   | .var key => key
   | .num n => toString n
+  | .app "[u8;]" [n] => "[u8; " ++ render n ++ "]"
+  | .app "[u8;0..=]" [n] => "[u8; 0..=" ++ render n ++ "]"
   | .app key [] => key
   | .app key args => key ++ "<" ++ String.intercalate ", " (args.map render) ++ ">"
 
@@ -99,8 +101,11 @@ theorem subst_comp (s t : String → TypeExpr) (x : TypeExpr) :
 An unsigned scalar stores a single constant leaf: count its width,
 but do not charge again for the `u` tag. Thus `u64` retains its cost
 of one even when normalized to `u<64>` for structural matching. The
-parser and schema checker permit no nested type under this tag. -/
-private def headCost (key : String) : Nat := if key == "u" then 0 else 1
+same rule applies to a byte length. The brackets in the two internal
+tags cannot occur in a source identifier, so neither tag can shadow a
+record. The parser permits only a single constant under each tag. -/
+private def headCost (key : String) : Nat :=
+  if key == "u" || key == "[u8;]" || key == "[u8;0..=]" then 0 else 1
 
 /-- Combine argument measurements with `join`. Varying `cost` lets
 us charge each parameter for the type or constant replacing it. -/

@@ -265,8 +265,8 @@ A timeout is not evidence that a policy must deny, or that it is safe.
 Suppose a credential has a fixed 32-byte tag and a variable payload.
 [RFC 0002](../rfcs/0002-byte-inputs.md) uses a
 [constant parameter](GENERICS.md#constant-parameters) for a length
-known when the entry is specialized. The compiler does not yet accept
-this syntax:
+known when the entry is specialized. The named frontend checks
+this declaration, but byte inputs cannot yet be emitted as bytecode:
 
 ```rust
 struct Credential<const N: nat> {

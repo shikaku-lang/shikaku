@@ -66,6 +66,10 @@ jobs:
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
+      - name: Check named byte inputs without emitting bytecode
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
+          lake env lean -DwarningAsError=true --run Main.lean check ../examples/upload-window.shk
       - name: Compare compiler output to the proved programs
         run: |
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc

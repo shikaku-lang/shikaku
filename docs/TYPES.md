@@ -142,7 +142,10 @@ Even `u<1>` is an integer: it cannot replace a flag.
 parameters for a different unit. In `[u8; 0..=N]`, the 8 is
 the width of an element in bits. `N` bounds the number of **bytes**.
 Two fields with the same bound can have different actual lengths.
-The compiler does not yet accept byte types.
+The [named frontend](GRAMMAR.md#named-policies) checks byte types
+and bindings. Bytecode emission for these entries is still pending.
+A byte field cannot stand in for an `id`, even when both are 16 bytes.
+Only `bytes_equal` compares byte fields; `len` produces a plain `u64`.
 
 ## How the frontend checks a predicate
 

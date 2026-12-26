@@ -1,0 +1,14 @@
+// Frontend example: check the complete value, including its length.
+struct FingerprintCheck<const N: nat> {
+    expected: [u8; 32],
+    candidate: [u8; 0..=N],
+}
+
+predicate matches(f: FingerprintCheck<64>) {
+    require bytes_equal(f.candidate, f.expected);
+}
+
+entry matches {
+    f.expected = bytes:0;
+    f.candidate = bytes:1;
+}
