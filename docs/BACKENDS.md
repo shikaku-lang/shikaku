@@ -137,6 +137,12 @@ rules out a function that also logs a secret. Prove that the checker
 accepts the intended templates as well: a checker that rejects every
 translation would satisfy the implication vacuously.
 
+Could the rules for checking a translation also construct one?
+[Compilation as witness construction](WITNESSES.md#can-a-checker-produce-a-compiler)
+starts with two operands and a comparison. A rule that fixes one exact
+translation gives the builder no choice. To optimize, admit several
+translations, prove each sound, and compare their costs.
+
 ### Which artifact should Lean read?
 
 For a runtime-specific experiment, disassemble a function and model the

@@ -18,6 +18,12 @@ The expression tree has no recursive definitions, quantifiers, dynamic
 evaluation, or loops. Its size bounds the number of instructions. Byte
 equality also needs a [bound on content comparisons](ARITHMETIC.md#byte-lengths).
 
+**Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
+A future compiler could derive a procedure that fills in one of the
+inputs. The completed inputs must pass the original Boolean check.
+[Finding a witness](WITNESSES.md) may cost much more than checking it.
+Only the check runs in the v0.2 VM.
+
 The reference compiler is a Lean library plus a file driver. The Rust
 crate is an independently written `no_std` interpreter. A contiguous
 32-element stack needs neither persistent nodes nor reference counts.

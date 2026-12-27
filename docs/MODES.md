@@ -6,6 +6,12 @@ a compiler would need to emit an issuer as well. The example uses a
 bounded list of first-party caveats. There is no credential codec,
 cryptographic primitive, or mode checker in the current VM.
 
+This is one application of [non-Boolean outputs as witnesses](WITNESSES.md).
+With all four arguments supplied, `valid` asks a yes or no question.
+The two procedures below leave one argument open. The bytes an issuer
+produces and the body a verifier recovers each fill that argument.
+Supplying the result must make the same rule true.
+
 ## What Mercury contributes
 
 A [type](TYPES.md) tells us what a value can be. A mode tells us what

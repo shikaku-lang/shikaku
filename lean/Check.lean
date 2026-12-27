@@ -40,15 +40,26 @@ set_option autoImplicit false
 
 open Shikaku ShellGuard ShellGuard.Examples
 
+/-- Exercise both executable scalar compilers on the same source, including
+the cases at the stack and instruction limits. Compare failures as well as
+successes so that a changed reason for rejection is visible. -/
+private def compareScalar (source : String) : IO (Except String (List UInt8)) := do
+  let reference := compileSource source
+  match reference, ScalarWitness.sourceViaRules source with
+  | .ok a, .ok b => if a == b then return reference
+  | .error a, .error b => if a == b then return reference
+  | _, _ => pure ()
+  throw <| IO.userError s!"scalar compilers disagree on {source.take 70}"
+
 /-- Keep a compiler error visible when a positive example fails. -/
 private def requireOk (source : String) : IO (List UInt8) := do
-  match compileSource source with
+  match ← compareScalar source with
   | .error e => throw <| IO.userError e
   | .ok bytes => return bytes
 
 /-- Negative tests require rejection, independently of diagnostic wording. -/
 private def reject (source : String) : IO Unit := do
-  if let .ok _ := compileSource source then
+  if let .ok _ := ← compareScalar source then
     throw <| IO.userError s!"unexpectedly compiled: {source.take 70}"
 
 /-- Wrap `true` in `count` copies of a prefix, closing each parenthesis.
@@ -900,7 +911,7 @@ private def checkExpansion : IO Unit := do
   let full := many ++ " require p0(x);"
   unless (← requireOk (full ++ finish)).length == 4 + 2 * 1024 do
     throw <| IO.userError "failed to fill the instruction budget"
-  let .error e := compileSource (full ++ " require p0(x);" ++ finish)
+  let .error e ← compareScalar (full ++ " require p0(x);" ++ finish)
     | throw <| IO.userError "unbounded sum expansion"
   unless e.contains "expanded policy exceeds 1024 instructions" do throw <| IO.userError e
 
@@ -915,7 +926,7 @@ private def checkExpansion : IO Unit := do
       path ++ ".ok; } entry p { " ++ path ++ ".ok = flag:0; }"
     if i == 11 then discard <| requireOk source
     if i == 15 then
-      let .error e := compileSource source | throw <| IO.userError "unbounded type expansion"
+      let .error e ← compareScalar source | throw <| IO.userError "unbounded type expansion"
       unless e.contains "type expansion budget" do throw <| IO.userError e
 
   -- 512 calls with 128 arguments cost 512 * 129 units, even though
@@ -930,7 +941,7 @@ private def checkExpansion : IO Unit := do
     let source := defs ++ s!" entry p{i+1}" ++ " { x.ok = flag:0; }"
     if i == 7 then discard <| requireOk source
     if i == 8 then
-      let .error e := compileSource source | throw <| IO.userError "unbounded call expansion"
+      let .error e ← compareScalar source | throw <| IO.userError "unbounded call expansion"
       unless e.contains "call expansion budget" do throw <| IO.userError e
 
       -- The original first-order language already accepted this wide
@@ -963,7 +974,7 @@ private def checkCaveat : IO Unit := do
   -- host has assigned ForJob a position, point to the missing case.
   let more := (source.replace cases (cases ++ " ForJob(id),")).replace
     "flag:0 [ReadOnly, ExpiresAt];" "word:2 [ReadOnly, ExpiresAt, ForJob]; c.ForJob = id:0;"
-  match compileSource more with
+  match ← compareScalar more with
   | .ok _ => throw <| IO.userError "accepted a new variant with no arm"
   | .error err =>
     unless err.contains "missing variants: ForJob" do throw <| IO.userError err

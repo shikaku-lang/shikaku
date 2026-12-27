@@ -1,0 +1,617 @@
+# Future work on non-Boolean outputs
+
+**Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
+
+Suppose Alice wants a credential for **read access before tick 100**.
+The issuer produces bytes. The verifier accepts them for a read at
+tick 99. Did the issuer get it right?
+
+Try dropping the deadline. The read at tick 99 still works. To catch
+the mistake we need a stronger test. Given the same trusted facts, the
+verifier must recover **exactly the body Alice requested**, including
+both restrictions in order. Checking a single successful use misses
+the extra authority the issuer gave away.
+
+We want to write that rule once. A *witness* is a value we can supply
+as an input to make the rule true with the other inputs held fixed.
+By changing which arguments the caller supplies, the compiler could
+derive an issuer and a verifier alongside the ordinary check. Compare
+the [credential sketch](MODES.md). A mode tells us which arguments
+are already known and which must be supplied on success.
+
+| Procedure | Caller supplies, besides the key and facts | Procedure must find |
+| --- | --- | --- |
+| Issue | Requested body | Bytes encoding that body with a valid tag |
+| Verify and decode | Credential bytes | The authenticated body satisfying the request |
+| Check | Body and bytes | Nothing. Decide whether they agree and satisfy the rule. |
+
+The host authorizes issuance separately. No procedure may invent
+a trusted fact, choose a different key, or weaken a requested caveat.
+Verification at tick 100 needs a fresh decision.
+
+**Status.** Shikaku v0.2 checks supplied inputs. It has no issuer,
+mode checker, or output instructions. Start with [a grant](#how-long-must-a-grant-last),
+try [a compiler in Lean](#can-a-checker-produce-a-compiler), run the
+[SAT experiment](#can-sat-find-a-program), or jump to the
+[research survey](#how-to-find-a-witness). The
+[VM possibilities](#could-the-vm-return-a-witness) are experiments
+to consider after the Lean work, outside the soft freeze.
+
+## What a builder owes the caller
+
+Write `P(x, w)` for the rule, `x` for everything the caller fixes, and
+`w` for the designated output. A builder may return `w` only if checking
+`P(x, w)` with those same inputs succeeds and yields `true`. It can
+run the checker on the result or rely on a proof connecting the two
+procedures. An untrusted producer still needs an independent check.
+
+For the [issuer](MODES.md#what-a-proof-would-have-to-establish), with
+the specified key relationship, snapshot, and sufficient budgets, the
+success condition becomes
+
+```text
+issue(key, facts, requested) = ok(bytes)
+    implies verify(key, facts, bytes) = ok(requested)
+```
+
+There are several stronger claims we might want. Prove each separately.
+
+- **Existence.** Which requests have a solution? A builder that always
+  fails satisfies the implication above.
+- **Completeness.** Whenever a solution exists in the stated domain,
+  does the procedure find one? A complete enumeration makes a stronger
+  promise still. It must include every solution.
+- **Choice.** Are several answers acceptable? Require a unique encoding
+  when the protocol needs one. To promise a minimum, give the objective
+  and prove that no other permitted witness costs less.
+- **Resources.** Bound the size of a witness, the work to find one,
+  and the work to check one separately. Even a finite search can be
+  impractical when checking one answer is cheap.
+
+A false check rejects **one candidate**. An exhaustive search with no
+matches can rule out **all candidates** in its domain. An unsupported
+mode, a timeout, or a failed admission establishes neither. Preserve
+these distinctions even when the host withholds the same reply.
+
+## From one witness to a program
+
+A grant starts at tick 10. A lifetime of 30 ticks covers tick 39.
+Ask again at tick 40 and that answer fails. What could we have built
+ahead of time that would answer **both** requests?
+
+With all inputs supplied, evaluating `P(x, w)` checks one assignment.
+Leave `w` open and we have a satisfiability problem. For a fixed request
+`x`, does any `w` make the predicate true? When the unknowns have a
+finite bit representation, we can encode that question as Boolean
+satisfiability (SAT). The ordinary VM just checks the supplied values.
+
+Now leave **the program** open. Find one procedure that works for
+every feasible request. We choose the procedure before learning `x`.
+In Lean, let `X` be the admitted requests and `W` the candidate values.
+Suppose we can always produce a candidate, even when none will pass.
+Pair the executable function `g` with a proof that it finds a witness
+whenever one exists. In a proposition, Lean reads the Boolean `P x w`
+as `P x w = true`.
+
+```lean
+variable {X W : Type}
+
+def Builder (P : X → W → Bool) :=
+  {g : X → W // ∀ x, (∃ w, P x w) → P x (g x)}
+```
+
+With that proof, a single Boolean check can decide satisfiability.
+If the candidate passes, it exhibits a witness. Conversely, if any
+witness exists, the proof guarantees that the candidate passes.
+Run both blocks together with `lake env lean --stdin` from `lean/`.
+
+```lean
+example (P : X → W → Bool) (b : Builder P) (x : X) :
+    P x (b.val x) ↔ ∃ w, P x w :=
+  ⟨fun h => ⟨b.val x, h⟩, b.property x⟩
+```
+
+Here `b.val` is the program and `b.property` is its proof. Only return
+the candidate when the check succeeds. The type describes what to build.
+Deriving an efficient program from a particular rule is the hard part.
+
+The same idea applies at several levels.
+
+| Rule | Fixed inputs | Witness for one instance | Reusable procedure |
+| --- | --- | --- | --- |
+| [Grant coverage](#how-long-must-a-grant-last) | Start, current tick, and cap | Lifetime | Choose a lifetime |
+| [Credential verification](MODES.md) | Key, trusted facts, and requested body | Credential bytes | Issue a credential |
+| [Ledger transition](#state-transitions) | Prior state and consensus rules | Valid block | Construct a block |
+| [Instruction selection](#can-a-checker-produce-a-compiler) | Typed expression and continuation | Instruction list | Compile an expression |
+
+For the last row, the instructions must work for every admitted input
+to the policy. The compiler in turn must work for every expression in
+its domain. These are two different promises.
+
+### Evaluating a language feature
+
+**Prefer rules that admit constructive solutions.** Ask whether the
+compiler can use the structure of the rule to derive a direct procedure.
+When comparing two ways to express a feature, try these questions.
+
+1. **What may we leave open?** The grant issuer may choose a lifetime.
+   The host fixes the clock. Choosing a convenient time would answer
+   a different question.
+2. **What happens when we add another requirement?** At tick 39 with
+   a cap of 32, the possible lifetimes are 30 through 32. Suppose the
+   issuer also requires at least 31 ticks. Choosing 30 first and then
+   checking the new requirement misses both remaining solutions.
+   Keeping the interval until both bounds are known lets us choose 31.
+3. **What work remains per request?** Distinguish the cost of deriving
+   a procedure in Lean, running it on fresh facts, and checking its
+   answer. A finite search can still be too expensive to repeat.
+
+This is a design preference. A feature can earn its place solely as a
+check. State which [modes](MODES.md) are useful, which need search, and
+which must stay under host control. A missing construction strategy
+says nothing about whether the predicate is satisfiable.
+
+## How long must a grant last?
+
+The [grant](../examples/grant.shk) starts at tick 10. It must cover
+tick 39. Suppose the issuer lets us choose the lifetime, up to 32 ticks.
+The existing [four-instruction check](../lean/Shikaku/Grant.lean)
+takes the start, lifetime, and current tick. The cap is an extra
+requirement on the issuer's choice.
+
+First check `start <= now`. Otherwise no lifetime can work. The age
+is `now - start` ticks, and the end is exclusive. To include the
+current tick, the lifetime must exceed the age by at least one.
+
+```text
+age = 39 - 10 = 29
+30 <= lifetime <= 32
+```
+
+All three lifetimes pass. If we ask for the shortest, choose 30.
+At tick 42 we would need at least 33 ticks, so there is no solution.
+At tick 9 the first check already failed.
+
+Even a correct answer can disclose information. A builder that chooses
+30 or 31 according to a private flag could reveal that flag to the
+recipient. Limit what the builder can see and check what the caller
+can learn, as in the [reply history example](LEAN.md#from-an-answer-to-a-reply).
+
+This gives a direct constructor. After the start check, reject if
+`age >= cap`. Otherwise return `age + 1`. Checking the cap first
+makes the addition safe even for a machine word. With `age = u64::MAX`
+no representable lifetime works. Compare the existing
+[interval proof](../lean/Shikaku/Time.lean) and the different role
+of [private proof witnesses](PROVING.md#two-witnesses-for-a-grant)
+when a verifier already knows which grant to check.
+
+## Can a checker produce a compiler?
+
+Given a typed source expression, can we find instructions that implement
+it? The instructions would be the witness. We need one program that works
+for **every** admitted input. Finding code that agrees with the source
+on one particular snapshot would let a single Boolean literal win.
+
+**For every scalar expression, yes.** The [Lean experiment](../lean/Shikaku/ScalarWitness.lean)
+gives one rule for each of the 15 forms of [typed expression](../lean/Shikaku/Core.lean).
+Once those rules are in place, **the entire executable instruction builder
+is three lines of Lean**.
+
+```lean
+def build {t : Ty} (e : Expr t) (k : List Op) : {out // Emits e k out} := by
+  cases e <;> exact ⟨_, by constructor <;> exact (build _ _).property⟩
+termination_by structural e
+```
+
+Read `Emits e k out` as a relation between an expression `e`, a known
+list of instructions `k` that must run afterward, and the finished list
+`out`. The [subtype](https://lean-lang.org/doc/reference/latest/Basic-Types/Subtypes/)
+pairs that list with a proof of the relation. Look at the first
+underscore in `⟨_, ...⟩`. **That's where the program goes.**
+
+How can a proof fill in the blank? Here is the rule for less than.
+
+```lean
+  | lt {a b : Expr .word} {k m out : List Op} :
+      Emits b (.lt :: k) m → Emits a m out → Emits (.lt a b) k out
+```
+
+Suppose we want to compare word 0 with word 1 and then negate the
+result. Lean splits on the expression. Only the `lt` rule matches.
+Its first premise calls for code for the right child. The recursive
+proof fixes `m` to `[.word 1, .lt, .not]`. That list becomes the
+continuation for the left child. The second proof fixes `out` to
+`[.word 0, .word 1, .lt, .not]`. We build from the right so the VM
+can run from the left. Each recursive call gets a strict subtree.
+
+Lean resolves these choices by unification **when elaborating `build`**.
+At runtime the proof is erased. What remains traverses the tree and
+prepends one instruction per node. There is no runtime proof search.
+The rules specify each translation by hand. A test for semantic
+equivalence alone would leave the construction problem open.
+
+After [building Shikaku](LEAN.md#ask-lean), run `lake env lean --stdin`
+from `lean/` and supply this example. The last line checks every tree
+and continuation, including ones that fail when the VM executes them.
+
+```lean
+import Shikaku.ScalarWitness
+open Shikaku Shikaku.ScalarWitness
+
+#eval serialize (build (.lt (.word 0) (.word 1)) [.not]).val
+example {t : Ty} (e : Expr t) (k : List Op) : (build e k).val = emit e k := build_eq e k
+```
+
+The proof separates three questions.
+
+- **Does the code work?** `Emits.sound` checks each derivation directly
+  against the Lean VM with any previous stack, continuation, and total
+  facts. Neither the builder nor this proof uses the [reference emitter](../lean/Shikaku/Compiler.lean).
+- **Is it exactly the same code?** `emits_iff` says that a list follows
+  the rules if and only if it equals `emit e k`. Try [reversing the two
+  operands of AND](AUDIT.md#make-the-proof-fail) to see why this matters.
+- **Does it give the same file?** With the shared parser, size checks,
+  and encoder, `source_eq` proves agreement on bytes and errors for
+  every input string. By `driver_agrees`, every scalar success gives
+  the same bytes through the [compiler driver](../lean/Shikaku/ByteFrontend.lean).
+  The driver still uses `emit` and also accepts marker 02 programs.
+  This experiment covers scalar instruction selection. It leaves the
+  parser, byte lowering, and Rust implementation as separate questions.
+
+### What would an optimizer choose?
+
+Exact agreement with `emit` leaves no room for a cheaper translation.
+Give the relation two proved alternatives for `!(a <= b)` on words.
+
+| Translation | Operations in execution order | Instructions |
+| --- | --- | ---: |
+| Direct | Load `a`, load `b`, compare with `<=`, negate | 4 |
+| Reversed | Load `b`, load `a`, compare with `<` | 3 |
+
+Both read the same slots and need a peak of two stack entries. The
+second wins on instruction count among these two choices. Discovering
+the rewrite is a separate problem from choosing it.
+
+A tempting rewrite of `x == x` to `true` shows why equivalence on total
+facts is insufficient. If `x` reads `word:7`, the original expression
+needs eight words. The constant needs none. A short table that
+used to produce `MissingInput` could now pass. Preserve the
+[admission requirements](../lean/Shikaku/Preparation.lean), width
+checks, [byte contracts](GRAMMAR.md#byte-contracts), and
+[interface](INTERFACE.md). Validate the new costs independently and
+say which budgets the comparison assumes.
+
+## Can SAT find a program?
+
+At tick 39, a Boolean satisfiability (SAT) solver can find a lifetime
+that works for **this request**. Instead, let the unknowns describe a
+**program**. What formula could we run again tomorrow, without a solver?
+
+Try a small family of formulas for the [grant](#how-long-must-a-grant-last).
+Choose three eight-bit constants `a`, `b`, and `c`. Compute
+`a * start + b * now + c` modulo 256. Keep the cap as a separate check.
+We supply the form of the expression and the requests by hand. The
+solver picks constants that satisfy the four constraints.
+
+Run `lake env lean --stdin` from `lean/` with the following input.
+**Expect a counterexample.** We deliberately claim no constants work
+so that Lean's SAT-backed `bv_decide` prints a satisfying assignment.
+
+```lean
+import Std.Tactic.BVDecide
+
+abbrev Tick := BitVec 8
+
+def covers (s n cap w : Tick) : Prop := s ≤ n ∧ n - s < w ∧ w ≤ cap
+
+def candidate (a b c s n : Tick) : Tick := a*s + b*n + c
+
+example (a b c : Tick) :
+    ¬ (covers 10 39 32 (candidate a b c 10 39) ∧
+       covers 11 39 29 (candidate a b c 11 39) ∧
+       covers 10 40 31 (candidate a b c 10 40) ∧
+       covers 10 39 30 (candidate a b c 10 39)) := by
+  unfold covers candidate
+  bv_decide
+```
+
+With just the first request, one run returned `(0, 0, 32)`. Always
+returning 32 fails the next request. With all four it returned
+`(255, 1, 1)`. Why? The last three caps each leave exactly one legal
+lifetime. Increasing the start by one reduces the result by one.
+Increasing the current tick by one adds one. Since 255 represents -1
+modulo 256, the formula simplifies to `now - start + 1`.
+
+**The examples suggest a formula. They do not prove it.** In particular,
+the eight-bit expression wraps at age 255. In [`Grant.shortest`](../lean/Shikaku/Grant.lean)
+we first require `start <= now` and `now - start < cap`. Only then do
+we increment the age. `shortest_spec` proves over **all natural numbers**
+that failure means no solution and success gives the least one.
+The guard and generalization are ours. The proof uses the original
+`validAt` predicate and needs no solver result or new axiom.
+
+### How would we automate the search?
+
+For a fixed candidate program `g`, ask for a request `x` and witness
+`w` satisfying
+
+```text
+P(x, w) AND NOT P(x, g(x))
+```
+
+A model shows exactly where the program misses an available answer.
+Add that request to the examples, synthesize again, and repeat. This is
+*counterexample-guided inductive synthesis* (CEGIS). With a faithful
+encoding, a proof of unsatisfiability establishes that `g` works whenever
+any witness exists. Conversely, if `P(x, g(x))` holds, we already have a
+witness. So that one check also decides feasibility. This assumes a total
+`g` on admitted inputs. For a minimum, also look for a valid `w` cheaper
+than its answer. Exhausting a grammar only rules out programs in that
+grammar.
+
+The [scalar builder](#can-a-checker-produce-a-compiler) needs no solver
+because each expression has one applicable rule. A better target for
+search is the [three-instruction comparison](#what-would-an-optimizer-choose).
+Give the solver a budget, typed loads, and comparisons. Let it discover
+the operand order. Prove the rewrite once in Lean and let every subsequent
+compilation use it directly.
+
+### From a relation to reusable code
+
+- [Comfusy, definition 1][comfusy] turns a choice in supported theories
+  into a feasibility test and expressions that compute a witness. For
+  the grant these are the guard and the incremented age.
+- [Sketch][sketch] uses cooperating SAT queries to fill holes and look
+  for counterexamples. [Synthesis of Loop-free Programs][loop-free]
+  uses satisfiability modulo theories (SMT) to choose the order and
+  wiring of a collection of operations. The constraint encoding can be
+  quadratic in the number of components. The resulting straight-line
+  program only runs the operations. Solver time is a separate cost.
+- [Arjun][arjun] can synthesize Boolean functions of the inputs, called
+  *Skolem functions*, and write them as Verilog or an AND-inverter graph.
+  Such a circuit can be far larger than a short program over whole words.
+- [Quantitative syntax-guided synthesis][qsygus] puts costs on grammar
+  choices. Restrict the grammar to cheap operations and check actual
+  stack depth separately. Two trees of the same size can have different
+  peaks because the right child runs with the left result still live.
+
+## How to find a witness
+
+Start from the typed rule, while names, types, and dependencies are
+still available. The same predicate might support several procedures.
+Choose a strategy for each requested [mode](MODES.md), then check that
+the procedure keeps every requirement.
+
+1. **Schedule known producers.** Mark the caller's inputs as known.
+   If a primitive can produce a missing value from known arguments,
+   schedule it and mark its results as known. Repeat until the output
+   is available and all checks have run. In the [issuer](MODES.md#schedule-the-requirements-at-compile-time),
+   computing the tag makes encoding possible. In verification, decoding
+   supplies a tag to check. Reject a missing producer or a dependency
+   cycle in this fragment.
+2. **Propagate constraints.** Unify equal terms and narrow intervals
+   before considering alternatives. The grant reduces an entire word
+   of choices to two endpoints. A direct constructor can return the
+   lower one. Do this once in the compiler when the rule permits it.
+3. **Compare alternatives.** For a small finite set, enumerate candidates
+   and minimize a stated cost. A larger compiler could save the best
+   translations of each subtree. Keep alternatives when one needs
+   fewer instructions but the other uses less stack.
+4. **Ask a solver.** For interacting constraints, a solver could
+   propose data for Lean to check with the original rule. To establish
+   impossibility, justify the encoding in the other direction too.
+   Every real solution must give a solution to the encoded problem.
+
+### Prior art
+
+- [Mercury](INFLUENCES.md#logic-programming-types-and-modes) gives a
+  vocabulary for inputs, outputs, and determinism. Isabelle/HOL's
+  [`code_pred`][isabelle] infers modes for inductive rules and derives
+  executable equations with correctness theorems. Depth-first execution
+  can still diverge. Termination and resource bounds need their own arguments.
+- [Rupicola, section 2.2][rupicola] leaves a target stack program
+  unknown. Applying a proof rule for addition creates two smaller
+  compilation goals and determines how to join their results. This
+  is the precedent for the `Emits` example above.
+- [The CoCompiler][cocompiler] reimplemented four compiler passes as
+  relations to translate between Lustre and C. Running backwards
+  recovers a possible source. C outside the compiler's image needed
+  additional normalization. Shikaku bytecode likewise cannot tell us
+  whether a word originally represented a timestamp or a tick.
+- [Multi-stage Relational Programming, table 1][staged] measures what
+  happens when part of the work runs ahead of a query. For `proofo 3`,
+  staging took 325 ms and proof synthesis took 1,097 ms. The unstaged
+  query exceeded five minutes. On `replicate-unknown` the staged query
+  took 288 ms against 237 ms unstaged. Measure compilation, construction,
+  and checking separately before drawing conclusions for Shikaku.
+- [A Proof-Carrying File System, section V][pcfs] separates incomplete
+  proof search from checking evidence at the point of use.
+  [Miniscript's planner][miniscript] works out which available assets
+  a particular spending path needs and estimates its weight before
+  gathering the final evidence. A plan can be useful even when another
+  party still has to act. It cannot stand in for their approval.
+
+## Tools to try in Lean
+
+Keep the compiler in Lean. The following libraries are research leads
+for separate experiments. The [main build](../lean/lakefile.toml)
+continues to use Lean's standard library.
+
+- **[Aesop][aesop]** searches for proofs using configurable rules.
+  Goals can share unknowns. In `Emits`, solving one premise fixes
+  the continuation for the other. Try a dedicated rule set when
+  ordinary constructor application stops being enough.
+- **[Palamedes][palamedes]** uses [Aesop proof search][pal-search] to
+  synthesize a generator for a predicate `P`. We found no SAT call in
+  that synthesis path. A generator's *support* is the set of values it
+  can produce. Use `cgenerator_search` to retain a `CorrectGen P`,
+  which pairs the generator with a proof that its support equals `P`.
+  This says nothing about the chance of seeing a particular sample
+  within a fixed budget. The [paper, section 6][pal-paper] reports
+  successful synthesis on 30 of 32 main benchmarks. It found generators
+  for 80% in under three seconds. Sampling them is a separate cost.
+- **[Specimen][specimen]** derives random generators, deterministic
+  enumerators, and partial checkers from inductive relations. Its
+  [Cedar example][cedar] generates an environment and a well-typed
+  authorization policy together. Try it for testing mode schedules
+  and generating valid compiler inputs. A fuel-limited checker can
+  run out of fuel. Generated tests leave the general theorem open.
+- **`bv_decide`** can suggest a candidate as above. Proving the
+  eight-bit minimum directly with it on Lean 4.37.1 introduced a
+  `_native.bv_decide` axiom outside the project's allowlist. For
+  refutations, [LRAT-Catcher][lrat] offers kernel checking. A certificate
+  about a Boolean formula still needs a proof connecting that formula
+  to the intended policy.
+- **[LeanCSP][leancsp]** models constraint satisfaction problems.
+  Its [assignment checker][sat] uses Lean's kernel to check a proposed
+  solution. Its [pseudo-Boolean refutation path][unsat] uses a native
+  evaluation axiom. Check the assumptions of each path against the
+  [axiom audit](AUDIT.md#a-second-implementation) before using a result.
+
+### What a small experiment established
+
+A standalone experiment used [Palamedes at `c2012b84`][palamedes] on
+Lean 4.31.0 with Shikaku's [scalar definitions at `1a5a77de`][scalar].
+It was run separately from the repository's [pinned toolchain](../lean/lean-toolchain).
+The `Emits` example above also runs on the pinned toolchain without
+Palamedes.
+
+- **One solution.** For a load, literal, and comparison, the rules
+  fixed the intermediate instruction list. Palamedes eliminated that
+  unknown and produced a generator returning the finished list directly.
+- **Two solutions.** Given both translations of `!(a <= b)`, the
+  sampler could draw either. A separate Lean interpreter collected
+  both, proved the list contained exactly the permitted solutions,
+  and selected the three-instruction program even with the longer
+  one listed first. Lean checked both translations on total facts,
+  any incoming stack, and any continuation.
+- **An interval.** After the start check, Palamedes took the derived
+  bounds on the lifetime. The interpreter returned `[30, 31, 32]` at
+  tick 39 and `[]` at tick 42. We separately wrote a direct constructor
+  and proved it returns the minimum whenever a solution exists. With
+  a cap of `u64::MAX` it still returned 30 at tick 39.
+
+The interpreter handled returns, binary choices, and guards. It reported
+unsupported generators separately from an empty solution list. The
+experiment supplied the arithmetic reduction and the rewrite rule by
+hand. It did not derive an issuer or a general compiler from Shikaku
+source, encode the instructions, or verify the Rust implementation.
+
+## Could the VM return a witness?
+
+**Smart compiler, deliberately simple VM.** Keep the compiler in Lean.
+The first target for a generated builder is an ordinary Lean function.
+There are two places where a hard search might arise.
+
+- **While compiling the rule.** Lean can look for a schedule, rewrite
+  constraints, or prove that a direct formula works for every request.
+  The formula can use facts that will only arrive at runtime.
+- **After a request arrives.** Some choices depend on the actual data
+  and still need search. Keep that work in Lean too. Give the Rust VM
+  the finished candidate and the ordinary checking program.
+
+If Lean can derive a cheap construction, could it also emit bytecode
+for it? Consider two possible experiments.
+
+### Encode a small choice with existing predicates
+
+Suppose the issuer offers exactly two lifetimes, 30 and 32 ticks,
+and promises the shorter one whenever possible. For the same start
+and current tick, validity at 30 implies validity at 32. Lean could
+prove that fact once and generate a wrapper for two Boolean checks.
+
+| Valid for 32? | Valid for 30? | Result |
+| --- | --- | --- |
+| No | No | No offered lifetime works |
+| Yes | No | Return 32 |
+| Yes | Yes | Return 30 |
+
+Run both checks on one snapshot. Treat an error or the impossible
+fourth combination as a failure. For a start at tick 10, tick 39
+selects 30, tick 40 selects 32, and tick 42 selects neither. Today
+the wrapper can call the same [grant program](../lean/Shikaku/Grant.lean)
+twice with different lifetimes. Charge eight VM instructions in total
+and account for the wrapper separately.
+
+The wrapper decodes a choice specific to this menu. Generating
+one check per possible `u64` would take `2^64` checks. Even generating one
+check per bit needs a single consistent choice. If the permitted
+two-bit answers are `01` and `10`, both bits can individually be one,
+yet `11` is invalid.
+
+### Return a fixed record directly
+
+A future format could describe typed output slots and a success flag.
+Lean would emit straight-line instructions to fill a bounded scratch
+record. The VM would validate the layout, initialized fields, stack,
+storage, and cost up front. Release the complete record only on success.
+On failure the caller gets no usable partial output. Prove that passing
+the record back to the original rule succeeds for the fixed inputs.
+
+Require an example that justifies extending the VM. Compare the whole
+cost with a Lean builder and today's Boolean checker, including output
+bytes and repeated work. Unrolling a comparison of every pair of
+`n` fields still costs `n * (n - 1) / 2` comparisons. A static bound
+doesn't make that a good lowering. Keep unification, backtracking,
+and solver calls out of the instruction set. If no simple lowering
+exists, keep the procedure in Lean.
+
+## State transitions
+
+A contract could check a candidate next state, effects, and remaining
+authority together. The host must commit them against the same state
+that was checked. A valid transition can record a denied action.
+In the [launch example](../README.md#where-were-headed), the host
+must consume an already committed handoff even if the final check
+errors and no witness is returned. An affine type could limit reuse
+inside a program. It cannot by itself prevent a concurrent replay.
+
+For a ledger, fix the prior state and check a proposed block.
+[The Extended UTXO Model, section 4][eutxo] gives a narrower precedent.
+Given a valid transition and a corresponding ledger, the authors show
+how to construct a transaction when the remaining constraints are
+satisfiable and the target state is nonfinal. Choosing a desirable
+transition is a separate problem.
+A rule that allows an empty block may have a trivial witness. Selecting
+transactions and reaching consensus are additional tasks.
+
+## What to try next
+
+Try the rule-derived builder in place of `emit`. Check scalar fragments
+inside byte policies too. Use exact agreement to test the migration.
+Before allowing more than one translation, decide what the host can
+observe and how to compare resource costs. In particular, a program
+that uses less budget can succeed where its predecessor ran out.
+Check the [exact artifact the host installs](BACKENDS.md#validate-each-translation).
+
+Self-hosting would be a further experiment. Could Shikaku express a
+bounded checker for its own translations, and could the same witness
+machinery then produce a compiler? Keep Lean as the compiler unless
+the language developed for policies can do this on its own merits.
+A chain of checked builds would still need an independently reviewed
+starting point and a meaningful translation theorem. Reproducing the
+previous compiler's output alone would also reproduce its mistakes.
+
+[comfusy]: https://lara.epfl.ch/~kuncak/papers/KuncakETAL10Comfusy.pdf#page=3
+[sketch]: https://people.csail.mit.edu/asolar/papers/Solar-LezamaTBSS06.pdf#page=9
+[loop-free]: https://susmitjha.github.io/papers/pldi11.pdf#page=6
+[arjun]: https://github.com/meelgroup/arjun#usage
+[qsygus]: https://cseweb.ucsd.edu/~ldantoni/papers/cav18-qsygus.pdf#page=3
+[lrat]: https://github.com/leansolving/lrat-catcher#trust-base
+[pal-search]: https://github.com/hgoldstein95/palamedes-lean/blob/c2012b84fc4ad8ee03e3528838175b959fcc9cf8/Palamedes/Synthesizer/CGeneratorSearch.lean#L373-L406
+[isabelle]: https://www.cst.cam.ac.uk/research/hvg/Isabelle/dist/library/Doc/Codegen/Inductive_Predicate.html
+[rupicola]: https://jamner.net/papers/rupicola-PLDI22.pdf#page=4
+[cocompiler]: https://arxiv.org/abs/2510.00210
+[staged]: https://namin.seas.harvard.edu/pubs/pldi-staged-mk.pdf#page=20
+[pcfs]: https://www.cs.cmu.edu/~fp/papers/oakland10.pdf
+[miniscript]: https://docs.rs/miniscript/latest/miniscript/plan/index.html
+[aesop]: https://github.com/leanprover-community/aesop
+[palamedes]: https://github.com/hgoldstein95/palamedes-lean/tree/c2012b84fc4ad8ee03e3528838175b959fcc9cf8
+[pal-paper]: https://lemonidas.github.io/pdf/Palamedes.pdf#page=17
+[specimen]: https://github.com/strata-org/specimen
+[cedar]: https://github.com/strata-org/specimen/blob/accc8a4e8f63a3314254719e6d2de03c55cda520/SpecimenTest/CedarExample/CedarPolicyGenerators.lean
+[leancsp]: https://github.com/leansolving/leancsp
+[sat]: https://github.com/leansolving/leancsp/blob/c01a83743f86faaadf31cd27c972653ad2dd73c8/CSP/L2S/Witness.lean
+[unsat]: https://github.com/leansolving/leancsp/blob/c01a83743f86faaadf31cd27c972653ad2dd73c8/CSP/L2S/Backends/PB/GenericEncode.lean
+[scalar]: https://github.com/shikaku-lang/shikaku/tree/1a5a77de6c86a8de3fcbde371fe3ba551fcdd963431177b3cfc7c51764e08ad5/lean/Shikaku
+[eutxo]: https://omelkonian.github.io/data/publications/eutxo.pdf#page=13
