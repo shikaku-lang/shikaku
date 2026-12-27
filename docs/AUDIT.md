@@ -26,11 +26,19 @@ theorems are worth reading before the ShellGuard example:
 The [witness experiments](WITNESSES.md) ask what happens when we leave
 an output open. [`Grant.shortest_spec`](../lean/Shikaku/Grant.lean) checks
 the proposed lifetime formula for all natural numbers, independently of
-the search that suggested it. In [ScalarWitness](../lean/Shikaku/ScalarWitness.lean),
+the search that suggested it. In the [compiler](../lean/Shikaku/Compiler.lean),
 `Emits.sound` checks every derivation directly against the Lean VM.
-`emits_iff` identifies the unique instruction list. Compare `source_eq`
+`emits_iff` identifies the unique instruction list. In the separate
+[migration check](../lean/Shikaku/ScalarWitness.lean), compare `source_eq`
 with `driver_agrees`. The scalar paths agree even on errors, while
 the driver also supports marker 02 and can accept additional sources.
+
+The parser can reject instruction 1,025 before the assembler runs.
+[`checkAssemblyLimits`](../lean/Check.lean) builds typed trees directly
+to test both emitters at 1,024 and 1,025 instructions and at 32 and 33
+stack slots. [`mixedGrant`](../lean/CheckBytes.lean) checks the exact
+marker 02 bytes when a length check leaves a flag on the stack while
+the scalar grant runs.
 
 For [the quota](../examples/quota.shk), read
 [`Quota.finite_decision`](../lean/Shikaku/Quota.lean). Check that the
@@ -216,9 +224,9 @@ checks the exported terms without relying on Lean's kernel to judge them.
 LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
   Shikaku.ScalarWitness.build Shikaku.ScalarWitness.Emits.sound \
-  Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.emits_iff \
-  Shikaku.ScalarWitness.assemble_eq Shikaku.ScalarWitness.source_eq \
-  Shikaku.ScalarWitness.driver_agrees Shikaku.Grant.shortest_spec \
+  Shikaku.ScalarWitness.Emits.unique Shikaku.ScalarWitness.emits_iff \
+  Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.assemble_eq \
+  Shikaku.ScalarWitness.source_eq Shikaku.ScalarWitness.driver_agrees \
   Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
   Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
   Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
@@ -242,7 +250,7 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
   Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
   Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
-  Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+  Shikaku.Grant.shortest_spec Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
   Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \
   Shikaku.Status.history_noninterference > .lake/proofs.ndjson
@@ -429,7 +437,7 @@ conditions. The changed policy grants access, while the reference denies.
 The pinned-byte theorem also fails. Restore the original before rebuilding.
 
 Can the VM compute the right value while the instructions differ? In
-[`ScalarWitness.lean`](../lean/Shikaku/ScalarWitness.lean), reverse the
+[`Compiler.lean`](../lean/Shikaku/Compiler.lean), reverse the
 operands in just the premises of the `and` rule. Add commutativity to
 the simplifier in `Emits.sound` to justify the reversed Boolean result.
 
@@ -443,10 +451,24 @@ the simplifier in `Emits.sound` to justify the reversed Boolean result.
 +    simp [*, Expr.eval, pack, run, step, window, Bool.and_comm]
 ```
 
-Run `lake env lean Shikaku/ScalarWitness.lean`. The stack proof still
-passes. The `and` case of `Emits.agrees` fails. In particular, reading
-two different flag slots in opposite orders produces different programs.
-Restore both edits.
+Run `lake build Shikaku.Compiler`. The stack and uniqueness proofs
+still pass. Now run `lake build Shikaku.ScalarReference`. The
+[comparison with the old emitter](../lean/Shikaku/ScalarReference.lean)
+fails in the `and` case of `Emits.agrees`. For example, the new rule
+reads flag 1 before flag 0 for `.and (.flag 0) (.flag 1)`.
+
+What if the rules permit **both** orders? Restore the original `and`
+rule, keep `Bool.and_comm`, and add a second rule just below `and`.
+
+```lean
+  | swapped {a b : Expr .flag} {k m out : List Op} :
+      Emits a (.and :: k) m → Emits b m out → Emits (.and a b) k out
+```
+
+Run `lake build Shikaku.Compiler` again. Lean warns that two
+constructors match. The builder can still choose the original order,
+but `Emits.unique` fails because the same expression now admits two
+different lists. Remove `swapped` and `Bool.and_comm`, then rebuild.
 
 For a different failure, change only `lt` to `le` in
 `../examples/status.core.shk`, or swap the `request.valid_from` and

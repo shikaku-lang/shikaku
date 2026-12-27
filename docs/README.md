@@ -78,13 +78,13 @@ Pick one question and follow it across that boundary.
 | Why can the VM evaluate both arms? | [`select_correct` and `select_padding`](../lean/Shikaku/Surface/Selector.lean) | [`CaveatExample.checked`](../lean/Shikaku/Caveat.lean) and [Rust inputs](../rust/tests/caveat.rs) |
 | Why do two spellings give one program? | [Parser](../lean/Shikaku/Parser.lean) and [`Expr`](../lean/Shikaku/Core.lean) | [Scalar compiler](../lean/Shikaku/Frontend.lean) and [file comparisons](../lean/Check.lean) |
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L40) and [the command-line evaluator](../rust/examples/eval.rs) |
-| How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L92) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
-| Can Lean construct the same instructions from rules? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Construction, semantics, and exact agreement](../lean/Shikaku/ScalarWitness.lean) |
+| How do expressions become instructions? | [`Emits`, `build`, and `emit`](../lean/Shikaku/Compiler.lean#L97) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
+| Does the compiler still generate the same instructions? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Comparison with the previous emitter](../lean/Shikaku/ScalarReference.lean) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
 | Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |
 | Why can scalar validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs) and [VM tests](../rust/tests/vm.rs) |
 | How many scalar inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs) |
-| Where is a scalar opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) | [`step` in Rust](../rust/src/lib.rs) |
+| Where is a scalar opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L55) | [`step` in Rust](../rust/src/lib.rs) |
 | How does a byte comparison reach the VM? | [Byte compiler](../lean/Shikaku/ByteCompile.lean) and [encoding](../lean/Shikaku/ByteWire.lean) | [Rust VM](../rust/src/bytes.rs) and [boundary tests](../rust/tests/byte_inputs.rs) |
 | When can the VM compare two views? | [Admission proof](../lean/Shikaku/ByteVM.lean) | [Comparison budget](ARITHMETIC.md#byte-lengths) and [checked sum](../lean/Shikaku/ByteCost.lean) |
 | Can a new policy use the installed bindings? | [Interface descriptor](INTERFACE.md) | [Encoder](../lean/Shikaku/Interface.lean) and [test vector](../lean/CheckInterface.lean) |
@@ -130,6 +130,11 @@ The compiler preserves even unread [contracts](GRAMMAR.md#byte-contracts)
 in marker `02` programs. The [Rust VM](../rust/README.md#borrowed-byte-inputs)
 supports those programs. Generated Rust, Wasm, and C require scalar
 programs.
+
+[RFC 0003](../rfcs/0003-rule-derived-emission.md) shows why two
+translations of the same expression can need different amounts of
+stack space. The compiler now constructs scalar instructions from
+rules that determine the exact order of execution.
 
 [Influences](INFLUENCES.md) starts with Martín Abadi on whose word
 a service should accept, and for what purpose.

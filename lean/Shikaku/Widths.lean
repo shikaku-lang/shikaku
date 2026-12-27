@@ -88,7 +88,16 @@ private theorem emit_tail {t : Ty} (e : Expr t) (k : List Op) :
   -- the final suffix from an arbitrary concatenation, then use [].
   suffices ∀ l : List Op, emit e (l ++ k) = emit e l ++ k from this []
   intro l
-  induction e generalizing l <;> simp only [emit, ← List.cons_append, *]
+  -- Expose one layer of the builder. Each child preserves the suffix,
+  -- and prepending the parent's opcode preserves it once more.
+  unfold emit
+  induction e generalizing l <;> unfold ScalarWitness.build <;> grind
+
+/-- Unfold just the two nodes added by the guard and the two leaves.
+Keep the body opaque so the same suffix works for every policy. -/
+private theorem compile_guard (body : Expr .flag) (i : UInt8) (w : Nat) :
+    compile (.and body (guard i w)) =
+      emit body [.word i, .lit (2 ^ w - 1 : Nat).toUInt64, .le, .and] := rfl
 
 /-- The accumulated Boolean is already live. Each new comparison
 loads the slot, pushes the maximum, compares, and conjoins. A wide
@@ -102,7 +111,7 @@ theorem protect_length (checks : List (UInt8 × Nat)) (body : Expr .flag) :
   | cons slot tail ih =>
     change (compile (protect tail (.and body (guard slot.1 slot.2)))).length = _
     rw [ih]
-    simp only [compile, guard, emit]
+    rw [compile_guard, compile]
     rw [emit_tail body]
     simp
     omega
@@ -119,8 +128,9 @@ private theorem emit_stack {t : Ty} (e : Expr t) (k : List Op) (n : Nat) :
   -- For a binary node, the right subtree starts one value higher.
   -- The final operation consumes both values and pushes one result.
   -- Ternary operations likewise start their last subtree two higher.
-  induction e generalizing k n <;> unfold standalone <;>
-    simp [emit, *, fitsStack, Bool.and_assoc]
+  unfold emit
+  induction e generalizing k n <;> unfold standalone emit <;>
+    unfold ScalarWitness.build <;> simp [*, fitsStack, Bool.and_assoc]
 
 /-- For any starting depth `n`, the checked policy fits exactly when
 its body fits and either there are no checks or three more values fit.
@@ -135,7 +145,7 @@ theorem protect_stack (checks : List (UInt8 × Nat)) (body : Expr .flag) (n : Na
   | cons slot tail ih =>
     change fitsStack (compile (protect tail (.and body (guard slot.1 slot.2)))) n = _
     rw [ih]
-    simp only [compile, guard, emit]
+    rw [compile_guard, compile]
     rw [emit_stack body, Bool.eq_iff_iff]
     simp [standalone, fitsStack]
     -- The constraint n+3 <= 32 implies both smaller bounds and

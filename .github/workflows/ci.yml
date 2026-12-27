@@ -49,9 +49,9 @@ jobs:
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
             Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
             Shikaku.ScalarWitness.build Shikaku.ScalarWitness.Emits.sound \
-            Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.emits_iff \
-            Shikaku.ScalarWitness.assemble_eq Shikaku.ScalarWitness.source_eq \
-            Shikaku.ScalarWitness.driver_agrees Shikaku.Grant.shortest_spec \
+            Shikaku.ScalarWitness.Emits.unique Shikaku.ScalarWitness.emits_iff \
+            Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.assemble_eq \
+            Shikaku.ScalarWitness.source_eq Shikaku.ScalarWitness.driver_agrees \
             Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
             Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
             Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
@@ -75,7 +75,7 @@ jobs:
             Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
             Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
             Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
-            Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+            Shikaku.Grant.shortest_spec Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
             Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson

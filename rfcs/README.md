@@ -9,6 +9,7 @@ what you can run today.
 | --- | --- | --- |
 | [0001](0001-unsigned-integers.md) | What does an unsigned integer's width mean? | Accepted |
 | [0002](0002-byte-inputs.md) | When does a byte input's length prevent evaluation? | Accepted |
+| [0003](0003-rule-derived-emission.md) | Should the emission rules also construct the instructions? | Accepted |
 
 ## When to write one
 

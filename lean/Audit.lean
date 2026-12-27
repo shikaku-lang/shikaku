@@ -63,6 +63,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.compileSource_correct
 #check Shikaku.ScalarWitness.build
 #check Shikaku.ScalarWitness.Emits.sound
+#check Shikaku.ScalarWitness.Emits.unique
 #check Shikaku.ScalarWitness.build_eq
 #check Shikaku.ScalarWitness.emits_iff
 #check Shikaku.ScalarWitness.assemble_eq
@@ -146,6 +147,7 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.compileSource_correct
 #print axioms Shikaku.ScalarWitness.build
 #print axioms Shikaku.ScalarWitness.Emits.sound
+#print axioms Shikaku.ScalarWitness.Emits.unique
 #print axioms Shikaku.ScalarWitness.build_eq
 #print axioms Shikaku.ScalarWitness.emits_iff
 #print axioms Shikaku.ScalarWitness.assemble_eq
