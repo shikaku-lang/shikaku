@@ -3,12 +3,13 @@
 - Feature name: `unsigned_integer_widths`
 - Start date: 2026-12-24
 - Status: Accepted
+- Revised: 2026-12-27. Spell the unsigned integer constructor `uint` and leave `u` available to policies.
 - RFC PR: [#29](https://github.com/shikaku-lang/shikaku/pull/29)
 - Tracking issue: [#30](https://github.com/shikaku-lang/shikaku/issues/30)
 
 ## Summary
 
-Add `u<N>` for an unsigned integer whose value fits in `N` bits, from
+Add `uint<N>` for an unsigned integer whose value fits in `N` bits, from
 1 through 64. A width constrains a **value**. It does not choose the
 precision of a computation, the size of a VM slot, or a wire encoding.
 
@@ -18,9 +19,9 @@ that reports two four-bit counters and a five-bit limit. See the
 
 ```rust
 struct Quota {
-    used: u<4>,
-    request: u<4>,
-    limit: u<5>,
+    used: uint<4>,
+    request: uint<4>,
+    limit: uint<5>,
 }
 
 predicate fits(q: Quota) {
@@ -65,26 +66,26 @@ The four familiar spellings are transparent built-ins. These equations
 describe their meaning; they do not introduce user-defined aliases.
 
 ```rust
-type u8  = u<8>;
-type u16 = u<16>;
-type u32 = u<32>;
-type u64 = u<64>;
+type u8  = uint<8>;
+type u16 = uint<16>;
+type u32 = uint<32>;
+type u64 = uint<64>;
 ```
 
-For example, `u<4>` has 16 values, 0 through 15. The one-bit integer
-`u<1>` has the values 0 and 1. It cannot stand in for a Boolean condition.
+For example, `uint<4>` has 16 values, 0 through 15. The one-bit integer
+`uint<1>` has the values 0 and 1. It cannot stand in for a Boolean condition.
 
 Give fields with different meanings different names. A decoder supplies
 these values after recognizing a packet:
 
 ```rust
-struct IpVersion(u<4>);
-struct HeaderWords(u<4>);
+struct IpVersion(uint<4>);
+struct HeaderWords(uint<4>);
 
 struct Header {
     version: IpVersion,
     ihl: HeaderWords,
-    fragment_offset: u<13>,
+    fragment_offset: uint<13>,
 }
 
 predicate plausible(h: Header) {
@@ -112,7 +113,7 @@ the same counter. The caller chooses a width through its record types.
 No width argument crosses the host boundary.
 
 ```rust
-struct Sample<const N: nat> { count: u<N> }
+struct Sample<const N: nat> { count: uint<N> }
 
 predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
     require before.count < after.count;
@@ -133,7 +134,7 @@ a particular field. For a three-bit field, bit 2 exists and bit 3
 does not. Here the mask 4 selects bit 2, counting from zero:
 
 ```rust
-struct Flags { bits: u<3> }
+struct Flags { bits: uint<3> }
 
 predicate enabled(f: Flags) {
     require contains_bits(f.bits, 4);
@@ -160,15 +161,15 @@ Check `1 <= N <= 64` separately, before exponentiation. Do not compute
 bound. The Lean model must still establish that an incoming natural
 number represents a host word.
 
-1. Permit `u<N>` everywhere a plain `u64` scalar type is accepted,
+1. Permit `uint<N>` everywhere a plain `u64` scalar type is accepted,
    including record arguments, scalar representations, and enum
    payloads. Normalize the four aliases before checking equality.
    Other names such as `u13` are not aliases. A named wrapper keeps
    its own identity and underlying width.
 2. A width is a decimal natural literal or a constant parameter in
    scope. Use the existing decimal spelling without leading zeros.
-   Reject `u<0>`, `u<65>`, `u<T>` for a type parameter `T`,
-   `u<N + 1>`, and widths read from facts. Reject constant arguments
+   Reject `uint<0>`, `uint<65>`, `uint<T>` for a type parameter `T`,
+   `uint<N + 1>`, and widths read from facts. Reject constant arguments
    above `2^64 - 1` during parsing. Check the smaller width bound
    before computing a maximum.
 3. Extend the existing [generic declarations](../docs/GRAMMAR.md#generic-declarations)
@@ -176,7 +177,7 @@ number represents a host word.
    the kind of each positional argument. Check arity and kinds before
    substitution. Apply the same shadowing rules to both kinds of parameter.
    Recognize `const` and `nat` contextually in a constant declaration.
-4. Using `N` in `u<N>` imposes `1 <= N <= 64` on that parameter.
+4. Using `N` in `uint<N>` imposes `1 <= N <= 64` on that parameter.
    Forward this obligation through record applications and calls
    until the concrete entry supplies a number. Check every instantiation,
    including unused fields. This is a bound on **widths**, not all
@@ -208,12 +209,12 @@ accept literals, fields, and match binders.
 Check an otherwise untyped numeric literal as a `u64`, including
 durations and terms in a sum comparison. A sum has no narrow result
 type to supply a context. Retain the target's literal encoding limits.
-When `N` is unknown, a literal checked against `u<N>` must fit for
+When `N` is unknown, a literal checked against `uint<N>` must fit for
 every possible `N`. With widths 1 through 64, only 0 and 1 qualify.
 Do not infer a stronger constraint from a literal in a body.
 
 The only implicit widening here is local to a comparison. There is
-no conversion from `u<8>` to `u<4>`, even under a preceding requirement.
+no conversion from `uint<8>` to `uint<4>`, even under a preceding requirement.
 Requirements are logical conditions, not sequencing or proof terms.
 
 For the quota, let `a` and `b` be the counters. Each is at most 15, so
@@ -299,7 +300,7 @@ Including the four-byte header, the two lowerings give:
 | [v0.2 sum comparison](../docs/ARITHMETIC.md#check-the-cost) | 4 | 16 | 36 | 3 |
 | [Equivalent window expansion](../lean/Shikaku/Quota.lean) | 9 | 21 | 46 | 4 |
 
-For `u<13>`, the maximum is `2^13 - 1 = 8191`. It exceeds 255, so
+For `uint<13>`, the maximum is `2^13 - 1 = 8191`. It exceeds 255, so
 the [v0.2 encoding](../docs/GRAMMAR.md#bytecode) uses a wide literal.
 Each such maximum adds eight bytes but no extra instruction. With
 `g` guards of which `w` need wide literals, the additional size is
@@ -313,7 +314,7 @@ itself. This bounds VM operands, not the native call stack of a host
 or a generated function.
 
 Existing `u64` policies need no width checks. Preserve their output
-on a fixed target. Adding `u`, `u8`, `u16`, and `u32` to the built-in
+on a fixed target. Adding `uint`, `u8`, `u16`, and `u32` to the built-in
 namespace can collide with user declarations, generic parameters,
 or match binders. Diagnose collisions and require a rename in the
 new language version. Never silently reinterpret an old declaration.
@@ -427,14 +428,14 @@ type NonZero<U: Unsigned> = U is 1..;
 ```
 
 Read `U is 1..` as "a value of `U` at least one." The base type
-already supplies the upper bound. For `U = u<N>` the interval is
+already supplies the upper bound. For `U = uint<N>` the interval is
 `1 <= x < 2^N`. With [Rust's range conventions](https://doc.rust-lang.org/reference/expressions/range-expr.html),
-`1..U::MAX` drops the largest value. For `u<1>` that would drop
+`1..U::MAX` drops the largest value. For `uint<1>` that would drop
 the **only** nonzero value. The inclusive form keeps it without
 requiring a representable `U::MAX + 1`.
 
 Here `Unsigned` could be a closed family of built-in unsigned types.
-For `U = u<N>`, the compiler knows the order and can derive
+For `U = uint<N>`, the compiler knows the order and can derive
 `U::MAX = 2^N - 1`. An open trait with a constant named `MAX` would
 not establish that every value is at most that constant. It would
 need a law and evidence that each implementation satisfies it.
@@ -444,7 +445,7 @@ unnecessary:
 
 ```rust
 // Alternative future spelling: NonZero<16> rather than NonZero<u16>.
-type NonZero<const N: nat> = u<N> is 1..;
+type NonZero<const N: nat> = uint<N> is 1..;
 ```
 
 The first spelling takes a **type** and the second takes a **number**.
@@ -471,7 +472,7 @@ we should defer until we have a consumer:
 ### Binary patterns and lengths
 
 An [Erlang-style binary pattern](https://www.erlang.org/doc/system/bit_syntax.html)
-could later bind the first octet to two `u<4>` values. A pattern
+could later bind the first octet to two `uint<4>` values. A pattern
 would have to specify bit order, bounds, and what happens on a short
 input. A width alone says none of that.
 

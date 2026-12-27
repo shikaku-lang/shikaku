@@ -1,6 +1,6 @@
 // Both snapshots count the same events. The host supplies the full words.
 // A value outside the eight-bit range denies, even when it increased.
-struct Sample<const N: nat> { count: u<N> }
+struct Sample<const N: nat> { count: uint<N> }
 
 predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
     require before.count < after.count;

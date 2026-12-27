@@ -97,9 +97,9 @@ smaller input ranges:
 
 ```rust
 struct Quota {
-    used: u<4>,
-    request: u<4>,
-    limit: u<5>,
+    used: uint<4>,
+    request: uint<4>,
+    limit: uint<5>,
 }
 ```
 
@@ -150,7 +150,8 @@ variant     = name, [ "(", typeExpr, ")" ] ;
 typeParams  = "<", typeParam, { ",", typeParam }, [ "," ], ">" ;
 typeParam   = name | "const", name, ":", "nat" ;
 typeExpr    = byteType | name, [ "<", argument, { ",", argument }, [ "," ], ">" ] ;
-byteType    = "[", ("u8" | "u", "<", "8", ">"), ";", [ "0", "..=" ], (literal | name), "]" ;
+byteType    = "[", octet, ";", [ "0", "..=" ], (literal | name), "]" ;
+octet       = "u8" | "uint", "<", "8", ">" ;
 argument    = typeExpr | literal ;
 namedList   = named, { ",", named }, [ "," ] ;
 named       = name, ":", typeExpr ;
@@ -209,11 +210,11 @@ strict ordering. The decimal rules for `byte` and `literal` are
   A declaration like `struct JobId(id);` gives the representation a
   distinct type. A wrapper's representation must be `id` or a plain
   unsigned integer with a concrete width.
-- `u<N>` holds the integers from 0 through `2^N - 1`. A width is a
+- `uint<N>` holds the integers from 0 through `2^N - 1`. A width is a
   decimal literal from 1 through 64 or a [constant parameter](#generic-declarations).
-  The built-ins `u8`, `u16`, `u32`, and `u64` are aliases for `u<8>`,
-  `u<16>`, `u<32>`, and `u<64>`. Only these four abbreviations exist.
-  Neither `u<1>` nor any other integer is a Boolean.
+  The built-ins `u8`, `u16`, `u32`, and `u64` are aliases for `uint<8>`,
+  `uint<16>`, `uint<32>`, and `uint<64>`. Only these four abbreviations
+  exist. Neither `uint<1>` nor any other integer is a Boolean.
 - `[u8; N]` requires exactly N bytes. `[u8; 0..=N]` accepts zero
   through N bytes. Write `..=` without spaces inside the token. Each
   form counts as one leaf. A bound is a decimal word or a constant
@@ -296,7 +297,7 @@ In the [counter policy](../examples/counter.shk), the same rule fixes
 a number instead of a type:
 
 ```rust
-struct Sample<const N: nat> { count: u<N> }
+struct Sample<const N: nat> { count: uint<N> }
 
 predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
     require before.count < after.count;
@@ -314,7 +315,7 @@ Calling `advanced` with two `Sample<8>` records fixes `N` to 8. A
   type parameters. Enums remain whole predicate parameters only.
 - The argument for `const N: nat` must be a decimal word literal or the name
   of an enclosing constant parameter. No expressions or runtime facts
-  are allowed. Using `N` in `u<N>` requires 1 through 64 bits. This
+  are allowed. Using `N` in `uint<N>` requires 1 through 64 bits. This
   obligation follows the parameter through other declarations, even
   for unused fields. Other constant arguments need only fit a word.
 - Apply each record to exactly its declared number and kinds of arguments.
@@ -330,14 +331,14 @@ Calling `advanced` with two `Sample<8>` records fixes `N` to 8. A
   `expires_no_later`, both deadlines have type `Timestamp`, but
   comparing `a.resource == b.resource` would be an error: nothing
   guarantees that an arbitrary `T` supports equality. A literal
-  compared directly with `u<N>` for an unknown width must fit even
+  compared directly with `uint<N>` for an unknown width must fit even
   at `N = 1`, so only 0 and 1 are accepted.
 - If `resource` is a record with a scalar field `id`, bind
   `x.resource.id` at the entry, not `x.resource`. A path can contain
   at most 32 field names after its root. A type expression can have
   at most 32 nodes on any path, counting the outermost name and the
   leaf. An unsigned scalar and its width count as a single leaf,
-  whether written `u64` or `u<64>`. Lists of generic parameters and
+  whether written `u64` or `uint<64>`. Lists of generic parameters and
   arguments have at most 32 items each, counting both types and
   constants.
   The compiler also [bounds expansion](DESIGN.md#named-requirements)

@@ -18,7 +18,7 @@ exact program shipped with its bindings.
 
 | Change | Interface identity |
 | --- | --- |
-| Reorder binding lines, rename a helper, or spell `u64` as `u<64>` | Same |
+| Reorder binding lines, rename a helper, or spell `u64` as `uint<64>` | Same |
 | Exchange the two clock slots in [status](../examples/status.shk) | Different |
 | Rename a parameter, a field, or its enclosing record type | Different |
 | Reverse the selector list in [caveat](../examples/caveat.shk) | Different |
@@ -53,7 +53,7 @@ and the following data.
 | --- | --- | --- |
 | `00` | `bool` | Empty |
 | `01` | `id` | Empty |
-| `02` | `u<N>` | One byte, 1 through 64 bits |
+| `02` | `uint<N>` | One byte, 1 through 64 bits |
 | `03` | `[u8; N]` | Eight bytes for the exact length in bytes |
 | `04` | `[u8; 0..=N]` | Eight bytes for the maximum length in bytes |
 | `05` | Nominal scalar | Name and full encoding of the underlying ID or unsigned type |

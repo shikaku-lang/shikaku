@@ -77,7 +77,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
         pure (Selector.bit index)
       | "word" => pure (Selector.ordinal index)
       | _ => throw s!"{root}: expected a flag or word selector"
-    let storage := if table == "flag" then TypeExpr.app "bool" [] else .app "u" [.num 64]
+    let storage := if table == "flag" then TypeExpr.app "bool" [] else .app "uint" [.num 64]
     slots ← insertSlot slots (root, "") ⟨.app ty [], storage, table, index⟩
     slots := { slots with choices := (root, ⟨ty, selector, order⟩) :: slots.choices }
 
@@ -109,7 +109,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     -- may be unused, read multiple times, or belong to an inactive
     -- arm. Only the closed entry has a concrete width for every slot.
     if table == "word" then
-      let .app "u" [.num n] := storage
+      let .app "uint" [.num n] := storage
         | throw s!"unresolved width for {path.1}.{path.2}"
       if n < 64 then slots := { slots with widths := (index, n) :: slots.widths }
 
@@ -162,7 +162,7 @@ private def plainWord (getField : Path → Result Field) : Operand → Result (E
   | .len _ => throw "expected a scalar word"
   | .path p => do
     let f ← getField p
-    let .app "u" [_] := f.ty | throw s!"expected a plain unsigned integer, got {f.ty}"
+    let .app "uint" [_] := f.ty | throw s!"expected a plain unsigned integer, got {f.ty}"
     return .word f.index
 
 /-- Erase the checked scalar types to v0.2 loads. `getField` uses

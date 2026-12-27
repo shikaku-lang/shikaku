@@ -115,9 +115,9 @@ and a five-bit limit:
 
 ```rust
 struct Quota {
-    used: u<4>,
-    request: u<4>,
-    limit: u<5>,
+    used: uint<4>,
+    request: uint<4>,
+    limit: uint<5>,
 }
 ```
 

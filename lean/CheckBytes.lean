@@ -110,7 +110,7 @@ selector guard. The unused three-bit word must also stay in range. -/
 private def guards : IO Unit := do
   let p ← validated (← build "
     enum Mode { Compare, Full }
-    struct Data { n: u<3>, a: [u8; 0..=8], b: [u8; 4] }
+    struct Data { n: uint<3>, a: [u8; 0..=8], b: [u8; 4] }
     predicate accept(m: Mode, x: Data) {
         require !match m {
             Mode::Compare => bytes_equal(x.a, x.b),

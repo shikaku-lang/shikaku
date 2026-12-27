@@ -81,7 +81,7 @@ Several different source types can erase to one sort.
 | Field or payload type | Core sort | Host value in Rust | Lean model |
 | --- | --- | --- | --- |
 | `bool` | `flag` | `bool` | `Bool` |
-| `u<N>` or a named wrapper such as `struct T(u<4>);` | `word` | `u64` | `Nat` in the core |
+| `uint<N>` or a named wrapper such as `struct T(uint<4>);` | `word` | `u64` | `Nat` in the core |
 | `id` or `struct T(id);` | `ident` (table `id`) | `[u8; 16]` | A list of exactly 16 bytes |
 
 `JobId` and `WindowId` are distinct types, not aliases of `id`.
@@ -109,20 +109,22 @@ share the same unit as a five-bit limit:
 
 ```rust
 struct Quota {
-    used: u<4>,
-    request: u<4>,
-    limit: u<5>,
+    used: uint<4>,
+    request: uint<4>,
+    limit: uint<5>,
 }
 ```
 
-The width in `u<N>` is a count of bits, from 1 through 64. The
+The width in `uint<N>` is a count of bits, from 1 through 64. The
 `2^N` possible values start at zero, so the maximum is `2^N - 1`.
 The [Lean model](../lean/Shikaku/Widths.lean) uses `Fin (2 ^ N)`
 to express that bound. `u8`, `u16`, `u32`, and `u64` name exactly
-`u<8>`, `u<16>`, `u<32>`, and `u<64>`. Other widths use angle brackets:
-write `u<13>`, not `u13`. Rename any declaration, generic parameter,
-or arm binder previously named `u`, `u8`, `u16`, or `u32`.
-Fields can keep those names.
+`uint<8>`, `uint<16>`, `uint<32>`, and `uint<64>`. For other widths,
+use angle brackets as in `uint<13>`. There is no built-in `u13`.
+
+The name `u` is available for user declarations. If a declaration,
+generic parameter, or arm binder uses `uint`, `u8`, `u16`, `u32`, or
+`u64`, rename it. Field names can keep those spellings.
 
 A host still supplies the full `u64` values. The compiler emits a
 [range check](ARITHMETIC.md#narrow-inputs) for each narrow slot.
@@ -134,9 +136,9 @@ facts, and never truncate an input to make it fit.
 Two plain integers of different widths can be compared directly.
 Every four-bit value is also a five-bit value, so comparing `q.used`
 with `q.limit` loses no information. This rule does not make the
-types equal. A nominal declaration such as `struct Tick(u<4>);`
+types equal. A nominal declaration such as `struct Tick(uint<4>);`
 still requires another `Tick` or a fitting literal for a comparison.
-Even `u<1>` is an integer: it cannot replace a flag.
+Even `uint<1>` is an integer: it cannot replace a flag.
 
 [RFC 0002](../rfcs/0002-byte-inputs.md) uses the same constant
 parameters for a different unit. In `[u8; 0..=N]`, the 8 is
@@ -198,7 +200,7 @@ Every alternative is evaluated. Use multiple requirements for conjunction.
 In `require 0 < r.start;` the literal must fit the word type of `r.start`.
 A binary comparison can take one literal on either side. The narrow
 quota would reject `require q.used < 16;` because 16 cannot inhabit
-`u<4>`. A literal duration in `within(r.start, 61, r.now)` uses
+`uint<4>`. A literal duration in `within(r.start, 61, r.now)` uses
 the units of the endpoints but has its own `u64` range.
 Decimal constants can be at most 18446744073709551615 and take
 no host slots. The parser rejects larger values before converting
@@ -244,7 +246,7 @@ holds, but the veto applies because bit 2 is set. Changing the grant's
 type to `Principal` would fail before lowering even if it used the same
 word slot. A bit test cannot return a word to another test.
 
-Changing both fields to `u<3>` makes the second test ill typed:
+Changing both fields to `uint<3>` makes the second test ill typed:
 the mask 12 needs four bits. Accepting only its low bits would silently
 change the policy. Two word literals in a bit test use `u64`.
 
@@ -474,7 +476,7 @@ abstraction, function-valued fields, or partial application.
 | --- | --- |
 | Declare and apply `Lease<T>` | A fixed-arity type constructor. No general type-level functions are needed. |
 | Check `expires_no_later<T>` for every `T` | Terms abstract over types, the direction of System F. Rank-1 signatures are a restriction. |
-| Declare `Sample<const N: nat>` with a field of type `u<N>` | A type can depend on a [restricted natural index](GENERICS.md#constant-parameters). |
+| Declare `Sample<const N: nat>` with a field of type `uint<N>` | A type can depend on a [restricted natural index](GENERICS.md#constant-parameters). |
 | Abstract over a constructor `F` and form `F<T>` | Higher-kinded abstraction, going beyond parameters of kind `Type`. |
 | Let a type depend on an arbitrary term in scope | The dependent-type direction. The current Lean implementation uses it; the policy language does not. |
 
