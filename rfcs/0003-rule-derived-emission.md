@@ -1,10 +1,10 @@
-# RFC 0000: Derive scalar instruction selection from rules
+# RFC 0003: Derive scalar instruction selection from rules
 
 - Feature name: `rule_derived_emission`
 - Start date: 2026-12-26
-- Status: Proposed
-- RFC PR: Add the link once open.
-- Tracking issue: Pending acceptance.
+- Status: Accepted
+- RFC PR: [#38](https://github.com/shikaku-lang/shikaku/pull/38)
+- Tracking issue: [#39](https://github.com/shikaku-lang/shikaku/issues/39)
 - Experiment: [#37](https://github.com/shikaku-lang/shikaku/pull/37)
 
 ## Summary
@@ -12,11 +12,12 @@
 Should the rules that specify a correct translation also construct the
 instructions we ship?
 
-Make [`ScalarWitness.build`](../lean/Shikaku/ScalarWitness.lean) the
-implementation of [`Shikaku.emit`](../lean/Shikaku/Compiler.lean).
-Prove from the rules that every typed scalar expression has exactly
-one translation and that it computes the right value. For this switch,
-also prove that the translation is identical to today's.
+**Yes.** Use [`ScalarWitness.build`](../lean/Shikaku/Compiler.lean)
+to implement `Shikaku.emit`. The same rules now determine which
+translations are permitted and construct the instructions. Prove
+from the rules that every typed scalar expression has exactly one
+translation and that it computes the right value. For this switch,
+also prove exact agreement with the [handwritten emitter](../lean/Shikaku/ScalarReference.lean).
 
 Consider this helper from [ShellGuard's status policy](../examples/status.shk).
 
@@ -35,11 +36,11 @@ original order? **It affects which policies fit on the stack.**
 
 ## Motivation
 
-The [current emitter](../lean/Shikaku/Compiler.lean) already has a
-correctness proof. [The experiment](../docs/WITNESSES.md#can-a-checker-produce-a-compiler)
-adds a second description of instruction selection, one rule for each
-of the 15 scalar expression forms. Today we maintain both descriptions
-and prove they agree.
+The handwritten emitter already had a correctness proof.
+[The experiment](../docs/WITNESSES.md#can-a-checker-produce-a-compiler)
+added a second description of instruction selection, one rule for each
+of the 15 scalar expression forms, and proved that both descriptions
+agree.
 
 Make the rules the one place to specify how each expression translates.
 The compiler constructs evidence that its output follows those rules.
@@ -186,17 +187,18 @@ and stack theorems](../lean/Shikaku/Widths.lean), and the existing
 
 ### What this migration must preserve
 
-Today [`build_eq`](../lean/Shikaku/ScalarWitness.lean) compares the
-builder with `emit`. After the switch that comparison would reduce to
-comparing the builder with itself. Keep a frozen copy of the handwritten
-function as `referenceEmit`. Include its module in the [audit](../lean/Audit.lean)
-and [tests](../lean/Check.lean). Keep it out of the transitive imports
-of the [driver](../lean/Main.lean).
+The original `build_eq` compared the builder with `emit`. After the
+switch that comparison would reduce to comparing the builder with
+itself. Keep a frozen copy of the handwritten function as
+[`referenceEmit`](../lean/Shikaku/ScalarReference.lean). Include its
+module in the [audit](../lean/Audit.lean) and [tests](../lean/Check.lean).
+Keep it out of the transitive imports of the [driver](../lean/Main.lean).
 
-Prove `emit e k = referenceEmit e k` for every typed tree and every
-tail, including nonempty ones. With the shared parser, limits, and
-encoder, prove equality of the complete `compileSource` results for
-every input string. That includes malformed source, resource rejection,
+The new `build_eq` proves `emit e k = referenceEmit e k` for every
+typed tree and every tail, including nonempty ones. With the shared
+parser, limits, and encoder, [`source_eq`](../lean/Shikaku/ScalarWitness.lean)
+proves equality of the complete scalar compilation results for every
+input string. That includes malformed source, resource rejection,
 diagnostics, and every byte on success.
 
 Keep [`compileProgram_scalar`](../lean/Shikaku/ByteFrontend.lean).
@@ -214,11 +216,12 @@ trust assumptions.
 
 ### How to check the design
 
-[#37](https://github.com/shikaku-lang/shikaku/pull/37) already proves
-soundness directly and characterizes the permitted list by its equality
-to the current emitter. The implementation must establish uniqueness
-directly, switch the production path, and rerun the comparison against
-the frozen reference.
+[#37](https://github.com/shikaku-lang/shikaku/pull/37) proved soundness
+directly and characterized the permitted list by its equality to the
+handwritten emitter. In the [scalar compiler](../lean/Shikaku/Compiler.lean),
+`Emits.unique` now compares two derivations directly. The proof of
+`emits_iff` uses that result and the builder's derivation, so it
+survives removal of the reference.
 
 - Build with the pinned Lean toolchain. Run the axiom audit, proof
   replay, and [Nanoda](../docs/AUDIT.md#a-second-implementation) on
@@ -264,12 +267,14 @@ Shikaku's rules fix one list for each tree and continuation. The
 [witness guide](../docs/WITNESSES.md#how-to-find-a-witness) compares
 this approach with searching for a program among alternatives.
 
-## Unresolved questions
+## When to retire the reference
 
-How long should we keep the handwritten comparison? The proposal is
-to retain it through the v0.2 VM soft freeze and retire it before the
-first intentional change to scalar instruction selection. Retiring
-the reference must leave the three proofs about the rules intact.
+Keep the handwritten comparison through the v0.2 VM soft freeze.
+It catches accidental changes to operand order and stack requirements
+while hosts test the formats. Review its retirement before the first
+intentional change to scalar instruction selection. Removing the
+reference must leave the three proofs about the rules intact.
+Track the release decision separately in [#39](https://github.com/shikaku-lang/shikaku/issues/39).
 
 ## Future possibilities
 

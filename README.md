@@ -304,11 +304,13 @@ For scalar programs the compiler preserves the meaning of the typed
 expression produced by the parser. The [finite-input proof](lean/Shikaku/Preparation.lean)
 characterizes successful execution of arbitrary scalar programs.
 
-Can the instructions themselves be a witness? In a [Lean experiment](docs/WITNESSES.md#can-a-checker-produce-a-compiler),
-we wrote one emission rule per scalar expression form. **Three lines of
-Lean** then [build the instruction list](lean/Shikaku/ScalarWitness.lean)
-and prove it follows the rules. For every typed scalar tree and every
-continuation, the list agrees exactly with the production compiler.
+In the [scalar compiler](lean/Shikaku/Compiler.lean), the instruction
+list is a [witness](docs/WITNESSES.md#can-a-checker-produce-a-compiler).
+Given one rule per scalar expression form, **three lines of Lean**
+build the instruction list and prove it follows the rules. The rules
+determine a unique program for every tree and continuation. A separate
+[comparison](lean/Shikaku/ScalarReference.lean) proves exact agreement
+with the previous emitter, down to the order of the operands.
 
 For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
 predicts the peak stack depth and when an invocation yields a decision.

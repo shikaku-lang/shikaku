@@ -131,10 +131,10 @@ valid for a whole language, follow these definitions in order.
 **Why prove something about a partly full stack?** While computing the
 second operand, the first is already waiting there. A theorem about an
 empty stack wouldn't apply. In `emit_correct`, `s` stands for the old
-stack and `k` for the instructions still to come. The proof uses
-`induction` to establish the claim for leaves and then combine the
-claims for children. Keeping `s` and `k` arbitrary lets each child
-start where the previous one finished.
+stack and `k` for the instructions still to come. [`build`](WITNESSES.md#can-a-checker-produce-a-compiler)
+returns a program together with a derivation. `emit_correct` applies
+`Emits.sound` to that derivation. Its induction combines the claims
+for the children, letting each start where the previous one finished.
 
 ## What if the bytes came from somewhere else?
 

@@ -69,6 +69,41 @@ private def examples : IO Unit := do
     expect (q.evaluate { words := [a, b] } [x.take 12] 5 0) (.ok (decide (a.toNat + b.toNat ≤ 12)))
   expect (q.evaluate { words := [0] } [List.replicate 4097 0] 5 0) (.error .missingInput)
 
+/-- Keep the length result live while a complete scalar subtree runs.
+The [grant](../examples/grant.shk) needs three words in order. The byte
+compiler must preserve that order and the AND that follows it. -/
+private def mixedGrant : IO Unit := do
+  let named ← build "
+    struct Request { data: [u8; 0..=4], start: u64, lifetime: u64, now: u64 }
+    predicate accept(r: Request) {
+        require len(r.data) == 4;
+        require within(r.start, r.lifetime, r.now);
+    }
+    entry accept { r.data = bytes:0; r.start = word:0; r.lifetime = word:1; r.now = word:2; }"
+  let core ← build "(bounded bytes:0 const:4)
+    (and (eq.word (len bytes:0) const:4) (within word:0 word:1 word:2))"
+
+  -- The contract bounds slot 0 at four bytes. Four instructions compare
+  -- its actual length with 4. Three loads, WITHIN, and AND complete the
+  -- nine steps. The flag under the three words brings the peak to four.
+  let expected : List UInt8 := [
+    0x53, 0x48, 0x4b, 2, 1, 0, 0, 1, 4, 0, 0, 0, 0, 0, 0, 0,
+    16, 0, 17, 0, 4, 4, 8, 0, 2, 0, 2, 1, 2, 2, 12, 0, 6, 0]
+  unless named == expected && core == expected do
+    throw <| IO.userError "wrong scalar instructions in byte program"
+  let p ← validated named
+  unless p.steps == 9 && p.peak == 4 && p.pairs == 0 && p.inputs.words == 3 do
+    throw <| IO.userError "wrong mixed grant requirements"
+
+  -- A short payload denies even at the last valid tick. It cannot hide
+  -- a missing clock. The exclusive endpoint denies a full payload too.
+  let check (words : List UInt64) (n : Nat) :=
+    p.evaluate { words := words } [List.replicate n 0] 9 0
+  expect (check [10, 30, 39] 4) (.ok true)
+  expect (check [10, 30, 40] 4) (.ok false)
+  expect (check [10, 30, 39] 3) (.ok false)
+  expect (check [10, 30] 3) (.error .missingInput)
+
 /-- Reversing the entry order puts Full at zero. An invalid selector
 would make both arms false, so negating the match exposes a missing
 selector guard. The unused three-bit word must also stay in range. -/
@@ -142,5 +177,6 @@ private def boundaries : IO Unit := do
 
 def main : IO Unit := do
   examples
+  mixedGrant
   guards
   boundaries

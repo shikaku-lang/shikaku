@@ -44,10 +44,10 @@ open Shikaku ShellGuard ShellGuard.Examples
 the cases at the stack and instruction limits. Compare failures as well as
 successes so that a changed reason for rejection is visible. -/
 private def compareScalar (source : String) : IO (Except String (List UInt8)) := do
-  let reference := compileSource source
-  match reference, ScalarWitness.sourceViaRules source with
-  | .ok a, .ok b => if a == b then return reference
-  | .error a, .error b => if a == b then return reference
+  let actual := compileSource source
+  match actual, ScalarWitness.referenceSource source with
+  | .ok a, .ok b => if a == b then return actual
+  | .error a, .error b => if a == b then return actual
   | _, _ => pure ()
   throw <| IO.userError s!"scalar compilers disagree on {source.take 70}"
 
@@ -66,6 +66,26 @@ private def reject (source : String) : IO Unit := do
 Choosing `(not ` or `(and true ` lets us stress different limits. -/
 private def nested (op : String) (count : Nat) : String :=
   String.join (List.replicate count op) ++ "true" ++ String.ofList (List.replicate count ')')
+
+/-- The core parser can reject instruction 1,025 before assembly.
+Start with typed trees to exercise the assembler's own limits too. -/
+private def checkAssemblyLimits : IO Unit := do
+  let check (p : Expr .flag) (steps : Nat) (accept : Bool) : IO Unit := do
+    let bytes := assemble p
+    unless (compile p).length == steps && bytes.isSome == accept &&
+        bytes == ScalarWitness.referenceAssembly p do
+      throw <| IO.userError s!"wrong assembly result at {steps} instructions"
+
+  -- One literal and 1,023 negations use one slot and the entire budget.
+  let full := (List.range 1023).foldl (fun p _ => Expr.not p) (.bool true)
+  check full 1024 true
+  check (.not full) 1025 false
+
+  -- Each outer AND adds one live flag and two instructions. At depth
+  -- 32 the program has 32 literals and 31 ANDs, well below the budget.
+  let deep := (List.range 31).foldl (fun p _ => Expr.and (.bool true) p) (.bool true)
+  check deep 63 true
+  check (.and (.bool true) deep) 65 false
 
 open Shikaku.Bytes in
 /-- Check the fingerprint and upload examples at their boundaries.
@@ -1138,6 +1158,7 @@ def main (args : List String) : IO Unit := do
   -- Check the policies against their pinned bytes before comparing
   -- anything produced by the driver or updating the Rust test data.
   checkFrontend
+  checkAssemblyLimits
   checkBytes
   checkByteSyntax
   checkQuota

@@ -192,7 +192,7 @@ it? The instructions would be the witness. We need one program that works
 for **every** admitted input. Finding code that agrees with the source
 on one particular snapshot would let a single Boolean literal win.
 
-**For every scalar expression, yes.** The [Lean experiment](../lean/Shikaku/ScalarWitness.lean)
+**For every scalar expression, yes.** The [Lean compiler](../lean/Shikaku/Compiler.lean)
 gives one rule for each of the 15 forms of [typed expression](../lean/Shikaku/Core.lean).
 Once those rules are in place, **the entire executable instruction builder
 is three lines of Lean**.
@@ -239,28 +239,32 @@ import Shikaku.ScalarWitness
 open Shikaku Shikaku.ScalarWitness
 
 #eval serialize (build (.lt (.word 0) (.word 1)) [.not]).val
-example {t : Ty} (e : Expr t) (k : List Op) : (build e k).val = emit e k := build_eq e k
+example {t : Ty} (e : Expr t) (k : List Op) : emit e k = referenceEmit e k := build_eq e k
 ```
 
 The proof separates three questions.
 
 - **Does the code work?** `Emits.sound` checks each derivation directly
   against the Lean VM with any previous stack, continuation, and total
-  facts. Neither the builder nor this proof uses the [reference emitter](../lean/Shikaku/Compiler.lean).
-- **Is it exactly the same code?** `emits_iff` says that a list follows
-  the rules if and only if it equals `emit e k`. Try [reversing the two
+  facts. The compiler projects the list from the witness. Its correctness
+  proof uses the derivation that came with that list.
+- **Is it exactly the same code?** `Emits.unique` rules out competing
+  choices. `emits_iff` says a list follows the rules exactly when it
+  equals `emit e k`. Separately, [`build_eq`](../lean/Shikaku/ScalarReference.lean)
+  compares that list to the previous emitter. Try [reversing the two
   operands of AND](AUDIT.md#make-the-proof-fail) to see why this matters.
 - **Does it give the same file?** With the shared parser, size checks,
   and encoder, `source_eq` proves agreement on bytes and errors for
   every input string. By `driver_agrees`, every scalar success gives
   the same bytes through the [compiler driver](../lean/Shikaku/ByteFrontend.lean).
-  The driver still uses `emit` and also accepts marker 02 programs.
-  This experiment covers scalar instruction selection. It leaves the
-  parser, byte lowering, and Rust implementation as separate questions.
+  Both the scalar path and scalar fragments in marker 02 now use
+  `build` through `emit`. The reference emitter stays outside the CLI.
+  Parsing, the rest of byte lowering, and Rust implementation correctness
+  remain separate questions.
 
 ### What would an optimizer choose?
 
-Exact agreement with `emit` leaves no room for a cheaper translation.
+Exact agreement with the previous emitter leaves no room for a cheaper translation.
 Give the relation two proved alternatives for `!(a <= b)` on words.
 
 | Translation | Operations in execution order | Instructions |
@@ -577,9 +581,12 @@ transactions and reaching consensus are additional tasks.
 
 ## What to try next
 
-Try the rule-derived builder in place of `emit`. Check scalar fragments
-inside byte policies too. Use exact agreement to test the migration.
-Before allowing more than one translation, decide what the host can
+Keep the comparison with the previous emitter through the v0.2 VM
+soft freeze. [RFC 0003](../rfcs/0003-rule-derived-emission.md#when-to-retire-the-reference)
+explains when to revisit it. If an optimizer offers several
+alternatives, give it a separate relation and prove
+its selection policy. Constructor order should never decide which
+program ships. Before allowing a new translation, decide what the host can
 observe and how to compare resource costs. In particular, a program
 that uses less budget can succeed where its predecessor ran out.
 Check the [exact artifact the host installs](BACKENDS.md#validate-each-translation).

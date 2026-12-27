@@ -24,7 +24,7 @@ inputs. The completed inputs must pass the original Boolean check.
 [Finding a witness](WITNESSES.md) may cost much more than checking it.
 Only the check runs in the v0.2 VM.
 
-The reference compiler is a Lean library plus a file driver. The Rust
+The compiler is a Lean library plus a file driver. The Rust
 crate is an independently written `no_std` interpreter. A contiguous
 32-element stack needs neither persistent nodes nor reference counts.
 With no closures or parallel branches there is nothing to share. The
@@ -52,9 +52,12 @@ contract, even if no instruction loads that slot.
 
 1. Without byte contracts, both syntaxes produce an `Expr .flag`.
    [Core](../lean/Shikaku/Core.lean) defines the meaning of that typed tree.
-2. [Compiler](../lean/Shikaku/Compiler.lean) emits left operand, right operand,
-   then operator. The continuation argument is the code that should
-   follow the expression. Prepending to that list visits each node once.
+2. [Compiler](../lean/Shikaku/Compiler.lean) specifies instruction selection
+   with `Emits`. [`build`](WITNESSES.md#can-a-checker-produce-a-compiler)
+   constructs a list and a proof. `emit` takes just the list. Each node
+   prepends one instruction to its continuation, visiting the right child
+   first so that the left child runs first. Scalar fragments inside
+   [byte programs](../lean/Shikaku/ByteCompile.lean) use the same function.
 3. [Wire](../lean/Shikaku/Wire.lean) limits stack depth and cost, then writes a
    four-byte header ending in `01` and an opcode and operand for each
    instruction. A wide literal also carries eight little-endian bytes.
@@ -99,8 +102,12 @@ stack and continuation. In `(lt word:0 word:1)`, first the left subtree
 pushes a word without disturbing older values. The right subtree must
 preserve that word as well. The comparison pops the right value first
 and leaves one Boolean.
-Quantifying over the stack and continuation lets the proof reuse the
-same induction hypothesis twice.
+
+`Emits.sound` proves this by induction on the derivation. Each child
+gets the stack left by its predecessor. `Emits.unique` establishes that
+the same tree and continuation cannot produce two different lists. Both
+proofs are independent of the [previous emitter](../lean/Shikaku/ScalarReference.lean),
+which only the comparison needs.
 
 The model uses natural numbers for unsigned words. The Rust embedding is
 exact for input values 0 through 2^64 - 1. No opcode creates a new word
@@ -351,6 +358,7 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Claim | Evidence |
 | --- | --- |
 | Every assembled scalar policy executes with its source value on total inputs and sufficient budget | `bytecode_correct` in Lean |
+| The rules determine the scalar instructions and the migration preserves them exactly | [`emits_iff`](../lean/Shikaku/Compiler.lean) and [`build_eq`](../lean/Shikaku/ScalarReference.lean) in Lean |
 | Successful `compileSource` output validates and runs like the parsed scalar tree | [`compileSource_correct`](../lean/Shikaku/Frontend.lean) in Lean |
 | A typed block succeeds exactly when every requirement is true | `Surface.conjoin_iff` in Lean |
 | Successful inference binds every parameter and reconstructs the full argument types | [`infer_determined` and `infer_sound`](../lean/Shikaku/Surface/Infer.lean) in Lean |

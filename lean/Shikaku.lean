@@ -49,9 +49,11 @@ The names below give several ways to explore the language.
   [plan](Shikaku/Surface/Plan.lean) to marker 02. [ByteVM](Shikaku/ByteVM.lean)
   checks the file before admitting any inputs. [Interface](Shikaku/Interface.lean)
   encodes the nominal identities absent from both bytecode formats.
-* Start with a missing output. [ScalarWitness](Shikaku/ScalarWitness.lean)
+* Start with a missing output. [Compiler](Shikaku/Compiler.lean)
   constructs instructions from rules for each typed expression. Check
-  the stack effect first, then compare the exact code with `emit`.
+  the stack effect and uniqueness first. [ScalarReference](Shikaku/ScalarReference.lean)
+  compares the instructions with the previous emitter. [ScalarWitness](Shikaku/ScalarWitness.lean)
+  extends the comparison to scalar files and diagnostics.
 * Start with a choice. [Caveat](Shikaku/Caveat.lean) uses the
   [selector proof](Shikaku/Surface/Selector.lean) to show why the
   inactive payload cannot change a decision.

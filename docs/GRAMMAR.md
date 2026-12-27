@@ -570,7 +570,7 @@ For example, `(lt word:0 word:1)` encodes as
 true. Reversing the loads changes the comparison.
 
 Read the scalar rows alongside [`Op.encode` and `decodeBody`](../lean/Shikaku/Wire.lean),
-then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L52) with
+then compare [`step` in Lean](../lean/Shikaku/Compiler.lean#L55) with
 [`step` in Rust](../rust/src/lib.rs). The [worked stack trace](TUTORIAL.md#put-a-clock-on-it)
 uses opcodes 2 and 12.
 
