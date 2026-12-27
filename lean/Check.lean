@@ -197,7 +197,7 @@ private def checkByteSyntax : IO Unit := do
   -- The last policy has no byte operations at all. It still cannot
   -- be emitted as a scalar program without losing its contract.
   let byteSample (test : String) :=
-    "struct R { a: [u<8>; 0], b: [u8; 0..=4], ok: bool } " ++
+    "struct R { a: [uint<8>; 0], b: [u8; 0..=4], ok: bool } " ++
     "predicate p(r: R) { require " ++ test ++ "; } " ++
     "entry p { r.ok = flag:0; r.b = bytes:1; r.a = bytes:0; }"
   let yes : Facts := { representatives with flags := fun _ => true }
@@ -222,12 +222,13 @@ private def checkByteSyntax : IO Unit := do
   -- A length can exceed 64; a width sharing that parameter cannot.
   -- Reject wrong kinds and malformed ranges even in unused records.
   let good := byteSample "r.ok"
-  for ty in ["[u8]", "[u16; 1]", "[u8; 0..1]", "[u8; 1..=2]", "[u8; 0.. =2]",
+  for ty in ["[u8]", "[u16; 1]", "[u<8>; 1]", "[uint<7>; 1]",
+      "[u8; 0..1]", "[u8; 1..=2]", "[u8; 0.. =2]",
       "[u8; 0. .=2]", "[u8; 01]", "[u8; M]", "[u8; 18446744073709551616]"] do
     bad (good.replace "[u8; 0..=4]" ty)
   for decl in ["struct Bad([u8; 16]);", "enum Bad { Tag([u8; 1]) }",
       "struct Bad<T> { x: [u8; T] }",
-      "struct S<const N: nat> { x: [u8; N], y: u<N> } struct Bad { s: S<65> }"] do
+      "struct S<const N: nat> { x: [u8; N], y: uint<N> } struct Bad { s: S<65> }"] do
     bad (decl ++ good)
   for address in ["bytes:0", "bytes:256", "id:1", "word:1"] do
     bad (good.replace "bytes:1" address)
@@ -319,7 +320,7 @@ private def checkBindings : IO Unit := do
 
   -- The entry, not source order, determines the packing. Swapping
   -- slots changes the adapter even when the table lengths agree.
-  let source := "struct Sample { type: u<4>, spare: id }
+  let source := "struct Sample { type: uint<4>, spare: id }
     predicate ordered(a: Sample, b: Sample) { require a.type < b.type; }
     entry ordered { b.type = word:255; a.type = word:1; b.spare = id:4; a.spare = id:6; }"
   let emit (s : String) : IO String := do
@@ -586,7 +587,7 @@ private def checkWidths : IO Unit := do
   -- The same 64-bit comparison needs no guard. At widths 9 through
   -- 63 the maximum needs a wide literal but still costs one step.
   for n in [1, 4, 8, 9, 13, 16, 32, 63, 64] do
-    let ty := s!"u<{n}>"
+    let ty := s!"uint<{n}>"
     let last : Nat := 2^n - 1
     let src := policy ty "r.n == r.n"
     let bytes ← requireOk src
@@ -599,17 +600,19 @@ private def checkWidths : IO Unit := do
     if [8, 16, 32, 64].contains n then
       unless bytes == (← requireOk (policy s!"u{n}" "r.n == r.n")) do
         throw <| IO.userError s!"alias changed {ty}"
-  for ty in ["u<0>", "u<65>", "u<01>", "u<18446744073709551616>", "u<N>",
-             "u<1 + 1>", "u<r.n>", "u", "u<>", "u<4,5>", "u8<4>", "u13"] do
+  -- Only the four fixed aliases abbreviate uint. With no declaration
+  -- for u, the old spelling must fail even on an unread field.
+  for ty in ["u<4>", "uint<0>", "uint<65>", "uint<01>", "uint<18446744073709551616>", "uint<N>",
+             "uint<1 + 1>", "uint<r.n>", "uint", "uint<>", "uint<4,5>", "u8<4>", "u13"] do
     reject (policy ty "r.ok")
-  reject (policy "u<1>" "r.n")
+  reject (policy "uint<1>" "r.n")
 
   -- A check inside empty would become a grant under negation. A check
   -- in just one branch would miss the true alternative. The last body
   -- never reads r.n at all.
-  let negated := policy "u<4>" "!empty(r)" ++
+  let negated := policy "uint<4>" "!empty(r)" ++
     " predicate empty(r: R) { require r.n == 0; }"
-  for src in [negated, policy "u<4>" "r.ok || r.n == 1", policy "u<4>" "r.ok"] do
+  for src in [negated, policy "uint<4>" "r.ok || r.n == 1", policy "uint<4>" "r.ok"] do
     let bytes ← requireOk src
     let eval := fun words => executeFinite { flags := [true], words := words } bytes 1024
     unless eval [15] == some true && eval [16] == some false && (eval []).isNone do
@@ -617,7 +620,7 @@ private def checkWidths : IO Unit := do
 
   -- Inactive payloads still need in-range public padding. An arm can
   -- use its binder in a bit test, but the mask must fit that payload.
-  let arms := "enum E { Skip, Mask(u<3>) }
+  let arms := "enum E { Skip, Mask(uint<3>) }
     predicate p(e: E) { require match e {
       E::Skip => 0 + 0 == 0, E::Mask(n) => contains_bits(n, 4) }; }
     entry p { e = word:0 [Skip, Mask]; e.Mask = word:1; }"
@@ -628,7 +631,9 @@ private def checkWidths : IO Unit := do
       apply [2, 0] == some false && (apply [0]).isNone do
     throw <| IO.userError "bad selector or narrow arm payload"
   reject (arms.replace "n, 4" "n, 8")
-  reject (arms.replace "Mask(n) => contains_bits(n, 4)" "Mask(u8) => contains_bits(u8, 4)")
+  for name in ["uint", "u8"] do
+    reject (arms.replace "Mask(n) => contains_bits(n, 4)"
+      s!"Mask({name}) => contains_bits({name}, 4)")
 
 /-- Width equality is stricter than comparability. In a generic
 declaration, a literal must fit every substitution, and two names
@@ -656,22 +661,23 @@ private def checkWidthTypes : IO Unit := do
   for bad in ["struct Bad { i: Outer<65> }", "struct Bad { p: Phantom<Outer<0>, 8> }",
               "struct Bad<N> { i: Sample<N> }", "struct Bad<const N: nat> { a: N }",
               "struct Bad { p: Phantom<4, 1> }", "struct Bad { p: Phantom<u16, u8> }",
-              "struct Bad<const N: nat, N> { n: u<N> }", "struct Bad<u8> { ok: bool }",
-              "struct Bad { i: Sample<18446744073709551616> }", "struct Bad(u<65>);",
-              "enum Bad { A(u<0>) }", "struct u { x: bool }", "struct u8(id);"] do
+              "struct Bad<const N: nat, N> { n: uint<N> }", "struct Bad<u8> { ok: bool }",
+              "struct Bad { i: Sample<18446744073709551616> }", "struct Bad(uint<65>);",
+              "enum Bad { A(uint<0>) }", "struct uint { x: bool }", "struct u8(id);",
+              "struct Bad<uint> { ok: bool }", "struct Bad<const uint: nat> { ok: bool }"] do
     reject (sample ++ outer ++ bad)
 
   -- Infer a width inside a type argument and normalize its alias
   -- before matching. In a generic body, distinct N and M remain
   -- distinct even if both actual arguments are u8 at the entry.
   let boxed := "struct Box<T> { x: T }
-    predicate pair<const N: nat>(a: Box<u<N>>, b: Box<u<N>>) {
+    predicate pair<const N: nat>(a: Box<uint<N>>, b: Box<uint<N>>) {
       require contains_bits(a.x, b.x);
     }
-    predicate relay<const N: nat, const M: nat>(a: Box<u<N>>, b: Box<u<M>>) {
+    predicate relay<const N: nat, const M: nat>(a: Box<uint<N>>, b: Box<uint<M>>) {
       require a.x <= b.x;
     }
-    predicate check(a: Box<u8>, b: Box<u<8>>) { require pair(a,b); require relay(a,b); }
+    predicate check(a: Box<u8>, b: Box<uint<8>>) { require pair(a,b); require relay(a,b); }
     entry check { a.x = word:0; b.x = word:1; }"
   discard <| requireOk boxed
   for bad in ["pair(a,b)", "contains_bits(a.x, b.x)", "within(a.x, 1, b.x)"] do
@@ -680,8 +686,8 @@ private def checkWidthTypes : IO Unit := do
 
   -- Comparisons widen only plain integers. A wrapped four-bit field
   -- keeps its own name and still rejects raw 16 and the literal 16.
-  let fields := "struct Version(u<4>); struct Length(u<4>);
-    struct R { a: Version, b: Length, c: u<4>, d: u8 }
+  let fields := "struct Version(uint<4>); struct Length(uint<4>);
+    struct R { a: Version, b: Length, c: uint<4>, d: u8 }
     predicate p(r: R) { require r.a == 4; require 5 <= r.b; require r.c < r.d; }
     entry p { r.a = word:0; r.b = word:1; r.c = word:2; r.d = word:3; }"
   let code ← requireOk fields
@@ -706,19 +712,19 @@ private def checkWidthLimits : IO Unit := do
   let phantom := fun ty =>
     "struct Box<T> { ok: bool } predicate p(x: " ++ ty ++
     ") { require x.ok; } entry p { x.ok = flag:0; }"
-  for ty in ["u64", "u<64>"] do
+  for ty in ["u64", "uint<64>"] do
     unless (← requireOk (phantom (nestedType 31 ty))) == [83, 72, 75, 1, 1, 0] do
       throw <| IO.userError "width changed the depth of a scalar"
     reject (phantom (nestedType 32 ty))
   let params := String.intercalate "," ((List.range 31).map fun i => s!"T{i}")
-  let tag := fun last => "struct Tag<" ++ params ++ ",const N: nat" ++ last ++ "> { x: u<N> }"
+  let tag := fun last => "struct Tag<" ++ params ++ ",const N: nat" ++ last ++ "> { x: uint<N> }"
   discard <| requireOk (phantom "Box<u8>" ++ tag "")
   reject (phantom "Box<u8>" ++ tag ",T")
 
   -- The quota body needs four instructions. Another 255 x 4
   -- instructions fit exactly; a 256th guard would exceed 1,024.
   let many := fun n =>
-    let fields := (List.range n).map fun i => s!"n{i}: u<4>"
+    let fields := (List.range n).map fun i => s!"n{i}: uint<4>"
     let bindings := (List.range n).map fun i => s!"x.n{i} = word:{i};"
     "struct R { " ++ String.intercalate "," fields ++
       " } predicate p(x: R) { require x.n0 + x.n1 <= x.n2; } entry p {" ++

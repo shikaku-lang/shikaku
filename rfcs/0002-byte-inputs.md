@@ -198,19 +198,19 @@ entire grammar:
 
 ```text
 byteType = "[", octet, ";", [ "0", "..=" ], bound, "]" ;
-octet    = "u8" | "u", "<", "8", ">" ;
+octet    = "u8" | "uint", "<", "8", ">" ;
 bound    = literal | name ;
 ```
 
 - Treat `..=` as one token. A byte type is a record leaf or type
-  argument. Its element is always `u8` (equivalently `u<8>`). This
+  argument. Its element is always `u8` (equivalently `uint<8>`). This
   RFC excludes general arrays, byte literals, indexing, byte
   wrappers, and byte enum payloads. Reserve `[u8; 0..N]` and bare `[u8]`.
 - Reuse [RFC 0001](0001-unsigned-integers.md) and the existing
   [constant parameters](../docs/GENERICS.md#constant-parameters).
   A length is a decimal natural fitting a `u64` or an enclosing
   `const N: nat`. No arithmetic in bounds. A payload of 4,096 bytes
-  is legal. The constraint `1 <= N <= 64` applies to `u<N>`, not to
+  is legal. The constraint `1 <= N <= 64` applies to `uint<N>`, not to
   the number of elements in `[u8; N]`. If one parameter serves both
   roles, enforce both constraints, even in unused declarations.
 - Match the constructor (exact or bounded) and the declared argument
@@ -432,7 +432,7 @@ Use the tables above as boundary cases. In particular:
 - Reject an out-of-contract input under a negated call, a true
   alternative, and an unused field. Reject invalid substitutions even
   in unused declarations. Check that `Upload<4096>` is legal and a
-  `u<4096>` field is not.
+  `uint<4096>` field is not.
 - Pin the program bytes, slot contracts, costs, and stack peaks. Try
   each positive budget exactly at the bound and one short. Include two
   equalities in separate eager arms, inconsistent tables, a forged
@@ -531,7 +531,7 @@ For example, select four bytes at offset 2. Selecting a byte at offset
 4 of that view must fail, even though byte 6 of the original exists.
 A view must not expose neighboring bytes through its backing storage.
 
-A subsequent binary pattern might bind two `u<4>` values from a
+A subsequent binary pattern might bind two `uint<4>` values from a
 single byte. Prove bounds relative to the current view, specify bit
 order, and account for the remainder. A partial operation would need
 a checked binding whose success path alone can use the result, or a

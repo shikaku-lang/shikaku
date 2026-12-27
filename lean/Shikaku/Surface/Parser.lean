@@ -287,7 +287,7 @@ private def typeParameters : P Parameters := do
   return ⟨keys, (params.filter Prod.snd).map Prod.fst⟩
 
 /-- Normalize aliases before inferring arguments. In particular, a
-callee can infer `N = 8` by matching `u<N>` against `u8`. -/
+callee can infer `N = 8` by matching `uint<N>` against `u8`. -/
 private def aliasWidth : String → Option Nat
   | "u8" => some 8
   | "u16" => some 16
@@ -296,11 +296,11 @@ private def aliasWidth : String → Option Nat
   | _ => none
 
 def builtin (key : String) : Bool :=
-  ["bool", "u", "id"].contains key || (aliasWidth key).isSome
+  ["bool", "uint", "id"].contains key || (aliasWidth key).isSome
 
-/-- A scalar width is one leaf, whether spelled `u64` or `u<64>`.
+/-- A scalar width is one leaf, whether spelled `u64` or `uint<64>`.
 Read its constant without recursing into a type expression. This
-keeps the old depth limit and excludes nested widths like `u<u8>`. -/
+keeps the old depth limit and excludes nested widths like `uint<u8>`. -/
 private def readWidth (params : List String) : P TypeExpr := do
   expect "<"
   let arg ← if ← startsNumber then pure (TypeExpr.num (← wordValue).toNat)
@@ -310,7 +310,7 @@ private def readWidth (params : List String) : P TypeExpr := do
       pure (.var key)
   discard <| accept ","
   expect ">"
-  return .app "u" [arg]
+  return .app "uint" [arg]
 
 /-- After '[', read one octet type and one bound. The first zero
 in `[u8; 0]` is already a complete bound unless followed by `..=`.
@@ -318,7 +318,7 @@ Keep the constructor separate from the bound so that ordinary type
 inference distinguishes exact zero from bounded zero. -/
 private def byteType (params : List String) : P TypeExpr := do
   unless ← accept "u8" do
-    expect "u"
+    expect "uint"
     expect "<"
     expect "8"
     expect ">"
@@ -350,8 +350,8 @@ private def readType (params : List String) : Nat → P TypeExpr
     if params.contains key then
       if (← peek).text == "<" then throw s!"cannot apply type parameter '{key}'"
       return .var key
-    if let some n := aliasWidth key then return .app "u" [.num n]
-    if key == "u" then return ← readWidth params
+    if let some n := aliasWidth key then return .app "uint" [.num n]
+    if key == "uint" then return ← readWidth params
     return .app key (← angles (readType params depth))
 
 private def names (stop : String) (typeParams : List String) : P (List Named) := do

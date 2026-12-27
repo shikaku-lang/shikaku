@@ -36,8 +36,11 @@ private def changed (label a b : String) : IO Unit := do
 
 def main : IO Unit := do
   let source ← IO.FS.readFile "../examples/fingerprint.shk"
-  unless (← descriptor source) == fingerprint do
-    throw <| IO.userError "fingerprint interface vector differs"
+  -- The explicit octet width and its alias must give the same exact
+  -- and bounded contracts, including the tags in the pinned vector.
+  for spelling in [source, source.replace "[u8;" "[uint<8>;"] do
+    unless (← descriptor spelling) == fingerprint do
+      throw <| IO.userError "fingerprint interface vector differs"
   let empty := source.replace "[u8; 32]" "[u8; 0]"
   changed "zero-length contract" empty (empty.replace "[u8; 0]" "[u8; 0..=0]")
   if let .ok _ := interfaceBytes (source.replace "bytes:1" "bytes:0") then
@@ -58,11 +61,19 @@ def main : IO Unit := do
   let reordered := (lease.replace "x: Lease<JobId>, y: Lease<JobId>"
     "y: Lease<JobId>, x: Lease<JobId>").replace "x.resource = id:3;\n    x.until = word:0;"
     "x.until = word:0; x.resource = id:3;"
-  let revised := (reordered.replace "u64" "u<64>").replace "<=" "<"
+  let revised := (reordered.replace "u64" "uint<64>").replace "<=" "<"
   unless (← descriptor lease) == (← descriptor revised) do
     throw <| IO.userError "source spelling or predicate affected the interface"
   changed "unread resource" lease (lease.replace "Lease<JobId>" "Lease<WindowId>")
   changed "nominal width" lease (lease.replace "u64" "u32")
+
+  -- A user-defined u takes an ordinary constant, so 65 is legal here.
+  -- The record name is part of the interface. The field named uint
+  -- can still use the built-in type of the same name.
+  let record := "struct u<const N: nat> { uint: uint<4> }
+    predicate p(x: u<65>) { require x.uint == 1; }
+    entry p { x.uint = word:0; }"
+  changed "record named u" record (record.replace "u<" "Other<")
 
   -- The same leaf path and storage remain after the nested type
   -- changes. A list of only the final projected types would miss it.

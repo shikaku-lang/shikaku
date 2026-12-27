@@ -190,7 +190,7 @@ reported more events in the second snapshot. The two samples must use
 the same counter width:
 
 ```rust
-struct Sample<const N: nat> { count: u<N> }
+struct Sample<const N: nat> { count: uint<N> }
 
 predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
     require before.count < after.count;
@@ -201,7 +201,7 @@ predicate check(a: Sample<8>, b: Sample<8>) {
 }
 ```
 
-Here `N` stands for a natural number and `u<N>` stands for a type.
+Here `N` stands for a natural number and `uint<N>` stands for a type.
 The field requires `1 <= N <= 64`. A caller passing its own constant
 on to `Sample` inherits that constraint. A declaration containing
 `Sample<65>` fails even if no requirement reads the field. The bound
@@ -230,7 +230,7 @@ This is ordinary ordering, not a wraparound counter.
 For the [fingerprint example](../examples/fingerprint.shk), matching
 `FingerprintCheck<N>` against `FingerprintCheck<64>` would infer 64
 even for an empty candidate. A byte count alone need only fit a word.
-If a field also uses `u<N>`, the width constraint still applies.
+If a field also uses `uint<N>`, the width constraint still applies.
 
 A helper accepting `Box<[u8; N]>` cannot take `Box<[u8; 0..=N]>`,
 even at zero. Structural matching checks the constructor as well as

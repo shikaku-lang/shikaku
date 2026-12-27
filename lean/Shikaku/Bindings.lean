@@ -46,13 +46,13 @@ private def fieldName (key : String) : Result String := do
     return "r#" ++ key
   return key
 
-/-- Narrow words still cross the boundary in full. `u<4>` must reject
+/-- Narrow words still cross the boundary in full. `uint<4>` must reject
 16, not accidentally accept it as zero after a host-side mask. -/
 private def storageType (field : Field) : Result String := do
   match field.storage with
   | .app "bool" [] => return "bool"
   | .app "id" [] => return "[u8; 16]"
-  | .app "u" [.num _] => return "u64"
+  | .app "uint" [.num _] => return "u64"
   | _ => throw s!"unsupported Rust storage for {field.ty}"
 
 /-- Emit one declaration per distinct type. For `a: Sample, b: Sample`

@@ -44,7 +44,7 @@ representation. Include its base type so changing the width of a
 named counter also changes the descriptor. -/
 private def base : TypeExpr → Emit Unit
   | .app "id" [] => put [1]
-  | .app "u" [.num n] => do put [2]; number 1 n
+  | .app "uint" [.num n] => do put [2]; number 1 n
   | _ => throw "unsupported scalar representation"
 
 /-- Encode phantom arguments too, in their declared positions.
@@ -58,7 +58,7 @@ private def emitType (m : Module) : Nat → TypeExpr → Emit Unit
   | _ + 1, .app "[u8;]" [.num n] => do put [3]; number 8 n
   | _ + 1, .app "[u8;0..=]" [.num n] => do put [4]; number 8 n
   | depth + 1, .app key args => do
-    if key == "id" || key == "u" then return ← base (.app key args)
+    if key == "id" || key == "uint" then return ← base (.app key args)
     if let some storage := m.scalars.lookup key then
       put [5]
       ident key

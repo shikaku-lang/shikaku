@@ -176,7 +176,7 @@ checks VM sorts and arm binders against this layout.
 
 The [counter policy](../examples/counter.shk) passes a natural
 constant through both a record and a predicate. At the entry,
-`Sample<8>` fixes the field type to `u<8>`. The word table does
+`Sample<8>` fixes the field type to `uint<8>`. The word table does
 not change. The compiler records the slot and its bound so that
 even a field ignored by every predicate still gets one check.
 
@@ -192,7 +192,7 @@ as the source byte count. These are policy limits, not time estimates:
   run before substitution. A field path has at most 32 projections,
   and a type tree has at most 32 levels, including the root. Count
   each constant argument once. An unsigned scalar's only argument
-  is its width, so both `u64` and `u<64>` occupy one leaf.
+  is its width, so both `u64` and `uint<64>` occupy one leaf.
 - **Call expansion.** Charge one unit per expanded call and one more
   per value argument of a generic callee, before allocating its scope.
   Calling a generic helper with 128 arguments 512 times costs at least

@@ -31,7 +31,7 @@ def representation (m : Module) (ty : TypeExpr) : TypeExpr :=
 def tableFor (m : Module) (ty : TypeExpr) : Result String := do
   match representation m ty with
   | .app "bool" [] => return "flag"
-  | .app "u" [_] => return "word"
+  | .app "uint" [_] => return "word"
   | .app "id" [] => return "id"
   | .app "[u8;]" [_] | .app "[u8;0..=]" [_] => return "bytes"
   | _ => throw s!"expected a scalar, got {ty}"
@@ -71,7 +71,7 @@ private def constant (vars : Parameters) (width : Bool) (arg : TypeExpr) :
   | _ => throw s!"expected a natural constant, got {arg}"
 
 /-- Check types in the declaring scope, before any field is erased.
-If `Outer<M>` uses `Sample<M>` and `Sample<N>` contains `u<N>`, then
+If `Outer<M>` uses `Sample<M>` and `Sample<N>` contains `uint<N>`, then
 `Outer<65>` is invalid even inside an unused record. Summarize the
 obligation once for each declaration, without expanding its fields. -/
 private def constraints (m : Module) (known : WidthParams) (vars : Parameters) :
@@ -81,9 +81,9 @@ private def constraints (m : Module) (known : WidthParams) (vars : Parameters) :
     unless vars.keys.contains key && !vars.constants.contains key do
       throw s!"expected a type parameter, got '{key}'"
     return []
-  | .app "u" [width] => constant vars true width
+  | .app "uint" [width] => constant vars true width
   -- A length alone imposes no width constraint. If another field
-  -- uses the same parameter in u<N>, its obligation still propagates.
+  -- uses the same parameter in uint<N>, its obligation still propagates.
   | .app "[u8;]" [n] | .app "[u8;0..=]" [n] => constant vars false n
   | .app key args => do
     if let some record := m.records.lookup key then
@@ -113,7 +113,7 @@ private def checkDeclarations (m : Module) : Result Unit := do
   for (key, base) in m.scalars do
     match base with
     | .app "id" [] => pure ()
-    | .app "u" [width] => discard <| constant {} true width
+    | .app "uint" [width] => discard <| constant {} true width
     | _ => throw s!"expected an unsigned type or id in '{key}'"
 
   let mut pending := []
@@ -214,7 +214,7 @@ directly with a field. For an unknown width, use its least possible
 value, 1: fitting two values (0 and 1) is necessary and sufficient
 to fit all permitted widths. Calls cannot strengthen this assumption. -/
 private def checkLiteral (m : Module) (ty : TypeExpr) (n : UInt64) : Result Unit := do
-  let .app "u" [arg] := representation m ty | throw s!"expected a word, got {ty}"
+  let .app "uint" [arg] := representation m ty | throw s!"expected a word, got {ty}"
   let width := match arg with
     | .num w => w
     | _ => 1
@@ -225,12 +225,12 @@ unsigned range. A comparison can therefore use the raw natural
 values directly. This never unwraps a nominal type or widens a mask. -/
 private def compareTypes (a b : TypeExpr) : Result Unit := do
   if a == b then return
-  if let .app "u" [_] := a then
-    if let .app "u" [_] := b then return
+  if let .app "uint" [_] := a then
+    if let .app "uint" [_] := b then return
   throw s!"cannot compare {a} and {b}"
 
 /-- Reject symbolic mismatches before substituting concrete entry
-types: `u<N>` and `u<M>` might coincide at this entry, but a bit test
+types: `uint<N>` and `uint<M>` might coincide at this entry, but a bit test
 on the two would not work for every call. Whole-parameter calls are
 matched structurally. `infer_sound` lets us discard each substitution
 once all occurrences of every variable have agreed. -/
@@ -248,7 +248,7 @@ private def checkCondition (m : Module) (pred : Predicate) (payload : Option Nam
     unless (← tableFor m ty) == "bytes" do throw s!"expected a byte field, got {ty}"
   let plain := fun (p : Path) => do
     let ty ← field p
-    let .app "u" [_] := ty | throw s!"expected a plain unsigned integer, got {ty}"
+    let .app "uint" [_] := ty | throw s!"expected a plain unsigned integer, got {ty}"
     return ty
   -- A length is a plain u64. Literals must already fit that width;
   -- every other path must name a plain unsigned field or payload.
