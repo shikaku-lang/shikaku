@@ -462,6 +462,323 @@ still be visible to a caller. For a protocol that signs or compares
 bytes, specify the required encoding separately. See the
 [three questions about determinism](WITNESSES.md#what-does-deterministic-mean).
 
+## Can Lean derive the combining operation?
+
+**Write the policy. Leave the answer blank.** Can we get
+`combine` without writing a rule for each pair of roles? Start
+with a search that can fail. Ask Lean to infer a result for each
+pair that can occur during issuance.
+
+### What counts as an answer?
+
+The issuer supplies a Boolean eligibility test `ok` and a Boolean
+policy `can`. For inputs `a` and `b`, try a candidate `m`. It must be
+eligible. For every use `x`, either `m` denies it or both inputs
+permit it. This is the implication in `NoMore`, applied twice.
+
+```lean
+namespace Synthesis
+
+def fits (ok : Grant → Bool) (can : Grant → Use → Bool)
+    (uses : List Use) (a b m : Grant) : Bool :=
+  ok m && uses.all (fun x => !(can m x) || (can a x && can b x))
+```
+
+To turn a test into a proof about every use, show that the list
+contains them all. Otherwise an omitted request or future fact
+could hide an extra permission.
+
+```lean
+theorem fits_iff (ok : Grant → Bool) (can : Grant → Use → Bool)
+    (uses : List Use) (allUses : ∀ x, x ∈ uses) (a b m : Grant) :
+    fits ok can uses a b m = true ↔
+      ok m = true ∧ NoMore (fun g x => can g x = true) m a ∧
+        NoMore (fun g x => can g x = true) m b := by
+  -- Separate eligibility from the check for each listed use.
+  rw [fits, Bool.and_eq_true_iff, List.all_eq_true]
+  constructor
+  · rintro ⟨vm, each⟩
+    -- If m permits x, the denial branch is false. Both inputs must pass.
+    have both (x : Use) (hx : can m x = true) :
+        can a x = true ∧ can b x = true := by
+      have h : (!(can m x) || (can a x && can b x)) = true :=
+        each x (allUses x)
+      rw [hx] at h
+      exact Bool.and_eq_true_iff.mp h
+    exact ⟨vm, fun x hx => (both x hx).1, fun x hx => (both x hx).2⟩
+  · rintro ⟨vm, ma, mb⟩
+    -- Denials impose no obligation. For a permission, use both bounds.
+    refine ⟨vm, fun x _ => ?_⟩
+    cases hx : can m x with
+    | false => rfl
+    | true => rw [ma x hx, mb x hx]; rfl
+```
+
+### Change one permission
+
+Return to the [three roles](#can-we-combine-two-grants). Reader
+and Auditor both grant metadata access. Initially, neither can
+stand in for the other. ReadOnly drops even the shared metadata
+permission.
+
+Now give Reader one more permission, viewing history. Auditor
+becomes a valid answer for the pair. We try the roles in the
+order shown, so Auditor wins over ReadOnly when both work.
+
+| Role | Read | Metadata | List objects | View history |
+| --- | --- | --- | --- | --- |
+| Reader | Yes | Yes | Yes | Only when `extended` |
+| Auditor | Yes | Yes | No | Yes |
+| ReadOnly | Yes | No | No | No |
+
+```lean
+inductive Role where
+  | reader | auditor | readOnly
+  deriving DecidableEq
+
+inductive Action where
+  | read | metadata | listObjects | history
+  deriving DecidableEq
+
+def policy (extended : Bool) : Role → Action → Bool
+  | _, .read => true
+  | .readOnly, _ => false
+  | _, .metadata => true
+  | .reader, .listObjects => true
+  | .reader, .history => extended
+  | .auditor, .history => true
+  | .auditor, .listObjects => false
+
+def actions : List Action := [.read, .metadata, .listObjects, .history]
+
+theorem allActions (x : Action) : x ∈ actions := by
+  cases x <;> decide
+```
+
+A separate issuer rule says whether ReadOnly is available. Every
+candidate must also satisfy Alice's request for a read. Searching
+in catalog order makes the choice reproducible.
+
+```lean
+def eligible (offerReadOnly extended : Bool) (g : Role) : Bool :=
+  policy extended g .read && (offerReadOnly || decide (g ≠ .readOnly))
+
+def catalog : List Role := [.reader, .auditor, .readOnly]
+
+def search (offerReadOnly extended : Bool) (a b : Role) : Option Role :=
+  catalog.find? (fits (eligible offerReadOnly extended)
+    (policy extended) actions a b)
+```
+
+### Which pairs need an answer?
+
+Withdraw ReadOnly but let Reader view history. Auditor is now
+least among the eligible roles. Requiring a bound for every pair
+would still reject this policy. Nothing we can issue is below
+ReadOnly, and ReadOnly cannot occur in a fold of eligible roles.
+
+```lean
+example : search false true .reader .auditor = some .auditor := rfl
+example : search false true .reader .readOnly = none := rfl
+```
+
+There are three settings to support. Either the issuer offers
+ReadOnly, or Reader has history access, or both. The
+[remaining setting](#what-if-the-search-fails) has two eligible
+roles with no viable bound.
+
+### Who writes the table?
+
+`List.foldr` takes a total operation. Its proof only needs a
+successful search when **both inputs are eligible**. Put those
+premises inside the proof attached to each result. The
+function can then choose a role by cases without checking
+eligibility at runtime.
+
+```lean
+set_option trace.compiler.ir.result true in
+def build (offer extended : Bool) (ok : (offer || extended) = true)
+    (a b : Role) :
+    {m : Role // eligible offer extended a = true →
+      eligible offer extended b = true →
+      search offer extended a b = some m} := by
+  cases offer <;> cases extended
+  · -- Neither setting holds, contradicting the policy precondition.
+    exact absurd ok (by decide)
+  all_goals
+    -- Keep a as the default for pairs the fold can never encounter.
+    cases _ha : a <;> cases b <;>
+      first
+      | exact ⟨_, fun _ _ => rfl⟩
+      | exact ⟨a, fun va _ => absurd va (by decide)⟩
+      | exact ⟨a, fun _ vb => absurd vb (by decide)⟩
+
+#print build
+
+set_option trace.compiler.ir.result true in
+def combine (offer extended : Bool) (ok : (offer || extended) = true)
+    (a b : Role) : Role :=
+  (build offer extended ok a b).val
+
+-- With ReadOnly available, changing one permission changes the answer.
+example : combine true false rfl .reader .auditor = .readOnly := rfl
+example : combine true true rfl .reader .auditor = .auditor := rfl
+```
+
+The first alternative leaves the role blank. To accept `rfl`, Lean
+must reduce the search to `some m` and infer `m`. The other two
+alternatives must refute an eligibility premise before they can
+return the first input. If an eligible pair has no answer, all
+three alternatives fail.
+
+The induction in `Combines.foldr` supplies both premises at every
+step, including for intermediate results. The equality then tells
+us which role passed the test. Apply `fits_iff` to obtain the bounds.
+
+```lean
+theorem step (offer extended : Bool) (ok : (offer || extended) = true)
+    (a b : Role) (va : eligible offer extended a = true)
+    (vb : eligible offer extended b = true) :
+    eligible offer extended (combine offer extended ok a b) = true ∧
+    NoMore (fun g x => policy extended g x = true) (combine offer extended ok a b) a ∧
+    NoMore (fun g x => policy extended g x = true) (combine offer extended ok a b) b := by
+  have found : catalog.find? (fits (eligible offer extended)
+      (policy extended) actions a b) = some (combine offer extended ok a b) :=
+    (build offer extended ok a b).property va vb
+  exact (fits_iff (eligible offer extended) (policy extended) actions
+    allActions a b (combine offer extended ok a b)).mp (List.find?_some found)
+```
+
+### Can the fold change the issued grant?
+
+Start with Reader. Combine it with Auditor, then with ReadOnly
+if available. Check that the list including the seed contains
+exactly the eligible roles. This proves both that each input is
+eligible and that every eligible role covers itself.
+
+```lean
+def inputs (offer : Bool) : List Role :=
+  if offer then [.readOnly, .auditor] else [.auditor]
+
+theorem listed (offer extended : Bool) (g : Role) :
+    g ∈ inputs offer ++ [Role.reader] ↔ eligible offer extended g = true := by
+  cases offer <;> cases extended <;> cases g <;> decide
+
+def issue (offer extended : Bool) (ok : (offer || extended) = true) : Role :=
+  (inputs offer).foldr (combine offer extended ok) .reader
+
+theorem issue_least (offer extended : Bool) (ok : (offer || extended) = true) :
+    Least (fun g => eligible offer extended g = true)
+      (fun g x => policy extended g x = true) (issue offer extended ok) := by
+  unfold issue
+  apply foldr_least
+  · exact step offer extended ok
+  · exact fun g => (listed offer extended g).mp
+  · exact fun g vg => ⟨g, (listed offer extended g).mpr vg, fun _ hx => hx⟩
+
+#guard issue true false rfl == Role.readOnly
+#guard issue true true rfl == Role.readOnly
+#guard issue false true rfl == Role.auditor
+```
+
+With history enabled, the first call turns Reader into Auditor.
+Offering ReadOnly adds one more call, which drops history and
+metadata. Withdrawing it leaves Auditor as the final answer.
+
+Must a least grant already occur in the list? If `g` is least,
+coverage gives a listed `h` below `g`. Since `h` is viable, `g` is
+also below `h`. So every viable cover contains a grant with the
+least permissions. The fold can still choose a different encoding.
+
+### What if the search fails?
+
+A failed definition alone would prove nothing. Withdraw ReadOnly
+and restore the original permissions. The search now fails for
+Reader and Auditor. To conclude that *no* viable bound exists,
+we must account for every possible grant. Here we can check
+catalog membership by cases.
+
+```lean
+theorem notDirected :
+    ¬ Directed (fun g => eligible false false g = true)
+      (fun g x => policy false g x = true) := by
+  -- Directedness would give a viable bound for these two viable roles.
+  intro d
+  obtain ⟨m, good⟩ := d .reader .auditor rfl rfl
+  have pass := (fits_iff (eligible false false) (policy false)
+    actions allActions .reader .auditor m).mpr good
+
+  -- An exhaustive miss rules out that very candidate.
+  have miss : catalog.find? (fits (eligible false false) (policy false)
+      actions .reader .auditor) = none := rfl
+  exact (List.find?_eq_none.mp miss) m (by cases m <;> decide) pass
+```
+
+Together these cases give an exact test for this policy family.
+Two eligible roles always have a viable bound precisely when
+ReadOnly is available or Reader has history access. For the
+forward direction, exclude the one failing configuration. For the
+reverse direction, the derived operation supplies the witness.
+
+```lean
+theorem directed_iff (offer extended : Bool) :
+    Directed (fun g => eligible offer extended g = true)
+      (fun g x => policy extended g x = true) ↔
+    (offer || extended) = true := by
+  constructor
+  · intro d
+    cases offer <;> cases extended
+    · exact absurd d notDirected
+    all_goals rfl
+  · intro ok a b va vb
+    exact ⟨combine offer extended ok a b, step offer extended ok a b va vb⟩
+```
+
+Now keep all three roles but omit listing from the tests. The
+search returns Reader, which grants a use that Auditor denies.
+We cannot supply `allUses` for this list.
+
+```lean
+example : catalog.find? (fits (eligible true false) (policy false)
+    [.read, .metadata, .history] .reader .auditor) = some .reader := rfl
+
+example : ¬ NoMore (fun g x => policy false g x = true) .reader .auditor := by
+  intro below
+  have bad : false = true := below .listObjects rfl
+  cases bad
+
+end Synthesis
+```
+
+### How much work did we move into Lean?
+
+The policy determines which uses each role permits. The issuer
+still specifies eligibility and the tie-break. We supplied finite
+domains and a generic search. With ReadOnly available, there are
+18 eligible ordered pairs across the two policies. With ReadOnly
+withdrawn and history enabled, only four of nine pairs are eligible.
+The other five branches can return the first input because the
+fold never calls them.
+
+Inspect `#print LeastAuthority.Synthesis.build` to see the inferred
+roles. The scoped compiler traces show the intermediate code for
+`build` and `combine` separately. A call to `build` in the wrapper
+alone cannot tell us whether a search runs. Look for case dispatch
+and role values in `build`. The proof checks the result, independently
+of how the compiler implements it.
+
+For one fixed policy with `n` roles and `u` uses, there are `n * n`
+ordered pairs. Each search tries at most `n` candidates and checks
+at most `u` uses per candidate. That gives at most `n * n * n * u`
+use checks in the search algorithm. This counts neither eligibility
+tests nor the work Lean does to check the proof.
+
+The table grows quadratically even for a small policy. If we only
+want one least grant for a fixed request, we could look for it
+directly. This experiment asks whether Lean can build the reusable
+pair operation. For a 64-bit lifetime we would want a formula like
+`min`. Enumerating pairs of lifetimes would be impractical.
+
 ## How to refute a claim of least authority
 
 For a viable candidate `g`, find one use `x` it permits and one viable

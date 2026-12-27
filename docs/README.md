@@ -52,7 +52,9 @@ These guides distinguish proposed features from the experiments you can run toda
   Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
   and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).
 - [Which permissions are unavoidable?](LEAST_AUTHORITY.md) Prove when
-  an issuer can grant the least authority.
+  an issuer can grant the least authority. Try
+  [deriving a combining operation](LEAST_AUTHORITY.md#can-lean-derive-the-combining-operation)
+  from the permissions of three roles.
 - [One policy across services](DEPLOYMENT.md): publish a rule centrally,
   update local evaluators, and enforce it in a Rack application.
 - [Downstream backends](BACKENDS.md): write a generator in the target
