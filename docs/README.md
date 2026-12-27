@@ -73,7 +73,7 @@ Pick one question and follow it across that boundary.
 | Does a match cover each variant exactly once? | [`checkCoverage_iff`](../lean/Shikaku/Surface/Coverage.lean) | [`lowerCases`](../lean/Shikaku/Surface.lean) |
 | Why can the VM evaluate both arms? | [`select_correct` and `select_padding`](../lean/Shikaku/Surface/Selector.lean) | [`CaveatExample.checked`](../lean/Shikaku/Caveat.lean) and [Rust inputs](../rust/tests/caveat.rs) |
 | Why do two spellings give one program? | [Parser](../lean/Shikaku/Parser.lean) and [`Expr`](../lean/Shikaku/Core.lean) | [Scalar compiler](../lean/Shikaku/Frontend.lean) and [file comparisons](../lean/Check.lean) |
-| Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L36) and [the command-line evaluator](../rust/examples/eval.rs) |
+| Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L40) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`emit`](../lean/Shikaku/Compiler.lean#L92) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Can Lean construct the same instructions from rules? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Construction, semantics, and exact agreement](../lean/Shikaku/ScalarWitness.lean) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
