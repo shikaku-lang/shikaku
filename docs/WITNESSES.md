@@ -31,7 +31,8 @@ Verification at tick 100 needs a fresh decision.
 
 **Status.** Shikaku v0.2 checks supplied inputs. It has no issuer,
 mode checker, or output instructions. Start with [a grant](#how-long-must-a-grant-last),
-try [a compiler in Lean](#can-a-checker-produce-a-compiler), run the
+try [a compiler in Lean](#can-a-checker-produce-a-compiler),
+[choose a grant in two passes](#can-we-choose-in-two-passes), run the
 [SAT experiment](#can-sat-find-a-program), or jump to the
 [research survey](#how-to-find-a-witness). The
 [VM possibilities](#could-the-vm-return-a-witness) are experiments
@@ -349,26 +350,84 @@ witness satisfies
 P(x) ∧ ∀ y, P(y) → R(x, y)
 ```
 
-Lean supplies the universal check over a finite catalog. It tries each
-candidate against every viable alternative and takes the first that
-passes. If none passes, it checks whether any viable candidate existed.
-The proof requires the catalog to contain **every viable witness**.
-Omit ReadOnly and even a plain read appears to have no least grant.
+The reference selector `choose` tries each candidate against every
+viable alternative, including itself. It takes the first that passes.
+If none passes, it distinguishes an empty viable set (`infeasible`)
+from a nonempty one with no winner (`noLeast`). This works for any
+Boolean comparison. To make a claim about the whole witness type,
+the catalog must contain **every viable witness**. Omit ReadOnly and
+even a plain read appears to have no least grant.
 
-`Correct` allows any least answer. Two such answers must rank at least
-as well as each other. For fees that means equal prices. For authority
-it means identical permissions. The equality in `build` also preserves
-which tied answer `choose` takes first.
+### Can we choose in two passes?
 
-Any Boolean comparator can be tested this way. Calling it a preorder
-requires reflexivity and transitivity. The experiment checks those
-laws for both comparisons. It also uses the [inferred witness
-technique](LEAST_AUTHORITY.md#who-writes-the-table) to specialize
-all eight answers. The table entries include both kinds of failure.
-With `n` entries, Lean checks at most `n` rivals for each of at most
-`n` candidates. The VM needs no search loop or new instructions.
-For a large domain, deriving a formula can be more practical than
-building a table.
+**Keep one candidate. Then check it against everyone.** For read
+and metadata, skip ReadOnly. Reader comes before Auditor. On price,
+Reader stays because it costs no more. On authority, Reader cannot
+stay because Auditor lacks the permission to list objects. Auditor
+survives the scan, but the final check against Reader fails because
+Reader lacks history access. Issuing the survivor without checking
+would turn `noLeast` into a grant.
+
+In the [Lean experiment](../lean/CheckPreferred.lean), `ok` evaluates
+the viability predicate `P` and `le` evaluates the comparison `R`.
+Start with no candidate (`c = none`). Skip ineligible entries and
+take the first viable one. Keep the current candidate `x` whenever
+it ranks at least as well as the challenger `y`, including on a tie.
+
+```lean
+def step (ok : W → Bool) (le : W → W → Bool) (c : Option W) (y : W) : Option W :=
+  if ok y then
+    match c with
+    | none => some y
+    | some x => if le x y then some x else some y
+  else c
+```
+
+Why can we discard one of them? If `le x y` returns false,
+`y` refutes `x`. If it returns true and `y` would win, then for each
+viable `z` we have `R(x, y)` and `R(y, z)`. **Transitivity** gives
+`R(x, z)`, so `x` also wins and comes first. This argument only uses
+transitivity on viable entries. It needs neither a total order nor
+a way to construct a new grant from two existing grants.
+
+`linear` folds that rule over the catalog, then calls `wins` on the
+survivor. A failed check at this point still leaves evidence that
+someone was viable.
+
+```lean
+def linear (xs : List W) (ok : W → Bool) (le : W → W → Bool) : Answer W :=
+  match xs.foldl (step ok le) none with
+  | none => .infeasible
+  | some x => if wins xs ok le x then .chosen x else .noLeast
+```
+
+Under that transitivity assumption, `linear_eq` proves exact equality
+with `choose` for every catalog, even with duplicates or omissions.
+Coverage enters separately in `choose_correct`. The distinction matters
+on a tie. `Correct` allows either one-credit role, but `issue_eq` also
+tells us which one the issuer selected.
+
+Try the `broken` comparison at the end of the file. Reader ranks at
+least as well as Auditor, and Auditor ranks at least as well as every
+role. Yet Reader fails against ReadOnly. The scan skips the only
+winner and reports `noLeast`. Requiring metadata excludes ReadOnly,
+so the same comparison becomes transitive on the viable roles.
+
+For `n` catalog entries, let `m` count viable occurrences. Trying
+every pair can take up to `m * m` calls to `R`. The first pass needs
+one comparison per viable entry after the first. The second pass
+compares the survivor with at most `m` entries, including itself.
+That gives at most `(m - 1) + m = 2 * m - 1` comparisons when `m > 0`,
+and zero otherwise. Testing viability once per entry in each pass
+and once for the survivor costs at most `2 * n + 1` calls to `P`.
+This is linear in `n` for fixed-cost predicates. Proving transitivity
+is separate work.
+
+For the three roles, `preorder` checks reflexivity and transitivity
+for both policies. Lean uses the [inferred witness technique](LEAST_AUTHORITY.md#who-writes-the-table)
+to specialize all eight answers, including both failures. The emitted
+function selects an answer by request and criterion. No catalog scan
+or new instruction reaches the VM.
 
 From `lean/`, check the proofs and inspect the compiler trace for
 `Preferred.build`.
@@ -377,6 +436,73 @@ From `lean/`, check the proofs and inspect the compiler trace for
 lake build
 lake env lean -DwarningAsError=true CheckPreferred.lean
 ```
+
+### When would a SAT solver help?
+
+The size of the input matters. Scanning a list of `n` grants takes
+linear work, but listing every mask over `k` permissions can take
+`2^k` entries. If predicates describe that space implicitly, we can
+ask whether a least witness exists without first building the list.
+With finite Boolean encodings of both predicates, the question has
+two quantifier blocks.
+
+```text
+∃ x, ∀ y, P(x) ∧ (P(y) → R(x, y))
+```
+
+This is **2QBF**. The 2 counts quantifier blocks. In
+[2-SAT][two-sat] it limits the literals in each clause. Having two
+Shikaku predicates implies neither a clause size limit nor a Horn
+formula.
+
+Adapt [Janota and Marques-Silva's Algorithm 1][two-qbf] to this
+question. Each round starts with a SAT query for a viable `x` that
+ranks at least as well as every rival seen so far. If one exists,
+fix `x` and ask the solver for a refutation.
+
+```text
+P(y) ∧ ¬R(x, y)
+```
+
+A model supplies a new rival. Require the next candidate to rank
+at least as well as that rival, even if the rival already failed as
+a candidate. Verify `P(x)` and check a proof that the refutation
+query is unsatisfiable to certify `x`. If the candidate query is
+unsatisfiable before any rival is added, the request is infeasible.
+After a refutation, the same result means viable witnesses exist but
+none is least. A timeout establishes neither result. This search
+can return any least witness. Matching catalog order needs a tie-break.
+The same idea drives [counterexample-guided synthesis](#how-would-we-automate-the-search)
+when the candidate is itself a program.
+
+**Which permissions are unavoidable?** Suppose witnesses are permission
+masks ordered by inclusion. First check that `P` is satisfiable.
+For each permission bit `b`, ask whether `P(x) ∧ ¬b(x)` is satisfiable.
+If it is impossible to omit `b`, include it in the result. These
+forced positive bits form the positive part of the [SAT backbone][backbone]
+(see section 3.2 for iterative SAT testing).
+Their mask is the [intersection of all viable masks](LEAST_AUTHORITY.md#the-intersection-test).
+Every viable mask contains that intersection. A least mask must
+also be a subset of every viable mask, so it can contain nothing
+else. A least mask exists exactly when the intersection is viable.
+
+For read and metadata the intersection contains just those two
+permissions. Neither viable role has exactly that mask. Even a
+2-SAT constraint such as `list OR history` can rule out the intersection
+while allowing either permission on its own.
+
+There is a useful special case. If viability over the permission bits
+is **Horn**, each clause has at most one positive literal. Read a
+clause as a rule whose premises force one bit or forbid that combination.
+For example, `¬history OR read` forces read whenever history is set.
+Start with no bits and apply rules whose premises hold, including
+rules with no premises. Every bit added is forced in all models.
+If a forbidden combination appears, no model exists. Otherwise, at
+the fixed point every rule holds and we have the least mask. The
+[bottom-up Horn algorithm][horn] counts unmet premises and visits
+each affected occurrence once, giving linear work in the formula
+size. This guarantee depends on the encoding and the inclusion order.
+It says nothing about minimizing fees.
 
 ### What does deterministic mean?
 
@@ -718,6 +844,10 @@ starting point and a meaningful translation theorem. Reproducing the
 previous compiler's output alone would also reproduce its mistakes.
 
 [comfusy]: https://lara.epfl.ch/~kuncak/papers/KuncakETAL10Comfusy.pdf#page=3
+[two-qbf]: https://satassociation.org/proceedings/SAT11/papers/SAT2011-page-225.pdf#page=5
+[two-sat]: https://doi.org/10.1016/0020-0190(79)90002-4
+[backbone]: https://sat.inesc-id.pt/~mikolas/ecai10.pdf#page=3
+[horn]: https://doi.org/10.1016/0743-1066(84)90014-1
 [sketch]: https://people.csail.mit.edu/asolar/papers/Solar-LezamaTBSS06.pdf#page=9
 [loop-free]: https://susmitjha.github.io/papers/pldi11.pdf#page=6
 [arjun]: https://github.com/meelgroup/arjun#usage

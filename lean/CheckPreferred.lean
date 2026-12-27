@@ -10,7 +10,8 @@ Which role should an issuer choose?
 Fix the request and trusted facts. The first predicate decides whether
 a candidate works. The second compares two candidates. This experiment
 uses [typed Shikaku expressions](Shikaku/Core.lean) for both. Lean
-enumerates a finite catalog and specializes the result. See the
+scans a finite catalog at most twice and specializes the result. We prove
+exact agreement with trying every candidate in order. See the
 [witness guide](../docs/WITNESSES.md#can-the-ordering-be-a-predicate).
 -/
 
@@ -111,6 +112,139 @@ theorem choose_correct (xs : List W) (ok : W → Bool) (le : W → W → Bool)
       rintro ⟨x, vx⟩
       exact (List.find?_eq_none.mp found) x (complete x vx) vx
 
+/-! ## Can we keep just one candidate?
+
+Call an entry a winner if it passes `wins` against the entire catalog.
+Scan from left to right. Keep the earlier candidate x when it ranks
+at least as well as a viable challenger y, including a tie. If the
+two are incomparable, y replaces x. Neither can be a winner, but a
+later entry might rank ahead of both. -/
+
+/-- The accumulator is empty until the first viable entry. A later
+viable entry requires just one comparison with the current candidate. -/
+def step (ok : W → Bool) (le : W → W → Bool) (c : Option W) (y : W) : Option W :=
+  if ok y then
+    match c with
+    | none => some y
+    | some x => if le x y then some x else some y
+  else c
+
+/-- The survivor can still fail against an earlier entry. Check it
+against the original catalog before issuing anything. For m > 0 viable
+entries, the fold makes m - 1 calls to le, one per viable entry after
+the first. The final wins test makes at most m more calls. -/
+def linear (xs : List W) (ok : W → Bool) (le : W → W → Bool) : Answer W :=
+  match xs.foldl (step ok le) none with
+  | none => .infeasible
+  | some x => if wins xs ok le x then .chosen x else .noLeast
+
+/-- A request can exclude roles for which the comparison behaves
+badly. Only viable entries can take part in a comparison. -/
+def TransitiveOn (ok : W → Bool) (le : W → W → Bool) : Prop :=
+  ∀ x y z, ok x = true → ok y = true → ok z = true →
+    le x y = true → le y z = true → le x z = true
+
+/-- If viable x ranks at least as well as a winner y, x also wins.
+This is the only step that needs transitivity. -/
+private theorem inherits (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (trans : TransitiveOn ok le)
+    {x y : W} (vx : ok x = true) (xy : le x y = true)
+    (hy : wins xs ok le y = true) : wins xs ok le x = true := by
+  -- Compare x to each viable z through y. The same catalog appears
+  -- on both sides, so this step requires no coverage assumption.
+  simp only [wins, Bool.and_eq_true_iff, List.all_eq_true] at hy ⊢
+  refine ⟨vx, fun z hz => ?_⟩
+  have yz := hy.2 z hz
+  cases vz : ok z with
+  | false => rfl
+  | true =>
+    rw [vz] at yz
+    exact trans x y z vx hy.1 vz xy yz
+
+/-- Think of the current candidate as standing just before the
+remaining entries. Checking the final survivor finds the first winner
+in that order. Getting no survivor means there was no viable entry.
+All comparisons in wins still range over the original catalog xs. -/
+private theorem scan (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (trans : TransitiveOn ok le)
+    (rest : List W) (inside : rest ⊆ xs) (c : Option W) (live : ∀ x ∈ c, ok x = true) :
+    let picked := rest.foldl (step ok le) c
+    picked.filter (wins xs ok le) =
+      (c.filter (wins xs ok le)).or (rest.find? (wins xs ok le)) ∧
+    (picked = none ↔ c = none ∧ rest.find? ok = none) := by
+  induction rest generalizing c with
+  | nil => simp
+  | cons y ys ih =>
+    -- The next challenger occurs in the original catalog. The
+    -- induction hypothesis can use any viable candidate for the tail.
+    obtain ⟨hy, tail⟩ := List.cons_subset.mp inside
+    rw [List.foldl_cons]
+    cases vy : ok y with
+    | false =>
+      -- An ineligible y can neither replace c nor win the search.
+      have miss : wins xs ok le y = false := by simp [wins, vy]
+      simpa [step, vy, List.find?_cons, miss] using ih tail c live
+    | true =>
+      -- With no incumbent, y comes first. Otherwise one comparison
+      -- determines which candidate to carry through the suffix.
+      have next := ih tail (some y) (by simpa using vy)
+      cases c with
+      | none =>
+        cases wy : wins xs ok le y <;>
+          simpa [Option.filter_some, step, vy, List.find?_cons, wy] using next
+      | some x =>
+        cases xy : le x y with
+        | false =>
+          -- The viable y refutes x, even if y itself later fails.
+          have miss : wins xs ok le x = false := by
+            rw [Bool.eq_false_iff]
+            intro hx
+            have h := (List.all_eq_true.mp (Bool.and_eq_true_iff.mp hx).2) y hy
+            simp [vy, xy] at h
+
+          -- Start the suffix at y, whether or not y wins.
+          cases wy : wins xs ok le y <;>
+            simpa [step, vy, xy, Option.filter_some, List.find?_cons, miss, wy]
+              using next
+        | true =>
+          -- If y wins, x already wins and has priority. Otherwise
+          -- dropping y cannot change the first successful entry.
+          have keep := ih tail (some x) live
+          cases wy : wins xs ok le y with
+          | false => simpa [step, vy, xy, List.find?_cons, wy] using keep
+          | true =>
+            have wx := inherits xs ok le trans (live x rfl) xy wy
+            simpa [step, vy, xy, Option.filter_some, List.find?_cons, wy, wx]
+              using keep
+
+/-- Exact agreement includes the first representative of a tie and
+both failures. Coverage is needed only to interpret that answer over
+the entire witness type. Neither totality nor reflexivity is needed. -/
+theorem linear_eq (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (trans : TransitiveOn ok le) :
+    linear xs ok le = choose xs ok le := by
+  -- Start without a candidate. The two parts of the invariant now
+  -- describe exactly the two searches made by choose.
+  have ⟨first, empty⟩ := scan xs ok le trans xs (List.Subset.refl xs) none (by simp)
+  simp only [Option.filter_none, Option.none_or, true_and] at first empty
+
+  -- Replace the reference search with the verified survivor. The
+  -- empty case then rules out even a single viable entry.
+  unfold linear choose
+  rw [← first]
+  cases picked : xs.foldl (step ok le) none with
+  | none => simp [empty.mp picked]
+  | some x =>
+    -- Even if x fails verification, the viable set is nonempty.
+    have found : xs.find? ok ≠ none := fun h => by simpa [picked] using empty.mpr h
+    cases h : xs.find? ok with
+    | none => exact absurd h found
+    | some _ => cases win : wins xs ok le x <;> simp [Option.filter_some, win]
+
+/-- info: 'Preferred.linear_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms linear_eq
+
 /-! ## Keep the request fixed and change the comparison
 
 Use the [three roles](../docs/LEAST_AUTHORITY.md#change-one-permission)
@@ -199,7 +333,7 @@ def catalog : List Role := [.reader, .auditor, .readOnly]
 -- two branches must prove the corresponding failure.
 set_option trace.compiler.ir.result true in
 def build (q : Request) (c : Criterion) :
-    {answer : Answer Role // choose catalog (viable q) (prefer c) = answer} := by
+    {answer : Answer Role // linear catalog (viable q) (prefer c) = answer} := by
   cases q <;> cases c <;>
     first
     | exact ⟨.chosen _, rfl⟩
@@ -209,12 +343,18 @@ def build (q : Request) (c : Criterion) :
 def issue (q : Request) (c : Criterion) : Answer Role :=
   (build q c).val
 
+/-- The table retains the reference selector's exact tie-break, even
+though specialization now reduces only the two-pass selector. -/
+theorem issue_eq (q : Request) (c : Criterion) :
+    issue q c = choose catalog (viable q) (prefer c) :=
+  (build q c).property.symm.trans
+    (linear_eq _ _ _ fun x y z _ _ _ => (preorder c).2 x y z)
+
 /-- Transfer the general guarantee to the inferred answers. This is
 where the proof must account for every viable role in the domain. -/
 theorem issue_correct (q : Request) (c : Criterion) :
     Correct (viable q) (prefer c) (issue q c) := by
-  unfold issue
-  rw [← (build q c).property]
+  rw [issue_eq]
   apply choose_correct
   intro x _
   cases x <;> decide
@@ -239,14 +379,38 @@ example : issue .listAndHistory .fee = .infeasible := rfl
 
 -- Reverse the tie-break. It can change a price tie, but cannot make
 -- two incomparable roles into a least grant.
-example : choose catalog.reverse (viable .readMetadata) (prefer .fee) =
+example : linear catalog.reverse (viable .readMetadata) (prefer .fee) =
     .chosen .auditor := rfl
-example : choose catalog.reverse (viable .readMetadata) (prefer .authority) =
+example : linear catalog.reverse (viable .readMetadata) (prefer .authority) =
     .noLeast := rfl
 
 -- Omitting ReadOnly changes the answer to an ordinary read. Reader
 -- and Auditor alone cannot discharge the coverage premise in this case.
-example : choose [Role.reader, .auditor] (viable .read) (prefer .authority) =
+example : linear [Role.reader, .auditor] (viable .read) (prefer .authority) =
     .noLeast := rfl
+
+-- Skip the ineligible first entry. Duplicating Reader at the end
+-- cannot displace Auditor on a tie. An empty catalog has no survivor.
+example : linear [.readOnly, .auditor, .reader, .reader] (viable .readMetadata)
+    (prefer .fee) = .chosen .auditor := rfl
+example : linear [] (viable .read) (prefer .fee) = .infeasible := rfl
+
+/-- Break transitivity while keeping reflexivity. Reader ranks at
+least as well as Auditor, and Auditor as well as everyone, but Reader
+fails against ReadOnly. The fold skips the only winner, Auditor. -/
+private def broken : Role → Role → Bool
+  | .auditor, _ | .reader, .auditor => true
+  | x, y => decide (x = y)
+
+example : choose catalog (viable .read) broken = .chosen .auditor := rfl
+example : linear catalog (viable .read) broken = .noLeast := rfl
+
+-- A metadata request excludes ReadOnly. On the two remaining roles
+-- the same comparison is transitive, so every catalog is safe to scan.
+example (xs : List Role) :
+    linear xs (viable .readMetadata) broken = choose xs (viable .readMetadata) broken := by
+  apply linear_eq
+  intro x y z
+  cases x <;> cases y <;> cases z <;> decide
 
 end Preferred
