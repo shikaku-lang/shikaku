@@ -110,8 +110,8 @@ proofs with their requests in [Proof-Carrying Authentication](https://www.cs.pri
 (1999). Lujo Bauer, Michael A. Schneider, and Felten built a
 [web access-control system](https://www.usenix.org/legacy/event/sec02/full_papers/bauer/bauer_html/)
 (2002) around this idea. Bauer and colleagues later applied it to
-[door access in Grey](https://users.ece.cmu.edu/~reiter/papers/2005/ISC.pdf)
-(2005).
+[door access in Grey](https://scholars.duke.edu/publication/1494023)
+(2005, [PDF](https://users.ece.cmu.edu/~reiter/papers/2005/ISC.pdf)).
 
 For a worked example, see **Deepak Garg**'s [An Introduction to
 Proof-Carrying Authorization](https://people.mpi-sws.org/~dg/papers/intro-pca.pdf)

@@ -307,6 +307,29 @@ replacement improves on four even if we never prove that two are
 impossible. If stack depth matters too, specify how to handle a
 shorter program that needs a deeper stack.
 
+### What does deterministic mean?
+
+Fix the inputs. The rules constrain the possible answers. A procedure
+chooses one. Ask three separate questions.
+
+| Guarantee | What must agree? | Example |
+| --- | --- | --- |
+| Syntactic uniqueness | All witnesses are equal as values. | For one scalar tree and continuation, `Emits` fixes every instruction. |
+| Semantic uniqueness | All witnesses agree on the observations we specify. | On a viable cover, [`Combines`](LEAST_AUTHORITY.md#can-two-combinations-give-different-answers) fixes every permission, even when tags differ. |
+| Deterministic selection | A fixed procedure returns the same answer on the same inputs. | Always pick [Reader](LEAST_AUTHORITY.md#minimal-and-least) on a tie. Auditor could still satisfy the read and permit different uses. |
+
+The first two are properties of a relation. The third belongs to an
+implementation. If two issuers must agree byte for byte, make the
+encoding and the selection rule part of the protocol.
+
+Even issuers that compare the same requests and future facts can
+disagree on permissions. Reader and Auditor are both minimal, yet
+only Reader can list objects. For a least-authority protocol, fix
+the same viable grants and the same `allows` predicate over those
+requests and facts. Require each issuer to return a **least** grant.
+Then [`Least.sameUses`](LEAST_AUTHORITY.md#minimal-and-least) gives
+agreement on every use.
+
 ## Can SAT find a program?
 
 At tick 39, a Boolean satisfiability (SAT) solver can find a lifetime
