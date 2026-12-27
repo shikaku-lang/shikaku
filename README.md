@@ -70,6 +70,8 @@ bytes. Under the same conditions, the verifier must recover exactly
 those restrictions from the bytes. The bytes are the witness.
 See [future work on non-Boolean outputs](docs/WITNESSES.md).
 
+If the issuer can choose the role, [which permissions are unavoidable?](docs/LEAST_AUTHORITY.md)
+
 **The witness can itself be a program.** We can ask for one credential
 that passes the check, or for an issuer that constructs a credential
 for every feasible request. Even a [compiler](docs/WITNESSES.md#can-a-checker-produce-a-compiler)

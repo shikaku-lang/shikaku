@@ -28,6 +28,13 @@ The host owns trust decisions and effects.
   its answer. A feature can be useful for checking alone. Explain where
   construction stops and why. See the
   [feature design questions](docs/WITNESSES.md#evaluating-a-language-feature).
+- **Separate finding a witness from choosing one.** For a claim of
+  [least authority](docs/LEAST_AUTHORITY.md), fix the issuer's choices
+  and the requests and future facts over which we compare grants.
+  Show that every viable alternative permits every use the chosen
+  grant permits. Try two incomparable roles. For an
+  [optimizer](docs/WITNESSES.md#how-should-we-order-witnesses),
+  state which behavior must be preserved and which costs may change.
 - **Smart compiler, deliberately simple VM.** Keep synthesis and search
   in Lean. Emit only direct, statically bounded work for the Rust VM.
   Show the cost of the whole generated program as inputs grow. Hiding

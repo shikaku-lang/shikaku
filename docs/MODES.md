@@ -162,6 +162,9 @@ Returning the exact requested body rules out a compiler that silently
 drops a caveat to obtain an acceptable credential. This statement is
 about the specified request. A later request needs a fresh decision.
 
+If the request leaves the role or lifetime open, the issuer must
+[choose a grant](LEAST_AUTHORITY.md) before encoding its body.
+
 Three local arguments explain why this can work without running the
 verifier during issuance:
 

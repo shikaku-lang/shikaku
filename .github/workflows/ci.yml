@@ -38,6 +38,12 @@ jobs:
           lake build
           LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
           lake env lean -DwarningAsError=true Audit.lean
+      - name: Check the least authority guide
+        run: |
+          set -o pipefail
+          sed -n '/^```lean$/,/^```$/p' ../docs/LEAST_AUTHORITY.md |
+            grep -v '^```' |
+            lake env lean -DwarningAsError=true --stdin
       - name: Check exported proofs with Nanoda
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
