@@ -50,6 +50,11 @@ Name the facts the host fixes and the choices the caller delegates to
 the builder. A solution to a different request proves nothing about
 this one.
 
+### The meaning of a grant determines how much authority it confers
+
+Compare grants across requests and future facts. Can the issuer
+offer a grant that permits [only the unavoidable uses](LEAST_AUTHORITY.md)?
+
 ### The witness can itself be a program
 
 Leave the procedure blank. Can we find one program, before we see any

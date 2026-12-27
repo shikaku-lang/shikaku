@@ -61,9 +61,8 @@ There are several stronger claims we might want. Prove each separately.
 - **Completeness.** Whenever a solution exists in the stated domain,
   does the procedure find one? A complete enumeration makes a stronger
   promise still. It must include every solution.
-- **Choice.** Are several answers acceptable? Require a unique encoding
-  when the protocol needs one. To promise a minimum, give the objective
-  and prove that no other permitted witness costs less.
+- **Choice.** Are several answers acceptable? Distinguish a unique
+  encoding from a [minimal or least answer](LEAST_AUTHORITY.md#minimal-and-least).
 - **Resources.** Bound the size of a witness, the work to find one,
   and the work to check one separately. Even a finite search can be
   impractical when checking one answer is cheap.
@@ -145,6 +144,9 @@ When comparing two ways to express a feature, try these questions.
 3. **What work remains per request?** Distinguish the cost of deriving
    a procedure in Lean, running it on fresh facts, and checking its
    answer. A finite search can still be too expensive to repeat.
+4. **Can we combine two grants?** Given any two viable grants, can the
+   issuer construct [a viable grant that permits no more than either](LEAST_AUTHORITY.md#can-we-combine-two-grants)?
+   What if the caveats exceed a limit?
 
 This is a design preference. A feature can earn its place solely as a
 check. State which [modes](MODES.md) are useful, which need search, and
@@ -184,6 +186,9 @@ no representable lifetime works. Compare the existing
 [interval proof](../lean/Shikaku/Time.lean) and the different role
 of [private proof witnesses](PROVING.md#two-witnesses-for-a-grant)
 when a verifier already knows which grant to check.
+
+With the start fixed, [prove in Lean](LEAST_AUTHORITY.md#when-the-shortest-grant-really-is-least)
+that the shortest lifetime also gives the least authority.
 
 ## Can a checker produce a compiler?
 
@@ -281,6 +286,27 @@ checks, [byte contracts](GRAMMAR.md#byte-contracts), and
 [interface](INTERFACE.md). Validate the new costs independently and
 say which budgets the comparison assumes.
 
+### How should we order witnesses?
+
+**A witness establishes viability. An ordering tells us which witnesses
+we prefer.** Fix the request and the trusted inputs. Specify which
+answers are viable, then define what it means for one viable answer
+to be at least as good as another.
+
+| Problem | Viable witness | How to compare two witnesses |
+| --- | --- | --- |
+| Instruction selection under `Emits` | Instructions derived for this tree and continuation | The rules already fix one list |
+| Superoptimization | A program preserving the specified behavior and input requirements | Compare costs under a stated resource model |
+| [Least authority](LEAST_AUTHORITY.md#how-to-refute-a-claim-of-least-authority) | A grant the issuer may issue that satisfies the whole request | Compare the uses the verifier permits across requests and future facts |
+
+Minimizing over `Emits` alone cannot improve the program. For a
+superoptimizer, start with the emitted list as a known solution and
+an upper bound on instruction count. Search a **separate** relation
+that admits other equivalent translations. A checked three-instruction
+replacement improves on four even if we never prove that two are
+impossible. If stack depth matters too, specify how to handle a
+shorter program that needs a deeper stack.
+
 ## Can SAT find a program?
 
 At tick 39, a Boolean satisfiability (SAT) solver can find a lifetime
@@ -345,9 +371,9 @@ Add that request to the examples, synthesize again, and repeat. This is
 encoding, a proof of unsatisfiability establishes that `g` works whenever
 any witness exists. Conversely, if `P(x, g(x))` holds, we already have a
 witness. So that one check also decides feasibility. This assumes a total
-`g` on admitted inputs. For a minimum, also look for a valid `w` cheaper
-than its answer. Exhausting a grammar only rules out programs in that
-grammar.
+`g` on admitted inputs. For the shortest lifetime, also ask whether
+some viable `w` is smaller than `g(x)`. Exhausting a grammar only rules
+out programs in that grammar.
 
 The [scalar builder](#can-a-checker-produce-a-compiler) needs no solver
 because each expression has one applicable rule. A better target for
@@ -424,7 +450,9 @@ the procedure keeps every requirement.
   query exceeded five minutes. On `replicate-unknown` the staged query
   took 288 ms against 237 ms unstaged. Measure compilation, construction,
   and checking separately before drawing conclusions for Shikaku.
-- [A Proof-Carrying File System, section V][pcfs] separates incomplete
+- [Proof-carrying authorization](INFLUENCES.md#proof-carrying-authorization)
+  lets a requester supply a derivation for the reference monitor to
+  check. [A Proof-Carrying File System, section V][pcfs] separates incomplete
   proof search from checking evidence at the point of use.
   [Miniscript's planner][miniscript] works out which available assets
   a particular spending path needs and estimates its weight before

@@ -4,6 +4,8 @@ If you came here from the tutorials, follow the question you just met.
 
 - [Who gets to supply a fact?](#credentials-as-policy) Compare the
   credentials in Binder with the host's [retry decision](TUTORIAL.md#who-decides-what-to-believe).
+- [Who finds the proof?](#proof-carrying-authorization) Follow a
+  student's request for an article from her university to the publisher.
 - [Where did the instruction loop go?](#specializing-an-interpreter)
   Compare two uses of the same stack machine.
 - [How can a finite bound cover every input?](#looking-for-a-counterexample)
@@ -100,6 +102,37 @@ application still decides what a value means and enforces the answer.
 - Open Policy Agent's [Rego](https://www.openpolicyagent.org/docs/policy-language)
   makes a useful request interface: a rule can name fields in structured
   input instead of inspecting numbered slots.
+
+## Proof-carrying authorization
+
+**Andrew W. Appel** and **Edward W. Felten** proposed that clients send
+proofs with their requests in [Proof-Carrying Authentication](https://www.cs.princeton.edu/~appel/papers/says.pdf)
+(1999). Lujo Bauer, Michael A. Schneider, and Felten built a
+[web access-control system](https://www.usenix.org/legacy/event/sec02/full_papers/bauer/bauer_html/)
+(2002) around this idea. Bauer and colleagues later applied it to
+[door access in Grey](https://users.ece.cmu.edu/~reiter/papers/2005/ISC.pdf)
+(2005).
+
+For a worked example, see **Deepak Garg**'s [An Introduction to
+Proof-Carrying Authorization](https://people.mpi-sws.org/~dg/papers/intro-pca.pdf)
+(2007, sections 2, 3, and 5). Alice wants to download an article.
+ACM accepts CMU's word about enrollment and lets students download.
+Alice supplies CMU's signed statement and a proof term showing how
+ACM's policies justify her request.
+
+Alice finds the derivation. ACM validates the premises and checks each
+inference. In Garg's system the outer constructor of the proof term
+identifies the last rule. Its subterms guide the remaining checks.
+
+Compare [Shikaku's scalar compiler](WITNESSES.md#can-a-checker-produce-a-compiler).
+There the root of the **expression** determines which emission rule to
+apply. Lean constructs the instructions and a derivation together. The
+derivation is erased before execution. Shikaku v0.2 has no protocol
+for submitting proof terms with requests.
+
+Garg's checker takes time linear in proof size, so a host still needs
+to [bound the evidence it accepts](PHILOSOPHY.md#account-for-the-work-before-running-it).
+The proof of one download leaves open [what else the credential allows](LEAST_AUTHORITY.md#what-would-alice-have-to-prove).
 
 ## Logic programming, types, and modes
 
