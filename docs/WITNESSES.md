@@ -147,6 +147,7 @@ When comparing two ways to express a feature, try these questions.
 4. **Can we combine two grants?** Given any two viable grants, can the
    issuer construct [a viable grant that permits no more than either](LEAST_AUTHORITY.md#can-we-combine-two-grants)?
    What if the caveats exceed a limit?
+   Try [deriving the operation from a role policy](LEAST_AUTHORITY.md#can-lean-derive-the-combining-operation).
 
 This is a design preference. A feature can earn its place solely as a
 check. State which [modes](MODES.md) are useful, which need search, and
