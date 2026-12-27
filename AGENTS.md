@@ -35,6 +35,8 @@ The host owns trust decisions and effects.
   grant permits. Try two incomparable roles. For an
   [optimizer](docs/WITNESSES.md#how-should-we-order-witnesses),
   state which behavior must be preserved and which costs may change.
+  Try [changing only the comparison](docs/WITNESSES.md#can-the-ordering-be-a-predicate).
+  Distinguish a tie, incomparable alternatives, and an empty viable set.
 - **Smart compiler, deliberately simple VM.** Keep synthesis and search
   in Lean. Emit only direct, statically bounded work for the Rust VM.
   Show the cost of the whole generated program as inputs grow. Hiding
@@ -236,6 +238,7 @@ Run `typos` from the repository root. From `lean/`:
 lake build
 LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
 lake env lean -DwarningAsError=true Audit.lean
+lake env lean -DwarningAsError=true CheckPreferred.lean
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
 lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc

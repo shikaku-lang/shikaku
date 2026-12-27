@@ -773,11 +773,11 @@ at most `u` uses per candidate. That gives at most `n * n * n * u`
 use checks in the search algorithm. This counts neither eligibility
 tests nor the work Lean does to check the proof.
 
-The table grows quadratically even for a small policy. If we only
-want one least grant for a fixed request, we could look for it
-directly. This experiment asks whether Lean can build the reusable
-pair operation. For a 64-bit lifetime we would want a formula like
-`min`. Enumerating pairs of lifetimes would be impractical.
+The table grows quadratically even for a small policy. This experiment
+builds a reusable pair operation. For one fixed request we can also
+[search directly for a least grant](WITNESSES.md#can-the-ordering-be-a-predicate).
+For a 64-bit lifetime we would want a formula like `min`. Enumerating
+pairs of lifetimes would be impractical.
 
 ## How to refute a claim of least authority
 
