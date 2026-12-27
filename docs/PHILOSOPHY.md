@@ -55,6 +55,10 @@ this one.
 Compare grants across requests and future facts. Can the issuer
 offer a grant that permits [only the unavoidable uses](LEAST_AUTHORITY.md)?
 
+Two credentials can [permit exactly the same uses](LEAST_AUTHORITY.md#can-two-combinations-give-different-answers)
+while differing as bytes. State [which kind of agreement](WITNESSES.md#what-does-deterministic-mean)
+the protocol requires.
+
 ### The witness can itself be a program
 
 Leave the procedure blank. Can we find one program, before we see any
