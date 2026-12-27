@@ -44,6 +44,8 @@ jobs:
           sed -n '/^```lean$/,/^```$/p' ../docs/LEAST_AUTHORITY.md |
             grep -v '^```' |
             lake env lean -DwarningAsError=true --stdin
+      - name: Check preferred witness selection
+        run: lake env lean -DwarningAsError=true CheckPreferred.lean
       - name: Check exported proofs with Nanoda
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \

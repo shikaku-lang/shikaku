@@ -48,6 +48,7 @@ These guides distinguish proposed features from the experiments you can run toda
 
 - [Non-Boolean outputs as witnesses](WITNESSES.md). Find a grant
   lifetime, a credential, or a compiled program that satisfies a rule.
+  [Choose a preferred witness](WITNESSES.md#can-the-ordering-be-a-predicate) using two predicates.
   Try [synthesizing a formula with SAT](WITNESSES.md#can-sat-find-a-program).
   Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
   and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).

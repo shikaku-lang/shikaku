@@ -312,6 +312,72 @@ replacement improves on four even if we never prove that two are
 impossible. If stack depth matters too, specify how to handle a
 shorter program that needs a deeper stack.
 
+### Can the ordering be a predicate?
+
+**Keep the request fixed. Change just the second predicate.** Alice
+wants to read an object. Reader can also view metadata and list
+objects. Auditor can also view metadata and history. Either standard
+role costs one credit. A custom ReadOnly role costs two. Assume
+these four operations exhaust the possible uses and no other facts
+can change what a role permits.
+
+The [Lean experiment](../lean/CheckPreferred.lean) uses two ordinary
+Shikaku predicates per selection. The first asks whether the candidate
+grants every requested permission. The second asks whether candidate
+`x` is at least as good as rival `y`. Try two policies for that question.
+
+- **Least authority.** Does `y` grant every permission that `x` grants?
+- **Lowest fee.** Does `x` cost at most as much as `y`?
+
+| Request | Least authority | Lowest fee |
+| --- | --- | --- |
+| Read | ReadOnly | Reader |
+| Read and view metadata | No least grant | Reader |
+| View history | Auditor | Auditor |
+| List objects and view history | Infeasible | Infeasible |
+
+The metadata row is the interesting one. Reader and Auditor are
+incomparable by authority and tied on price. Reversing the catalog
+selects Auditor for price. It still cannot produce a least grant by
+authority. Choosing price is a separate policy decision. An issuer
+that promises least authority cannot switch to price on failure.
+
+Let `P(x)` be the first predicate and `R(x, y)` the second. A least
+witness satisfies
+
+```text
+P(x) ∧ ∀ y, P(y) → R(x, y)
+```
+
+Lean supplies the universal check over a finite catalog. It tries each
+candidate against every viable alternative and takes the first that
+passes. If none passes, it checks whether any viable candidate existed.
+The proof requires the catalog to contain **every viable witness**.
+Omit ReadOnly and even a plain read appears to have no least grant.
+
+`Correct` allows any least answer. Two such answers must rank at least
+as well as each other. For fees that means equal prices. For authority
+it means identical permissions. The equality in `build` also preserves
+which tied answer `choose` takes first.
+
+Any Boolean comparator can be tested this way. Calling it a preorder
+requires reflexivity and transitivity. The experiment checks those
+laws for both comparisons. It also uses the [inferred witness
+technique](LEAST_AUTHORITY.md#who-writes-the-table) to specialize
+all eight answers. The table entries include both kinds of failure.
+With `n` entries, Lean checks at most `n` rivals for each of at most
+`n` candidates. The VM needs no search loop or new instructions.
+For a large domain, deriving a formula can be more practical than
+building a table.
+
+From `lean/`, check the proofs and inspect the compiler trace for
+`Preferred.build`.
+
+```sh
+lake build
+lake env lean -DwarningAsError=true CheckPreferred.lean
+```
+
 ### What does deterministic mean?
 
 Fix the inputs. The rules constrain the possible answers. A procedure
