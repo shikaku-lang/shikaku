@@ -115,6 +115,9 @@ The host owns trust decisions and effects.
 - Check [the quota](examples/quota.shk) against `Quota.program` and
   `Quota.finite_decision`. Compare each execution path with a widened
   sum. Keep both encodings and the `Quota.window_eq_sum` proof.
+  [Translate the generated Rust with Aeneas](tests/aeneas/README.md)
+  and prove normal return and agreement with `Quota.finite_decision`.
+  Keep its toolchain and dependencies confined to `tests/aeneas/`.
 - For [the narrow quota](examples/narrow.shk), compare the complete
   host words against the declared ranges. Keep invalid words in the
   [shared cases](rust/tests/fixtures/narrow_cases.rs): a valid sum

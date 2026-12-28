@@ -152,6 +152,55 @@ jobs:
           SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
           cargo +stable test --locked --test tuf -- --include-ignored
 
+  aeneas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tests/aeneas
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Lean toolchain for the Rust model
+        env:
+          SHA256: b812fbdacc61221f732a61f451e5a67a334e271a634272d4fca2f537a2e4f84a
+        run: |
+          version=$(sed 's|^leanprover/lean4:v||' lean-toolchain)
+          cd "$RUNNER_TEMP"
+          archive="lean-$version-linux.tar.zst"
+          curl -fsSLO "https://github.com/leanprover/lean4/releases/download/v$version/$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar --zstd -xf "$archive"
+          echo "$RUNNER_TEMP/lean-$version-linux/bin" >> "$GITHUB_PATH"
+      - name: Install Aeneas, Charon, and the matching Rust compiler
+        env:
+          RELEASE: nightly-2026.12.28-f06cd91
+          SHA256: 5f48a52ba54ebfc883ecdfecf9062aed2c29c5919e149b7cbe260cccecc29d3d
+        run: |
+          mkdir -p .lake/aeneas
+          archive=.lake/aeneas.tar.gz
+          curl -fsSL "https://github.com/AeneasVerif/aeneas/releases/download/$RELEASE/aeneas-linux-x86_64.tar.gz" -o "$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C .lake/aeneas
+          echo "$PWD/.lake/aeneas" >> "$GITHUB_PATH"
+          toolchain=$(.lake/aeneas/charon toolchain-version)
+          rustup toolchain install "$toolchain" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - name: Translate the same Rust fixture checked by the Lean job
+        run: |
+          mkdir -p .lake/generated
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/quota.llbc -- \
+            --crate-name quota --edition=2024 --crate-type=lib ../../rust/tests/fixtures/quota.rs
+          aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated .lake/quota.llbc
+      - name: Prove agreement with the finite VM
+        run: |
+          MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+          lake exe cache get Aeneas
+          lake build Shikaku.Quota
+          lake env lean -DwarningAsError=true -R .lake/generated -o .lake/build/lib/lean/Quota.olean .lake/generated/Quota.lean
+          lake env lean -DwarningAsError=true QuotaProof.lean
+
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
