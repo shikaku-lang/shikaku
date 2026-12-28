@@ -55,10 +55,11 @@ issue(key, facts, requested) = ok(bytes)
     implies verify(key, facts, bytes) = ok(requested)
 ```
 
-There are several stronger claims we might want. Prove each separately.
+This implication is **soundness**. Every witness the builder returns
+must satisfy the rule. A builder that always fails satisfies the
+implication too. Try [a search that misses a winner](#can-the-scan-miss-a-winner).
 
-- **Existence.** Which requests have a solution? A builder that always
-  fails satisfies the implication above.
+- **Existence.** Which requests have a solution?
 - **Completeness.** Whenever a solution exists in the stated domain,
   does the procedure find one? A complete enumeration makes a stronger
   promise still. It must include every solution.
@@ -354,9 +355,9 @@ The reference selector `choose` tries each candidate against every
 viable alternative, including itself. It takes the first that passes.
 If none passes, it distinguishes an empty viable set (`infeasible`)
 from a nonempty one with no winner (`noLeast`). This works for any
-Boolean comparison. To make a claim about the whole witness type,
-the catalog must contain **every viable witness**. Omit ReadOnly and
-even a plain read appears to have no least grant.
+Boolean comparison. To interpret the result over the whole witness
+type, we require **coverage**. Every viable witness must occur in the
+catalog. Duplicates and ineligible entries are harmless.
 
 ### Can we choose in two passes?
 
@@ -401,18 +402,6 @@ def linear (xs : List W) (ok : W → Bool) (le : W → W → Bool) : Answer W :=
   | some x => if wins xs ok le x then .chosen x else .noLeast
 ```
 
-Under that transitivity assumption, `linear_eq` proves exact equality
-with `choose` for every catalog, even with duplicates or omissions.
-Coverage enters separately in `choose_correct`. The distinction matters
-on a tie. `Correct` allows either one-credit role, but `issue_eq` also
-tells us which one the issuer selected.
-
-Try the `broken` comparison at the end of the file. Reader ranks at
-least as well as Auditor, and Auditor ranks at least as well as every
-role. Yet Reader fails against ReadOnly. The scan skips the only
-winner and reports `noLeast`. Requiring metadata excludes ReadOnly,
-so the same comparison becomes transitive on the viable roles.
-
 For `n` catalog entries, let `m` count viable occurrences. Trying
 every pair can take up to `m * m` calls to `R`. The first pass needs
 one comparison per viable entry after the first. The second pass
@@ -436,6 +425,51 @@ From `lean/`, check the proofs and inspect the compiler trace for
 lake build
 lake env lean -DwarningAsError=true CheckPreferred.lean
 ```
+
+### Can the scan miss a winner?
+
+**We can check every grant we issue and still miss the only winner.**
+Ask for a plain read. Keep all three roles, but try the `broken`
+comparison in the [Lean experiment](../lean/CheckPreferred.lean).
+
+Reader ranks at least as well as Auditor, and Auditor ranks at least
+as well as ReadOnly. Yet Reader and ReadOnly are incomparable. Lean
+checks that this violates transitivity and that Auditor ranks at least
+as well as every viable role.
+
+| Catalog order | Candidate after each entry | Final check |
+| --- | --- | --- |
+| Reader, Auditor, ReadOnly | Reader, Reader, ReadOnly | ReadOnly fails against Reader. Return `noLeast`. |
+| ReadOnly, Auditor, Reader | ReadOnly, Auditor, Auditor | Auditor passes. Return `chosen Auditor`. |
+
+The same winner exists in both orders. The first scan missed it.
+Read the proof of `linear_complete` one case at a time. Both catalogs
+cover every viable role, so two cases work for any comparison.
+
+- **Soundness** (`linear_sound`). If the result is `chosen x`, then
+  `x` is viable and ranks at least as well as every viable witness.
+  The final check establishes this for any comparison, even `broken`.
+- **Infeasibility** (`linear_infeasible_iff`). The result is
+  `infeasible` exactly when no witness is viable. After the first
+  viable entry the scan can replace its candidate but never lose it.
+
+Only the `noLeast` case uses transitivity. A failed final check
+refutes the survivor. To rule out **every** winner we need
+**completeness**. If a least witness exists, the scan must find one.
+`linear_complete` proves this when the comparison is transitive on
+viable witnesses. Asking for metadata excludes ReadOnly, so even
+`broken` satisfies this hypothesis for that request.
+
+Now restore the ordinary authority comparison and drop roles from
+the catalog. With just Reader and Auditor, the scan reports `noLeast`
+for a plain read. With only Reader, it issues Reader. Both answers
+miss ReadOnly, which grants just the requested permission. Even an
+exhaustive check cannot compare against a rival it never sees.
+
+Under transitivity, `linear_eq` proves exact agreement with `choose`
+on **the same catalog**, even with omissions. This also preserves the
+first winner on a tie. Soundness and completeness alone allow either
+one-credit role, while `issue_eq` tells us which one the issuer chose.
 
 ### When would a SAT solver help?
 

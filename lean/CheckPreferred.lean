@@ -10,9 +10,10 @@ Which role should an issuer choose?
 Fix the request and trusted facts. The first predicate decides whether
 a candidate works. The second compares two candidates. This experiment
 uses [typed Shikaku expressions](Shikaku/Core.lean) for both. Lean
-scans a finite catalog at most twice and specializes the result. We prove
-exact agreement with trying every candidate in order. See the
-[witness guide](../docs/WITNESSES.md#can-the-ordering-be-a-predicate).
+scans a finite catalog at most twice and specializes the result. We
+separate [soundness from completeness](../docs/WITNESSES.md#can-the-scan-miss-a-winner)
+and prove exact agreement with trying every candidate in order when
+the comparison is transitive on viable witnesses.
 -/
 
 set_option autoImplicit false
@@ -138,6 +139,68 @@ def linear (xs : List W) (ok : W → Bool) (le : W → W → Bool) : Answer W :=
   | none => .infeasible
   | some x => if wins xs ok le x then .chosen x else .noLeast
 
+/-- Soundness. Every issued witness is viable and ranks at least as
+well as every viable alternative. Coverage lets the final check speak
+for the entire domain, regardless of how the scan found its candidate. -/
+theorem linear_sound (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (covers : ∀ y, ok y = true → y ∈ xs) {x : W}
+    (issued : linear xs ok le = .chosen x) : IsLeast ok le x := by
+  -- Only a successful wins test can produce the chosen constructor.
+  -- Recover that test on the very same x, then use coverage.
+  unfold linear at issued
+  split at issued
+  · contradiction
+  split at issued
+  · cases issued
+    exact (wins_iff xs ok le covers _).mp (by assumption)
+  · contradiction
+
+/-- info: 'Preferred.linear_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms linear_sound
+
+/-- A scan finishes empty exactly when it starts empty and encounters
+no viable entry. The comparison can replace a candidate but can never
+discard both candidates. -/
+private theorem fold_none (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (c : Option W) :
+    xs.foldl (step ok le) c = none ↔ c = none ∧ xs.find? ok = none := by
+  -- Allow either starting state for the suffix. An ineligible head
+  -- preserves the candidate. A viable head leaves one in either case.
+  induction xs generalizing c with
+  | nil => simp
+  | cons y ys ih =>
+    rw [List.foldl_cons, ih, List.find?_cons]
+    cases vy : ok y with
+    | false => simp [step, vy]
+    | true =>
+      cases c with
+      | none => simp [step, vy]
+      | some x => cases xy : le x y <;> simp [step, vy, xy]
+
+/-- The request is infeasible exactly when no witness is viable.
+Coverage suffices even if the comparison can miss a winner. -/
+theorem linear_infeasible_iff (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (covers : ∀ y, ok y = true → y ∈ xs) :
+    linear xs ok le = .infeasible ↔ ¬ ∃ x, ok x = true := by
+  -- Only an empty scan reports infeasibility. A failed final check
+  -- reports noLeast, which still implies someone was viable.
+  have empty : linear xs ok le = .infeasible ↔ xs.foldl (step ok le) none = none := by
+    unfold linear
+    cases xs.foldl (step ok le) none with
+    | none => simp
+    | some x => cases win : wins xs ok le x <;> simp [win]
+
+  -- Every viable witness would occur in the list. Conversely, a
+  -- successful lookup would itself supply such a witness.
+  rw [empty, fold_none, List.find?_eq_none]
+  exact ⟨fun miss ⟨x, hx⟩ => miss.2 x (covers x hx) hx,
+    fun h => ⟨rfl, fun x _ hx => h ⟨x, hx⟩⟩⟩
+
+/-- info: 'Preferred.linear_infeasible_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms linear_infeasible_iff
+
 /-- A request can exclude roles for which the comparison behaves
 badly. Only viable entries can take part in a comparison. -/
 def TransitiveOn (ok : W → Bool) (le : W → W → Bool) : Prop :=
@@ -163,15 +226,13 @@ private theorem inherits (xs : List W) (ok : W → Bool) (le : W → W → Bool)
 
 /-- Think of the current candidate as standing just before the
 remaining entries. Checking the final survivor finds the first winner
-in that order. Getting no survivor means there was no viable entry.
+in that order. The separate fold_none lemma handles an empty scan.
 All comparisons in wins still range over the original catalog xs. -/
 private theorem scan (xs : List W) (ok : W → Bool) (le : W → W → Bool)
     (trans : TransitiveOn ok le)
     (rest : List W) (inside : rest ⊆ xs) (c : Option W) (live : ∀ x ∈ c, ok x = true) :
-    let picked := rest.foldl (step ok le) c
-    picked.filter (wins xs ok le) =
-      (c.filter (wins xs ok le)).or (rest.find? (wins xs ok le)) ∧
-    (picked = none ↔ c = none ∧ rest.find? ok = none) := by
+    (rest.foldl (step ok le) c).filter (wins xs ok le) =
+      (c.filter (wins xs ok le)).or (rest.find? (wins xs ok le)) := by
   induction rest generalizing c with
   | nil => simp
   | cons y ys ih =>
@@ -223,10 +284,12 @@ the entire witness type. Neither totality nor reflexivity is needed. -/
 theorem linear_eq (xs : List W) (ok : W → Bool) (le : W → W → Bool)
     (trans : TransitiveOn ok le) :
     linear xs ok le = choose xs ok le := by
-  -- Start without a candidate. The two parts of the invariant now
-  -- describe exactly the two searches made by choose.
-  have ⟨first, empty⟩ := scan xs ok le trans xs (List.Subset.refl xs) none (by simp)
-  simp only [Option.filter_none, Option.none_or, true_and] at first empty
+  -- Only the search for the first winner needs transitivity.
+  -- Finding any viable witness uses the independent fold invariant.
+  have first := scan xs ok le trans xs (List.Subset.refl xs) none (by simp)
+  have empty := fold_none xs ok le none
+  simp only [Option.filter_none, Option.none_or] at first
+  simp only [true_and] at empty
 
   -- Replace the reference search with the verified survivor. The
   -- empty case then rules out even a single viable entry.
@@ -244,6 +307,31 @@ theorem linear_eq (xs : List W) (ok : W → Bool) (le : W → W → Bool)
 /-- info: 'Preferred.linear_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms linear_eq
+
+/-- Completeness. If a least witness exists, the scan issues one.
+On a tie, catalog order may select a different witness from x. -/
+theorem linear_complete (xs : List W) (ok : W → Bool) (le : W → W → Bool)
+    (covers : ∀ y, ok y = true → y ∈ xs) (trans : TransitiveOn ok le)
+    {x : W} (least : IsLeast ok le x) :
+    ∃ y, linear xs ok le = .chosen y ∧ IsLeast ok le y := by
+  cases answer : linear xs ok le with
+  | chosen y =>
+    -- The final check certifies y, even if it differs from x.
+    exact ⟨y, rfl, linear_sound xs ok le covers answer⟩
+  | infeasible =>
+    -- The viability of x alone rules out an empty scan.
+    exact absurd ⟨x, least.1⟩ ((linear_infeasible_iff xs ok le covers).mp answer)
+  | noLeast =>
+    -- Only this case needs transitivity. Agreement with exhaustive
+    -- search would rule out every least witness, contradicting x.
+    rw [linear_eq xs ok le trans] at answer
+    have correct := choose_correct xs ok le covers
+    rw [answer] at correct
+    exact absurd ⟨x, least⟩ correct.2
+
+/-- info: 'Preferred.linear_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms linear_complete
 
 /-! ## Keep the request fixed and change the comparison
 
@@ -389,6 +477,14 @@ example : linear catalog.reverse (viable .readMetadata) (prefer .authority) =
 example : linear [Role.reader, .auditor] (viable .read) (prefer .authority) =
     .noLeast := rfl
 
+-- Omit Auditor as well. Reader wins the one-entry catalog, but
+-- ReadOnly refutes its claim to least authority for the same request.
+example : linear [Role.reader] (viable .read) (prefer .authority) =
+    .chosen .reader := rfl
+example : ¬ IsLeast (viable .read) (prefer .authority) .reader := by
+  intro least
+  exact absurd (least.2 .readOnly rfl) (by decide)
+
 -- Skip the ineligible first entry. Duplicating Reader at the end
 -- cannot displace Auditor on a tie. An empty catalog has no survivor.
 example : linear [.readOnly, .auditor, .reader, .reader] (viable .readMetadata)
@@ -402,8 +498,24 @@ private def broken : Role → Role → Bool
   | .auditor, _ | .reader, .auditor => true
   | x, y => decide (x = y)
 
+-- The catalog covers every role. Auditor really is least, yet the
+-- nontransitive comparison can eliminate it before the final check.
+example : ¬ TransitiveOn (viable .read) broken := by
+  intro trans
+  exact absurd (trans .reader .auditor .readOnly rfl rfl rfl rfl rfl) (by decide)
+
+example : IsLeast (viable .read) broken .auditor := ⟨rfl, fun _ _ => rfl⟩
 example : choose catalog (viable .read) broken = .chosen .auditor := rfl
+
+-- Check the two traces in the guide. scanl includes the initial
+-- empty state and then the candidate after each step of the fold.
+example : catalog.scanl (step (viable .read) broken) none =
+    [none, some .reader, some .reader, some .readOnly] := rfl
 example : linear catalog (viable .read) broken = .noLeast := rfl
+
+example : catalog.reverse.scanl (step (viable .read) broken) none =
+    [none, some .readOnly, some .auditor, some .auditor] := rfl
+example : linear catalog.reverse (viable .read) broken = .chosen .auditor := rfl
 
 -- A metadata request excludes ReadOnly. On the two remaining roles
 -- the same comparison is transitive, so every catalog is safe to scan.
