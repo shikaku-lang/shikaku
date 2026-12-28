@@ -334,6 +334,14 @@ exclude a shared mistake, prove the printer for other programs, or
 verify the host's mapping of real requests to slots. Review that mapping
 against [the entry block](../examples/status.shk) and `Status.facts`.
 
+For the quota, [run the Aeneas proof](../tests/aeneas/README.md).
+Charon reads the same `quota.rs` that CI compares with the printer's
+output. Aeneas translates it to Lean. For every triple of words,
+[`QuotaProof.agrees`](../tests/aeneas/QuotaProof.lean) proves that
+the translation returns normally and agrees with `executeFinite` on
+the twelve literal bytes at budget four. This check trusts the Rust
+translation and its library models. It does not cover the Rust VM.
+
 The [quota harness](../rust/tests/quota.rs) compares each Rust path
 with a separate `u128` sum. CI checks the file against the same 12
 literal bytes and runs concrete tests. From `rust/`, check all 192
