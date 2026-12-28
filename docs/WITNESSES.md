@@ -59,13 +59,13 @@ This implication is **soundness**. Every witness the builder returns
 must satisfy the rule. A builder that always fails satisfies the
 implication too. Try [a search that misses a winner](#can-the-scan-miss-a-winner).
 
-- **Existence.** Which requests have a solution?
-- **Completeness.** Whenever a solution exists in the stated domain,
+- **Existence:** Which requests have a solution?
+- **Completeness:** Whenever a solution exists in the stated domain,
   does the procedure find one? A complete enumeration makes a stronger
   promise still. It must include every solution.
-- **Choice.** Are several answers acceptable? Distinguish a unique
+- **Choice:** Are several answers acceptable? Distinguish a unique
   encoding from a [minimal or least answer](LEAST_AUTHORITY.md#minimal-and-least).
-- **Resources.** Bound the size of a witness, the work to find one,
+- **Resources:** Bound the size of a witness, the work to find one,
   and the work to check one separately. Even a finite search can be
   impractical when checking one answer is cheap.
 
