@@ -1,4 +1,25 @@
-// Check at admission and again before delivering a cached reply.
+// A reply gets lost. May the server send it again?
+//
+// Reader 2 asks ShellGuard for the status of a job owned by 1. The
+// server checks this rule when it accepts the request (admission).
+// If it gets true, it can keep a summary of the job as it was then.
+// Before each delivery it checks again. A retry may disclose only that
+// original summary, and only while the reader still qualifies.
+//
+// We'll use the same numbers as [the Rust host](../rust/examples/status.rs).
+// Follow them down the file, then run the example from the repository root.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/status.shk ../status.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example status -- status.shkc
+//
+// The host establishes identities and supplies the clock readings.
+// The policy is a predicate, a yes/no question about that snapshot.
+// It cannot look up a job, read the next clock tick, or send a packet.
+//
+// Start with the vocabulary. Each declaration below works like a Rust
+// newtype. A principal names a participant. Jobs and windows both have
+// 16-byte IDs, but comparing a job to a window is a type error. The
+// three time quantities all fit in a u64 and mean different things.
 struct Principal(u64);
 struct JobId(id);
 struct WindowId(id);
@@ -6,6 +27,10 @@ struct Timestamp(u64);
 struct Tick(u64);
 struct Duration(u64);
 
+// The grant ties reader 2 to one job and one window. A window groups
+// operations that belong together. A matching job ID in a new window
+// must not inherit the old grant. This grant starts at tick 10 and
+// lasts for 30 ticks. A retry does not restart that clock.
 struct Grant {
     reader: Principal,
     owner: Principal,
@@ -15,6 +40,9 @@ struct Grant {
     lifetime: Duration,
 }
 
+// The request names who is asking and which job they mean. Its subject
+// comes from the authenticated identity. The certificate is valid from
+// Unix second 100 up to, but excluding, second 500.
 struct Request {
     subject: Principal,
     job: JobId,
@@ -22,6 +50,11 @@ struct Request {
     valid_until: Timestamp,
 }
 
+// The grant and request stay fixed. These facts can change between
+// checks. Is this still the original authenticated exchange? Has access
+// been revoked? Which window is active? Sample both clocks again.
+// Here elapsed is the current monotonic tick. Subtract claimed to find
+// the age of the grant once it has started.
 struct Facts {
     bound: bool,
     revoked: bool,
@@ -30,6 +63,18 @@ struct Facts {
     elapsed: Tick,
 }
 
+// Read each "require" as "this must hold". All three tests must agree
+// to let the reader through. No helper searches for another reader or
+// another grant. Each receives the particular records supplied above.
+//
+// Follow the first call down to live. At admission the exchange is
+// bound and revocation is false. The reader differs from the owner,
+// so eligible passes. The owner has a separate path in the protocol.
+//
+// Now flip just revoked to true. The ! operator means "not", so the
+// second requirement of live fails. That makes eligible fail and in
+// turn makes status false. Even if the job and both clocks still match,
+// the server must withhold the cached reply.
 predicate status(grant: Grant, request: Request, facts: Facts) {
     require eligible(grant, facts);
     require matches(grant, request, facts);
@@ -46,33 +91,78 @@ predicate live(facts: Facts) {
     require !facts.revoked;
 }
 
+// Read the call matches(grant, request, facts) by position. Here g is
+// the grant, q the request, and t the fresh sample. The host sets both
+// subject and reader to 2. The two job IDs each contain sixteen copies
+// of 0x22, and the two window IDs each contain sixteen copies of 0x55.
+// A difference in even the last byte of either pair defeats that test.
 predicate matches(g: Grant, q: Request, t: Facts) {
     require q.subject == g.reader;
     require q.job == g.job;
     require t.window == g.window;
 }
 
+// Keep the clocks separate. At admission Unix time 250 is inside
+// [100, 500). At second 500 the certificate fails even at tick 12,
+// only two ticks into the grant.
+//
+// The grant uses the same rule as [the four-instruction example](grant.shk).
+// "within" asks whether claimed <= elapsed < claimed + lifetime. At tick
+// 39 the age is 39 - 10 = 29, less than 30. At tick 40 the grant fails
+// even at Unix second 280, well before the certificate expires.
 predicate valid(grant: Grant, request: Request, facts: Facts) {
     // The certificate uses Unix seconds. The grant uses monotonic ticks.
     require request.valid_from <= facts.unix < request.valid_until;
     require within(grant.claimed, grant.lifetime, facts.elapsed);
 }
 
-// The host supplies the three input tables used by Shikaku v0.2 bytecode.
+// The entry is the agreement between the compiler and the caller.
+// The host supplies three tables, each numbered from zero. The first
+// flag says whether the exchange is bound, while the first word names
+// the granted reader.
+//
+// Trace the certificate check through its three adjacent slots. The VM
+// loads words 3 and 4 for the lower bound, then 4 and 5 for the upper
+// bound. Reusing word 4 means both comparisons see the same second.
 entry status {
     facts.bound = flag:0;
     facts.revoked = flag:1;
+
+    // These three principals are reader, owner, and subject, in that order.
     grant.reader = word:0;
     grant.owner = word:1;
     request.subject = word:2;
+
+    // Unix seconds, with the current time in the middle.
     request.valid_from = word:3;
     facts.unix = word:4;
     request.valid_until = word:5;
+
+    // Monotonic ticks, with the lifetime in the middle.
     grant.claimed = word:6;
     grant.lifetime = word:7;
     facts.elapsed = word:8;
+
+    // The first pair compares jobs. The second compares windows.
     request.job = id:0;
     grant.job = id:1;
     facts.window = id:2;
     grant.window = id:3;
 }
+
+// In [the core expansion](status.core.shk) only the numbered slots
+// remain. Its 34 instructions read all three tables even when live is
+// false. A missing input or too little budget gives an error. The host
+// can disclose the summary only after successful checks at both instants.
+//
+// Compare this entry with Status.facts in [the proof](../lean/Shikaku/Status.lean)
+// and Inputs::pack in [the bindings](../rust/tests/fixtures/status_bindings.rs).
+// For example, "q.job == g.job" becomes an eqId on slots 0 and 1.
+// Status.identifier preserves all 16 bytes, so two equal encodings
+// imply equal job IDs and equal job IDs always encode identically.
+// That lets the proof replace the VM comparison with job equality.
+//
+// Status.decision_iff connects the compiled decision to the independent
+// ShellGuard.allowed rule. Status.packets_eq goes a step further and
+// compares the actual reply bytes in the two Lean models. The Rust demo
+// prints decisions so you can try the different deliveries in isolation.

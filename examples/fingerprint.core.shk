@@ -1,4 +1,33 @@
-; The entry requires both slots, even if the candidate is too short to match.
+; How does the VM budget a comparison before it sees either input?
+;
+; This is the core spelling of [fingerprint.shk](fingerprint.shk). The host
+; supplies a trusted public value in slot 0 and the whole candidate in
+; slot 1. Read the first two forms as conditions for running the program.
+; The last is the question the program answers once they hold.
+;
+; The reference must be exactly 32 bytes. A wrong length here is a caller
+; error. The candidate may be empty or contain up to 64 bytes. An empty
+; slice counts as present. A missing slot or a 65-byte candidate leaves
+; us without a decision. These two declarations consume no instructions.
 (exact bytes:0 const:32)
 (bounded bytes:1 const:64)
+
+; In core syntax the operator comes first. For eq.bytes the compiler emits
+; the two operands first, in the order written. Load slot 1, load slot 0,
+; then replace both references on the stack with one Boolean. Those are
+; the three instructions. The entire program needs just two stack slots.
+;
+; Equal copies of the 32 bytes pass. Appending one byte to the candidate
+; fails on length alone. When lengths agree, we can compare at most 32
+; pairs because the shorter declared maximum is 32. That is the budget
+; required even for the length mismatch. See equal_iff and measured_le
+; in [Bytes.lean](../lean/Shikaku/Bytes.lean) for the two arguments.
 (eq.bytes bytes:1 bytes:0)
+
+; The marker 02 file has six header bytes, two ten-byte contracts, and
+; three two-byte instructions. [CheckBytes.lean](../lean/CheckBytes.lean)
+; checks that both source spellings produce the same 32 program bytes.
+; From the repository root, look for the contracts above instruction 0.
+;
+;   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/fingerprint.core.shk ../fingerprint.core.shkc)
+;   (cd lean && lake env lean --run Main.lean inspect ../fingerprint.core.shkc)

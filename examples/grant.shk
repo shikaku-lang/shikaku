@@ -1,2 +1,45 @@
-; word:0 = claim tick, word:1 = lifetime in ticks, word:2 = current tick
+; At which tick does a grant stop working?
+;
+; Suppose we claim a grant at tick 10 for 30 ticks. Tick 10 is already
+; the first tick it covers. Count 10, 11, ..., 39 and we have used all
+; 30 ticks. A request at tick 40 is too late.
+;
+; Try it from the repository root with Lean and Rust installed.
+;   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/grant.shk ../grant.shkc)
+;   cargo run -q --manifest-path rust/Cargo.toml --example eval -- grant.shkc --words 10,30,39 --budget 4
+; Expect "allow". Change only 39 to 40 to get "deny".
+;
+; This small example uses the compiler's core syntax. Inside the
+; parentheses the operation comes first, followed by its arguments.
+; A word is an unsigned 64-bit integer. The number after "word:" is an
+; index into the host's input table. The VM has no clock.
+;
+;   word:0    start     tick at which the grant was claimed
+;   word:1    width     lifetime measured in ticks
+;   word:2    now       current tick from the same clock as start
+;
+; "within" asks whether start <= now < start + width. We include the
+; left endpoint and exclude the right one. If width is zero, even the
+; first tick fails. If now precedes start, the grant has yet to begin.
+;
+; Why can the Rust VM answer this without computing an expiration tick?
+; Once start <= now, subtract start from both sides of the upper bound.
+; The age now - start fits in one word even when start + width does
+; not. At tick 39 the age is 29, strictly less than 30.
+;
+; The compiler loads the three words in order, then emits "within".
+; The VM takes now, width, and start off the stack, in that order, and
+; leaves one Boolean. Those four instructions explain the budget above.
+; Budget 3 or a missing clock reading gives an error. Only a completed
+; check that returns true satisfies the time condition.
 (within word:0 word:1 word:2)
+
+; Turn the question around. What is the shortest grant that covers
+; tick 39? Its width must exceed the age, so the answer is 29 + 1 = 30.
+; With a cap of 29 there is no solution. The VM checks a proposed
+; width. Grant.shortest in ../lean/Shikaku/Grant.lean finds one outside
+; the VM and shortest_spec proves its minimality. Time.lean in the same
+; directory proves the arithmetic behind the check.
+;
+; See ../rust/examples/grant.c for a C caller. In status.shk the same
+; three inputs move to words 6, 7, and 8 alongside a second clock.

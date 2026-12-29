@@ -1,16 +1,60 @@
-// Both snapshots count the same events. The host supplies the full words.
-// A value outside the eight-bit range denies, even when it increased.
+// Did an eight-bit event counter advance between two snapshots?
+//
+// The host reads the same counter twice and supplies the earlier sample
+// first. Interpret each count as an absolute total in one counting period.
+// Seeing 255 followed by 0 could mean a wrap or a reset. Neither qualifies
+// as an increase here. The two samples alone cannot tell us which occurred.
+//
+// Read Sample<N> like a Rust struct with a const generic. N counts bits.
+// "nat" means a natural number known at compile time. Using it as the
+// width of uint<N> restricts it to 1 through 64. An unsigned N-bit value
+// has 2^N possible bit patterns, representing 0 through 2^N - 1.
 struct Sample<const N: nat> { count: uint<N> }
 
+// A predicate answers a yes/no question. This one works at any valid
+// width. Both arguments use the same N. Its single requirement is a
+// strict increase, so equal readings fail too.
 predicate advanced<const N: nat>(before: Sample<N>, after: Sample<N>) {
     require before.count < after.count;
 }
 
+// Here we fix N to 8. The compiler infers that value at the call to
+// advanced from the two Sample<8> arguments. No width argument is
+// passed at runtime. Changing just b to Sample<16> is a compile error
+// because one N cannot stand for both 8 and 16.
 predicate check(a: Sample<8>, b: Sample<8>) {
     require advanced(a, b);
 }
 
+// The entry maps names to positions in the host's array of u64 words.
+// Supply the original readings. Truncating 257 to eight bits would
+// turn it into 1 and make a malformed pair (0, 257) look like progress.
+//
+// With N = 8, the program checks all three conditions
+//
+//   a.count < b.count    and    a.count <= 255    and    b.count <= 255.
+//
+// Try these pairs of words in entry order.
+//
+//   254, 255    true     Both fit. The second reading is larger.
+//   254, 254    false    The reading stayed the same.
+//   255, 256    false    The comparison passes, but 256 needs nine bits.
+//
+// A missing second reading is an input error. The VM cannot decide
+// whether the count rose without it.
 entry check {
     a.count = word:0;
     b.count = word:1;
 }
+
+// From the repository root, run the first row. Replace 254,255 with
+// 255,256 to see the width check change "allow" to "deny".
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/counter.shk ../counter.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- counter.shkc --words 254,255 --budget 11
+//
+// Count two loads and a comparison, then four instructions per range
+// check (load, constant, compare, combine). That gives 3 + 2 * 4 = 11
+// instructions. See checkWidthTypes in ../lean/Check.lean for the
+// concrete expansion and ../docs/GENERICS.md for how constants differ
+// from type parameters such as T in lease.shk.

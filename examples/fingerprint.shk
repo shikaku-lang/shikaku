@@ -1,14 +1,55 @@
-// Check the complete value, including its length.
+// Does the whole candidate match a public fingerprint we trust?
+//
+// Imagine receiving the right 32 bytes followed by a zero byte. If the
+// host passes just the first 32 bytes, the extra byte becomes invisible.
+// Instead, lend the VM both complete slices. The host chooses the trusted
+// reference and establishes what it names. This rule only compares bytes.
+//
+// The two fields place different obligations on the caller. The reference
+// has exactly 32 bytes. The candidate can have any length from zero through
+// N, inclusive. Like a Rust const generic, N is fixed when we choose a
+// concrete type. It is a ceiling, so the host need never pad a short input.
 struct FingerprintCheck<const N: nat> {
     expected: [u8; 32],
     candidate: [u8; 0..=N],
 }
 
+// Set N to 64. A predicate answers a yes/no question, and its single
+// requirement here asks for equal lengths and equal bytes at every index.
+// Copy the reference and the answer is true. Flip one bit or append that
+// extra byte and the answer is false. Comparison can stop at a mismatch,
+// so use this operation only on public values.
+//
+// Why allow 64 bytes when only 32 can match? We want to distinguish
+// an ordinary mismatch from a broken input contract. A 31-byte candidate
+// compares unequal. A 31-byte reference or a 65-byte candidate prevents
+// evaluation altogether. Even negating the test cannot turn that error
+// into a true result.
 predicate matches(f: FingerprintCheck<64>) {
     require bytes_equal(f.candidate, f.expected);
 }
 
+// The entry tells the host where to put each slice. Supply the reference
+// first even though the predicate mentions the candidate first. An empty
+// candidate occupies slot 1 and compares unequal. Omitting slot 1 is an
+// error because the VM must be able to load both operands.
+//
+// The Rust call on a validated shikaku::bytes::Program is
+// program.evaluate(Facts::default(), &[expected, candidate], 3, 32).
+// Two loads and one comparison cost three instructions. Equal lengths
+// fit both bounds, so at most min(32, 64) = 32 byte pairs can be compared.
+// The VM reserves that budget before seeing the inputs, even for an
+// empty candidate. The [Rust tests](../rust/tests/byte_inputs.rs) try
+// every length through 64 and the first one outside the contract.
 entry matches {
     f.expected = bytes:0;
     f.candidate = bytes:1;
 }
+
+// The scalar command-line evaluator has no slice arguments. Instead,
+// compile this program from the repository root and give the file to
+// the Rust test. It compares the output with an independent byte vector
+// before trying the lengths and flipping each of the 32 bytes in turn.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/fingerprint.shk ../fingerprint.shkc)
+//   (cd rust && SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc cargo test --test byte_inputs fingerprint_checks_the_whole_view)
