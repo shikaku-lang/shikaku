@@ -19,6 +19,7 @@ on:
       - 'rust/superoptimize/**'
       - 'tests/superoptimize/**'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -49,33 +50,37 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
           docker run --rm --network none "$BINSEC" sha256sum /usr/bin/binsec |
             grep -Fx 'a11b681d19bac905bacdd28b524e29a8fee4cb9e637da75410830649a4632b29  /usr/bin/binsec'
-      - name: Build the attributed function and the negative control
+      - name: Build the attributed functions and the negative control
         run: |
           mkdir check
           cp "binsec/${TARGET%%-*}.binsec" check/entry.binsec
           cargo rustc --release --locked --lib --target "$TARGET" -- \
             -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
-            --emit=obj=check/magnitude.o
+            --emit=obj=check/probes.o
           rustc --target "$TARGET" --edition=2024 --crate-type=lib \
             -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
             --emit=obj=check/control.o binsec/control.rs
           lld="$(rustc --print target-libdir)/../bin/rust-lld"
-          symbol=$(nm -jg --defined-only check/magnitude.o | grep magnitude_ct)
-          "$lld" -flavor gnu --gc-sections --defsym="probe=$symbol" -e probe \
-            check/magnitude.o -o check/magnitude
           symbol=$(nm -jg --defined-only check/control.o | grep branch)
           "$lld" -flavor gnu --gc-sections --defsym="probe=$symbol" -e probe \
             check/control.o -o check/control
-      - name: Require one secure path to the return address
+      - name: Require one secure return path per attributed function
         run: |
-          docker run --rm --network none -v "$PWD/check:/check:ro" -w /check "$BINSEC" \
-            binsec -sse -checkct -checkct-features control-flow,memory-access \
-            -sse-script entry.binsec -sse-depth 64 -sse-timeout 30 magnitude 2>&1 | tee magnitude.log
-          grep -F '[checkct:result] Program status is : secure ' magnitude.log
-          grep -E '^ +total paths +1$' magnitude.log
-          test "$(grep -cF 'reached address 0xffff0000 ' magnitude.log)" = 1
-          test "$(grep -Ec '^ +(pending paths|discontinued paths|failed assertions) +0$' magnitude.log)" = 3
-          test "$(grep -Ec ':(warning|error|fatal)\]' magnitude.log)" = 0
+          lld="$(rustc --print target-libdir)/../bin/rust-lld"
+          for entry in magnitude_ct negate_ct; do
+            echo "Checking $entry on $TARGET"
+            symbol=$(nm -jg --defined-only check/probes.o | grep "[0-9]$entry")
+            "$lld" -flavor gnu --gc-sections --defsym="probe=$symbol" -e probe \
+              check/probes.o -o "check/$entry"
+            docker run --rm --network none -v "$PWD/check:/check:ro" -w /check "$BINSEC" \
+              binsec -sse -checkct -checkct-features control-flow,memory-access \
+              -sse-script entry.binsec -sse-depth 64 -sse-timeout 30 "$entry" 2>&1 | tee "$entry.log"
+            grep -F '[checkct:result] Program status is : secure ' "$entry.log"
+            grep -E '^ +total paths +1$' "$entry.log"
+            test "$(grep -cF 'reached address 0xffff0000 ' "$entry.log")" = 1
+            test "$(grep -Ec '^ +(pending paths|discontinued paths|failed assertions) +0$' "$entry.log")" = 3
+            test "$(grep -Ec ':(warning|error|fatal)\]' "$entry.log")" = 0
+          done
       - name: Require the negative control to leak and both paths to return
         run: |
           docker run --rm --network none -v "$PWD/check:/check:ro" -w /check "$BINSEC" \

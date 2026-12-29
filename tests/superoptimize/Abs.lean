@@ -1,13 +1,17 @@
 /-!
-# When does a wrapping magnitude need correction?
+# When do wrapping magnitude and negation need correction?
 
 For `x = -7`, `x.wrapping_abs()` and `x.saturating_abs()` both return
 7. For the smallest signed 32-bit integer, negation wraps back to
 the same negative number. Saturation must return the largest positive
-number instead. Can we recognize that one case from the sign bit alone?
+number instead. Can we recognize that one case from the sign bits?
+
+For negation, consider `x = 7`. Its wrapping opposite is -7, which
+already has the desired sign. We need a correction only when both
+the input and its opposite are negative.
 
 Model the macro's two corrections as 32-bit word operations. Compare
-each returned value with the mathematical magnitude capped at the
+each result with the mathematical magnitude or opposite capped at the
 largest representable result. This is a statement about the value of
 the Rust expression. It assumes the stated word semantics and makes
 no claim about instruction selection, flags, timing, or code size.
@@ -118,3 +122,64 @@ theorem add_correct (x : Word) :
   correct (· + ·) BitVec.add_zero (by decide) x
 
 end Superoptimize.Abs
+
+namespace Superoptimize.Neg
+
+open Superoptimize.Abs (Word)
+
+/-- Reversing a sample's polarity asks for its opposite. Negating any
+signed 32-bit integer gives a value between -(2^31 - 1) and 2^31.
+Only the upper endpoint needs a cap for `i32::saturating_neg`. -/
+def specification (x : Word) : Int :=
+  min (-x.toInt) (2^31 - 1)
+
+/-- A negative result can be perfectly ordinary here. Instead, test
+whether both the input and its wrapping opposite have the sign bit set.
+AND keeps that bit exactly when both are negative, and shifting by 31
+copies the surviving bit to every position. -/
+private theorem mask_zero (x : Word) (h : x ≠ BitVec.intMin 32) :
+    (x &&& -x).sshiftRight 31 = 0#32 := by
+  -- The shift yields zero if the AND is nonnegative. Suppose it is
+  -- negative, so its most significant bit (msb) must be set.
+  apply Abs.no_sign
+  apply Int.le_of_not_gt
+  intro negative
+  have both : (x &&& -x).msb = true := by
+    rw [BitVec.msb_eq_toInt]
+    exact decide_eq_true negative
+
+  -- AND can set this bit only if both operands have it set. Away
+  -- from MIN, -x is the mathematical opposite of x. Assuming both
+  -- are negative would make x strictly negative and positive.
+  rw [BitVec.msb_and] at both
+  simp [BitVec.msb_eq_toInt, Abs.neg x h] at both
+  omega
+
+/-- Once MIN is excluded, word negation already computes the desired
+value. The upper bound on signed words makes the cap redundant. -/
+private theorem ordinary (x : Word) (h : x ≠ BitVec.intMin 32) :
+    (-x).toInt = specification x := by
+  have high := BitVec.toInt_lt (x := -x)
+  unfold specification
+  rw [← Abs.neg x h]
+  omega
+
+/-- MIN wraps to itself. Its all-ones mask complements that single
+set bit into MAX. Every other opposite is XORed with zero. -/
+theorem xor_correct (x : Word) :
+    (-x ^^^ (x &&& -x).sshiftRight 31).toInt = specification x := by
+  by_cases h : x = BitVec.intMin 32
+  · subst x
+    decide
+  · rw [mask_zero x h, BitVec.xor_zero, ordinary x h]
+
+/-- At MIN the mask represents -1, so wrapping addition gives MAX.
+Every other opposite stays unchanged after adding zero. -/
+theorem add_correct (x : Word) :
+    (-x + (x &&& -x).sshiftRight 31).toInt = specification x := by
+  by_cases h : x = BitVec.intMin 32
+  · subst x
+    decide
+  · rw [mask_zero x h, BitVec.add_zero, ordinary x h]
+
+end Superoptimize.Neg

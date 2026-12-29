@@ -1,0 +1,366 @@
+name: CI
+
+on:
+  push:
+    # publish.yml calls this workflow on Rust release tags.
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      package:
+        description: Workspace package selected by the release tag
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # Pull requests and main pushes already run this workflow by path.
+  # Require it on the tagged commit before publishing the macro, too.
+  machine-code:
+    if: inputs.package == 'superoptimize'
+    uses: ./.github/workflows/superoptimize.yml
+
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lean
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Lean
+        env:
+          SHA256: dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1
+        run: |
+          version=$(sed 's|^leanprover/lean4:v||' lean-toolchain)
+          cd "$RUNNER_TEMP"
+          archive="lean-$version-linux.tar.zst"
+          curl -fsSLO "https://github.com/leanprover/lean4/releases/download/v$version/$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar --zstd -xf "$archive"
+          echo "$RUNNER_TEMP/lean-$version-linux/bin" >> "$GITHUB_PATH"
+      - name: Build, replay, and audit proofs
+        run: |
+          lake build
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Shikaku
+          lake env lean -DwarningAsError=true Audit.lean
+      - name: Check the least authority guide
+        run: |
+          set -o pipefail
+          sed -n '/^```lean$/,/^```$/p' ../docs/LEAST_AUTHORITY.md |
+            grep -v '^```' |
+            lake env lean -DwarningAsError=true --stdin
+      - name: Check the offline comparison rewrite in the witness guide
+        run: |
+          set -o pipefail
+          sed -n '/^import Shikaku.Codegen$/,/^```$/p' ../docs/WITNESSES.md |
+            grep -v '^```' > .lake/ReverseComparison.lean
+          grep -F 'theorem reverseComparison ' .lake/ReverseComparison.lean
+          lake env lean -DwarningAsError=true .lake/ReverseComparison.lean
+      - name: Check the SAT certificates and reproduce them from Lean's clauses
+        run: |
+          lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckLRAT.olean --run CheckLRAT.lean
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport CheckLRAT -- \
+            Comparison.checked Comparison.checkedUnits Comparison.checkedEmpty \
+            Comparison.verified Comparison.reverseFinite Comparison.wordOfCheck > .lake/proofs.ndjson
+          nanoda_bin tools/nanoda.json
+          cargo +stable build --locked --manifest-path ../rust/Cargo.toml -p shikaku-sat --example refute
+          for name in step word64 units empty; do
+            ../rust/target/debug/examples/refute ".lake/$name.cnf" > ".lake/$name.lrat"
+            cmp "lrat/$name.lrat" ".lake/$name.lrat"
+          done
+      - name: Check preferred witness selection
+        run: lake env lean -DwarningAsError=true CheckPreferred.lean
+      - name: Check the binary pattern model
+        run: lake env lean -DwarningAsError=true CheckBinary.lean
+      - name: Check binary patterns, recognition, and admission
+        run: |
+          lake env lean -DwarningAsError=true --run CheckNamedPatterns.lean
+          lake env lean -DwarningAsError=true --run CheckPatterns.lean
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../frame.shkc
+          if lake env lean --run Main.lean bindings ../examples/frame.shk .lake/unsupported.rs 2>.lake/rejection; then
+            echo "unexpectedly generated scalar bindings for binary patterns"
+            exit 1
+          fi
+          grep -F 'binary patterns require a backend that supports marker 03' .lake/rejection
+      - name: Check exported proofs with Nanoda
+        run: |
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
+            Shikaku.validAt64_eq Shikaku.bytecode_correct Shikaku.compileSource_correct \
+            Shikaku.ScalarWitness.build Shikaku.ScalarWitness.Emits.sound \
+            Shikaku.ScalarWitness.Emits.unique Shikaku.ScalarWitness.emits_iff \
+            Shikaku.ScalarWitness.build_eq Shikaku.ScalarWitness.assemble_eq \
+            Shikaku.ScalarWitness.source_eq Shikaku.ScalarWitness.driver_agrees \
+            Shikaku.Quota.fits_iff Shikaku.Quota.fits64_iff Shikaku.Quota.lower_eq \
+            Shikaku.Quota.assembled Shikaku.Quota.decision Shikaku.Quota.finite_decision Shikaku.Quota.window_eq_sum \
+            Shikaku.Widths.guard_iff Shikaku.Widths.guard_value Shikaku.Widths.protect_iff \
+            Shikaku.Widths.entry_iff Shikaku.Widths.erase_correct Shikaku.Widths.protect_length \
+            Shikaku.Widths.protect_stack Shikaku.Widths.quota_decision \
+            Shikaku.Bytes.admit_erasure Shikaku.Bytes.View.length_le Shikaku.Bytes.View.len_eq \
+            Shikaku.Bytes.fits_iff Shikaku.Bytes.equal_iff Shikaku.Bytes.measured_le \
+            Shikaku.Bytes.totalCharge_eq Shikaku.Bytes.totalCharge_none_iff \
+            Shikaku.Bytes.preparePair_iff Shikaku.Bytes.fingerprint_decision Shikaku.Bytes.oversized \
+            Shikaku.Bytes.rows_roundtrip Shikaku.Bytes.runLeaves_shape Shikaku.Bytes.Validated.terminates \
+            Shikaku.Bytes.Validated.admission_iff Shikaku.Bytes.assemble_valid \
+            Shikaku.Bytes.Validated.accounting Shikaku.compileProgram_scalar \
+            BinaryPatterns.cut_eq_some_iff BinaryPatterns.cut_length \
+            BinaryPatterns.sound BinaryPatterns.complete \
+            BinaryPatterns.unique BinaryPatterns.unique_input \
+            Shikaku.Pattern.span_iff Shikaku.Pattern.window_bounds \
+            Shikaku.Pattern.extract_spec Shikaku.Pattern.substitute_eval \
+            Shikaku.Pattern.roundtrip Shikaku.Pattern.assemble_valid \
+            Shikaku.Pattern.assemble_recognition Shikaku.Pattern.Validated.admission_iff \
+            Shikaku.Pattern.Validated.terminates Shikaku.Pattern.overlay_lookup \
+            Shikaku.Pattern.Validated.accounting Shikaku.Pattern.check_counts \
+            Shikaku.Pattern.assemble_outcome Shikaku.Pattern.assemble_mismatch_iff \
+            Shikaku.Pattern.Captures.total Shikaku.Pattern.assemble_decision \
+            Shikaku.Pattern.recognize_eq Shikaku.Pattern.compiled_patterns \
+            Shikaku.Pattern.compile_named Shikaku.Pattern.compile_core \
+            Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
+            Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
+            Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
+            Shikaku.Wasm.bits_eq Shikaku.Op.roundtrip Shikaku.decoded_size \
+            Shikaku.Surface.TypeExpr.subst_comp Shikaku.Surface.TypeExpr.substWeight_eq \
+            Shikaku.Surface.TypeExpr.substDepth_eq Shikaku.Surface.Record.project_subst \
+            Shikaku.Surface.infer_sound Shikaku.Surface.infer_determined \
+            Shikaku.Lease.assembled Shikaku.Lease.checked \
+            Shikaku.Surface.checkCoverage_iff Shikaku.Surface.select_correct \
+            Shikaku.Surface.select_padding Shikaku.Surface.guardPolicy_rejects \
+            Shikaku.CaveatExample.checked Shikaku.CaveatExample.assembled \
+            Shikaku.Grant.shortest_spec Shikaku.validation_iff Shikaku.Grant.decision_iff Shikaku.Status.decision_iff \
+            Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
+            Shikaku.Status.refines Shikaku.Status.noninterference \
+            Shikaku.Status.history_noninterference > .lake/proofs.ndjson
+          nanoda_bin tools/nanoda.json
+      - name: Reproduce the Shikaku cost and disclosure policy
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/superoptimize.shk .lake/policy.rs
+          cmp .lake/policy.rs ../rust/superoptimize/src/policy.rs
+      - name: Replay saturation and shift proofs and reproduce the shift checkers
+        working-directory: tests/superoptimize
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true --run Check.lean
+          # CheckPatterns.lean emitted the ASR program for both Rust test suites.
+          cargo +stable test --locked --test vm -- --include-ignored
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Superoptimize
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Superoptimize -- \
+            Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
+            Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
+            Superoptimize.carry_matters Superoptimize.Raw.accepts_iff \
+            Superoptimize.Raw.minimum > .lake/proofs.ndjson
+          nanoda_bin ../../lean/tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Abs -- \
+            Superoptimize.Abs.signed_max \
+            Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct \
+            Superoptimize.Neg.xor_correct Superoptimize.Neg.add_correct > .lake/proofs.ndjson
+          nanoda_bin ../../lean/tools/nanoda.json
+      - name: Check byte contracts, admission, and interface identity
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
+          lake env lean -DwarningAsError=true --run Main.lean check ../examples/upload-window.shk
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/fingerprint.shk ../fingerprint.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/upload-window.shk ../upload-window.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../fingerprint.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../upload-window.shkc
+          lake env lean -DwarningAsError=true --run CheckBytes.lean
+          lake env lean -DwarningAsError=true --run CheckInterface.lean
+          lake env lean -DwarningAsError=true --run Main.lean interface ../examples/fingerprint.shk .lake/fingerprint.shki
+          echo 'dd0b65866f9ca014535944db3390701bbe4cab08f87d490f335e4f92267c1e2f  .lake/fingerprint.shki' | sha256sum --check
+          for target in specialize wasm; do
+            if lake env lean --run Main.lean "$target" ../fingerprint.shkc .lake/unsupported 2>.lake/rejection; then
+              echo "unexpectedly accepted byte inputs for $target"
+              exit 1
+            fi
+            grep -F "$target requires scalar bytecode" .lake/rejection
+            if lake env lean --run Main.lean "$target" ../frame.shkc .lake/unsupported 2>.lake/rejection; then
+              echo "unexpectedly accepted binary patterns for $target"
+              exit 1
+            fi
+            grep -F "$target requires scalar bytecode" .lake/rejection
+          done
+      - name: Compare compiler output to the proved programs
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/grant.shk ../grant.shkc
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../grant.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/status.shk ../status.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/caveat.shk ../caveat.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/lease.shk ../lease.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
+          lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
+      - name: Compile the TUF client example
+        run: lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
+      - name: Reproduce the Rust predicates from the checked bytecode
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../status.shkc .lake/status.rs
+          cmp .lake/status.rs ../rust/tests/fixtures/status.rs
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../quota.shkc .lake/quota.rs
+          cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
+          lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
+          cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
+      - name: Check typed Rust bindings and reject swapped clocks
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+          cmp .lake/status_bindings.rs ../rust/tests/fixtures/status_bindings.rs
+          if rustc +stable --edition=2024 --crate-type=lib --emit=metadata --out-dir .lake ../rust/tests/ui/status_clocks.rs 2>.lake/clocks.err; then
+            echo 'unexpectedly accepted Tick as Timestamp'
+            exit 1
+          fi
+          grep -F 'expected `Timestamp`, found `Tick`' .lake/clocks.err
+      - name: Compare standalone Wasm modules with the Rust VM
+        run: |
+          mkdir -p .lake/wasm
+          cp ../grant.shkc ../status.shkc ../quota.shkc ../narrow.shkc .lake/wasm/
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/grant.shkc .lake/wasm/grant.wasm
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/status.shkc .lake/wasm/status.wasm
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/quota.shkc .lake/wasm/quota.wasm
+          lake env lean -DwarningAsError=true --run Main.lean wasm .lake/wasm/narrow.shkc .lake/wasm/narrow.wasm
+          lake env lean -DwarningAsError=true --run CheckWasm.lean
+          cargo +stable run --locked --manifest-path ../tests/wasm/Cargo.toml -- .lake/wasm
+      - name: Run the emitted bytes in Rust
+        working-directory: rust
+        run: |
+          cargo +stable run --locked --example eval -- ../grant.shkc --words 10,30,39 --budget 4
+          cargo +stable run --locked --example status -- ../status.shkc
+          SHIKAKU_CAVEAT_FILE=../caveat.shkc cargo +stable test --locked --test caveat
+          SHIKAKU_LEASE_FILE=../lease.shkc cargo +stable test --locked --test lease
+          SHIKAKU_QUOTA_FILE=../quota.shkc cargo +stable test --locked --test quota
+          SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
+          SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
+          SHIKAKU_FRAME_FILE=../frame.shkc SHIKAKU_FRAMED_ADD_FILE=../framed-add.shkc cargo +stable test --locked --test binary_patterns -- --include-ignored
+          cargo +stable test --locked --test tuf -- --include-ignored
+
+  aeneas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tests/aeneas
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Lean toolchain for the Rust model
+        env:
+          SHA256: b812fbdacc61221f732a61f451e5a67a334e271a634272d4fca2f537a2e4f84a
+        run: |
+          version=$(sed 's|^leanprover/lean4:v||' lean-toolchain)
+          cd "$RUNNER_TEMP"
+          archive="lean-$version-linux.tar.zst"
+          curl -fsSLO "https://github.com/leanprover/lean4/releases/download/v$version/$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar --zstd -xf "$archive"
+          echo "$RUNNER_TEMP/lean-$version-linux/bin" >> "$GITHUB_PATH"
+      - name: Install Aeneas, Charon, and the matching Rust compiler
+        env:
+          RELEASE: nightly-2026.12.28-f06cd91
+          SHA256: 5f48a52ba54ebfc883ecdfecf9062aed2c29c5919e149b7cbe260cccecc29d3d
+        run: |
+          mkdir -p .lake/aeneas
+          archive=.lake/aeneas.tar.gz
+          curl -fsSL "https://github.com/AeneasVerif/aeneas/releases/download/$RELEASE/aeneas-linux-x86_64.tar.gz" -o "$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C .lake/aeneas
+          echo "$PWD/.lake/aeneas" >> "$GITHUB_PATH"
+          toolchain=$(.lake/aeneas/charon toolchain-version)
+          rustup toolchain install "$toolchain" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - name: Translate the same Rust fixture checked by the Lean job
+        run: |
+          mkdir -p .lake/generated
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/quota.llbc -- \
+            --crate-name quota --edition=2024 --crate-type=lib ../../rust/tests/fixtures/quota.rs
+          aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated .lake/quota.llbc
+      - name: Prove agreement with the finite VM
+        run: |
+          MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+          lake exe cache get Aeneas
+          lake build Shikaku.Quota
+          lake env lean -DwarningAsError=true -R .lake/generated -o .lake/build/lib/lean/Quota.olean .lake/generated/Quota.lean
+          lake env lean -DwarningAsError=true QuotaProof.lean
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          cargo +1.85.0 check --locked --workspace --all-targets
+          cargo +1.85.0 check --locked --workspace --all-targets --all-features
+      - name: Check formatting and lints
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+          cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Test and package the procedural macro
+        run: |
+          cargo +stable test --locked -p superoptimize
+          cargo +stable package --locked -p superoptimize
+      - name: Check the no_std caller and compare witnesses with the VM
+        working-directory: tests/superoptimize
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
+      - name: Cross-compile the same caller on standard embedded targets
+        working-directory: tests/superoptimize
+        run: |
+          for target in aarch64-unknown-none thumbv6m-none-eabi thumbv7em-none-eabihf riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf; do
+            rustup target add --toolchain stable "$target"
+            cargo +stable build --locked --release --target "$target"
+          done
+      - name: Check the isolated Wasm test driver
+        working-directory: tests/wasm
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Check the Proofbuf lease examples
+        working-directory: tests/proofbuf
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
+      - name: Test the interpreter and shared fixtures
+        run: |
+          cargo +stable test --locked --all-targets
+          cargo +stable test --locked --doc
+          cargo +stable test --locked --features ffi --all-targets
+      - name: Test SAT search and proof serialization with and without std
+        run: |
+          cargo +stable test --locked -p shikaku-sat
+          cargo +stable test --locked -p shikaku-sat --features std
+          cargo +stable package --locked -p shikaku-sat
+      - name: Check the C interface and SAT library without a standard library
+        run: |
+          rustup target add --toolchain stable thumbv6m-none-eabi
+          cargo +stable build --locked --lib --features ffi --target thumbv6m-none-eabi
+          cargo +stable build --locked --lib -p shikaku-sat --target thumbv6m-none-eabi
+      - name: Verify the header and run the C callers
+        run: |
+          cargo +stable install cbindgen --version 0.29.4 --locked
+          cbindgen --config cbindgen.toml src/ffi.rs --output include/shikaku.h --verify
+          c++ -std=c++11 -Wall -Wextra -Werror -pedantic -fsyntax-only -x c++ include/shikaku.h
+          cargo +stable rustc --locked --lib --release --features ffi,std --crate-type staticlib --crate-type cdylib
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -I include examples/grant.c \
+            target/release/libshikaku.a -ldl -lpthread -lm -lrt -lutil -o target/grant-c
+          ./target/grant-c
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -I include tests/ffi.c \
+            -Ltarget/release -lshikaku -o target/ffi-c
+          LD_LIBRARY_PATH=target/release ./target/ffi-c
+      - name: Check the public API docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo +stable doc --locked --workspace --no-deps --all-features

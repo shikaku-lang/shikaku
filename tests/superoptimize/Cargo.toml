@@ -16,3 +16,6 @@ shikaku = { path = "../../rust" }
 [[test]]
 name = "vm"
 path = "vm.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_arch, values("pi32v2"))'] }

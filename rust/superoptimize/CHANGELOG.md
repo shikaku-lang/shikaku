@@ -4,6 +4,18 @@
 
 ### Added
 
+- Optimize `i32::saturating_neg()` for size or static instruction count
+  with a constant-time trace model on each of the seven target profiles.
+
+### Changed
+
+- Select the winning expression per target when costs differ. In
+  particular, Thumbv7E-M can keep its native saturating subtraction.
+
+## 0.0.1 - 2026-12-29
+
+### Added
+
 - Search for equivalent implementations of saturating absolute value and
   consecutive signed right shifts. Choose size or static instruction count
   across seven target profiles, or use `none` to compare the original.

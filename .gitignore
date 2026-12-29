@@ -5,6 +5,5 @@
 /tests/solvers/*/target/
 /tests/superoptimize/target/
 *.shkc
-!/tests/superoptimize/pi32v2-asr.shkc
 *.shki
 *.wasm

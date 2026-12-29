@@ -7,9 +7,9 @@ import Shikaku.Bindings
 
 Run from tests/superoptimize/ after building the modules. Fail on any
 difference between the assembled trees and their compiled sources.
-Compare the scalar Rust evaluator shipped in the crate and the binary
-test fixture. The former uses decoded shifts. The latter receives only
-the six machine-code bytes.
+The scalar Rust evaluator shipped in the crate uses decoded shifts.
+The binary policy receives only the six machine-code bytes. Compile
+it in memory so this check also works without a bytecode file.
 -/
 
 open Pi32v2 Superoptimize
@@ -48,7 +48,7 @@ private def instruction (lo hi : String) : IO Asr := do
 
 /-- Compile the binary pattern, checking its complete layout, instruction
 stream, and budgets against the program used for the proof. -/
-private def binaryPolicy (write : Bool) : IO Shikaku.Pattern.Validated := do
+private def binaryPolicy : IO Shikaku.Pattern.Validated := do
   let source ← IO.FS.readFile "../../examples/pi32v2-asr.shk"
   let code ← match Shikaku.compileProgram source with
     | .error msg => throw <| IO.userError msg
@@ -59,11 +59,6 @@ private def binaryPolicy (write : Bool) : IO Shikaku.Pattern.Validated := do
     | throw <| IO.userError "invalid binary program"
   unless p.steps == 82 && p.peak == 13 && p.pairs == 0 && p.reads == 18 do
     throw <| IO.userError "unexpected binary rule costs"
-  let path := "pi32v2-asr.shkc"
-  if write then
-    IO.FS.writeBinFile path ⟨code.toArray⟩
-  else unless (← IO.FS.readBinFile path).data.toList == code do
-    throw <| IO.userError "stale binary checker. Regenerate with --write"
   return p
 
 /-- Compare the decision of the compiled bytecode with the predicate
@@ -98,7 +93,7 @@ def main (args : List String) : IO Unit := do
   let rust ← match Shikaku.Rust.bindings source with
     | .error msg => throw <| IO.userError msg
     | .ok rust => pure rust
-  let p ← binaryPolicy (args == ["--write"])
+  let p ← binaryPolicy
   let path := "../../rust/superoptimize/src/checker.rs"
   if args == ["--write"] then
     IO.FS.writeFile path rust

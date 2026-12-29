@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::{
     BinOp, Error, Expr, FnArg, Ident, ItemFn, Lit, Pat, ReturnType, Stmt, Type, parse_quote,
 };
@@ -23,10 +23,13 @@ mod checker;
 mod policy;
 mod search;
 
+use search::{Operation, Recipe};
+
 /// Search a finite family of equivalent expressions for one primitive
-/// `i32` argument. Accept `x.saturating_abs()` or `(x >> A) >> B` with
-/// unsuffixed integer literals in 1..=31. Minimize modeled bytes with
-/// `size` or static instructions with `speed`. Use `none` as a control.
+/// `i32` argument. Accept `x.saturating_abs()`, `x.saturating_neg()`,
+/// or `(x >> A) >> B` with unsuffixed integer literals in 1..=31.
+/// Minimize modeled bytes with `size` or static instructions with
+/// `speed`. Use `none` as a control.
 ///
 /// `constant_time` filters candidates by the trace model in the crate
 /// documentation. Every parameter is secret unless marked `#[public]`.
@@ -66,6 +69,12 @@ mod search;
 /// use superoptimize::superoptimize;
 /// #[superoptimize(size)]
 /// fn zero(x: i32) -> i32 { (x >> 0) >> 1 }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn offset(x: i32) -> i32 { (x + 1).saturating_neg() }
 /// ```
 ///
 /// A name can shadow a primitive type, even in a path through `core`.
@@ -189,6 +198,72 @@ fn is_i32(ty: &Type) -> bool {
     matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("i32"))
 }
 
+/// Recognize an operation and return the expression it acts on. The
+/// caller still has to check that this is the unmodified parameter.
+fn operation(body: &Expr) -> syn::Result<(&Expr, Operation)> {
+    match unparen(body) {
+        Expr::MethodCall(call)
+            if call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none() =>
+        {
+            let op = match call.method.to_string().as_str() {
+                "saturating_abs" => Operation::Magnitude,
+                "saturating_neg" => Operation::Negation,
+                _ => {
+                    return Err(Error::new_spanned(
+                        &call.method,
+                        "expected saturating_abs or saturating_neg",
+                    ));
+                }
+            };
+            Ok((unparen(&call.receiver), op))
+        }
+        _ => {
+            let (inner, b) = shift(body)?;
+            let (x, a) = shift(inner)?;
+            // The model retains carry. Rust observes only the word, so
+            // sign fill at 32 is expressible with a legal shift by 31.
+            let count =
+                witness(a, b).ok_or_else(|| Error::new_spanned(body, "no accepted shift"))?;
+            Ok((unparen(x), Operation::Shift(count.min(31))))
+        }
+    }
+}
+
+/// Emit only the arithmetic chosen by the search. Reuse the parameter
+/// as a local binding so the expansion introduces no new identifiers.
+fn expression(recipe: Recipe, op: Operation, param: &Ident, body: &Expr) -> impl ToTokens {
+    match recipe {
+        Recipe::Original => quote!(#body),
+        Recipe::Shift(count) => quote!(#param >> #count),
+        Recipe::Xor | Recipe::Add => {
+            // Complementing MIN or adding -1 modulo 2^32 gives MAX.
+            // In both cases every other input needs a zero mask.
+            let (setup, value, mask) = match op {
+                // Only MIN has a negative wrapping magnitude.
+                Operation::Magnitude => (
+                    quote!(let #param = #param.wrapping_abs();),
+                    quote!(#param),
+                    quote!(#param >> 31),
+                ),
+                // Only MIN and its wrapping negative are both negative.
+                // Keep both in one binding to avoid new names in the caller.
+                Operation::Negation => (
+                    quote!(let #param = (#param, #param.wrapping_neg());),
+                    quote!(#param.1),
+                    quote!((#param.0 & #param.1) >> 31),
+                ),
+                Operation::Shift(_) => unreachable!("shift has no saturation correction"),
+            };
+            let correction = if recipe == Recipe::Xor {
+                quote!(#value ^ (#mask))
+            } else {
+                quote!(#value.wrapping_add(#mask))
+            };
+            quote!(#setup #correction)
+        }
+    }
+}
+
 /// A closed source shape rules out intermediate observers, side effects,
 /// and accidental rewrites of a division that truncates toward zero.
 fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
@@ -230,50 +305,35 @@ fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
     let [Stmt::Expr(body, None)] = f.block.stmts.as_slice() else {
         return Err(Error::new_spanned(
             &f.block,
-            "expected x.saturating_abs() or (x >> A) >> B",
+            "expected x.saturating_abs(), x.saturating_neg(), or (x >> A) >> B",
         ));
     };
-    let (x, count) = match unparen(body) {
-        Expr::MethodCall(call)
-            if call.method == "saturating_abs"
-                && call.attrs.is_empty()
-                && call.args.is_empty()
-                && call.turbofish.is_none() =>
-        {
-            (unparen(&call.receiver), None)
-        }
-        _ => {
-            let (inner, b) = shift(body)?;
-            let (x, a) = shift(inner)?;
-            // The model retains carry. Rust observes only the word, so
-            // sign fill at 32 is expressible with a legal shift by 31.
-            let count =
-                witness(a, b).ok_or_else(|| Error::new_spanned(body, "no accepted shift"))?;
-            (unparen(x), Some(count.min(31)))
-        }
-    };
+    let (x, op) = operation(body)?;
     let param = &name.ident;
     if !matches!(x, Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() && p.path.is_ident(param))
     {
         return Err(Error::new_spanned(x, "expected the input parameter"));
     }
 
-    let (recipe, guards) = search::select(options, public, count, param)?;
-    // Only MIN wraps to a negative magnitude. Its sign mask is all
-    // ones, so complementing MIN or adding -1 modulo 2^32 gives MAX.
-    // Every other magnitude has a zero mask and stays unchanged.
-    let result = match recipe {
-        search::Recipe::Original => quote!(#param.saturating_abs()),
-        search::Recipe::Xor => quote! {
-            let #param = #param.wrapping_abs();
-            #param ^ (#param >> 31)
-        },
-        search::Recipe::Add => quote! {
-            let #param = #param.wrapping_abs();
-            #param.wrapping_add(#param >> 31)
-        },
-        search::Recipe::Shift(count) => quote!(#param >> #count),
-    };
+    let search::Selection {
+        default,
+        alternatives,
+        guards,
+    } = search::select(options, public, op, param)?;
+    let emit = |recipe| expression(recipe, op, param, body).into_token_stream();
+    let mut result = emit(default);
+    if !alternatives.is_empty() {
+        let (targets, bodies): (Vec<_>, Vec<_>) = alternatives
+            .into_iter()
+            .map(|(target, recipe)| (target, emit(recipe)))
+            .unzip();
+        result = quote! {
+            #( #[cfg(#targets)] { #bodies } )*
+            #[cfg(not(any(#(#targets),*)))]
+            { #result }
+        };
+    }
+
     // The homogeneous array forces the operand to match the primitive
     // type of the literal, even if the caller shadows both i32 and core.
     *f.block = parse_quote!({

@@ -6,11 +6,21 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      package:
+        description: Workspace package selected by the release tag
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  # Pull requests and main pushes already run this workflow by path.
+  # Require it on the tagged commit before publishing the macro, too.
+  machine-code:
+    if: inputs.package == 'superoptimize'
+    uses: ./.github/workflows/superoptimize.yml
+
   lean:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -129,11 +139,13 @@ jobs:
         run: |
           lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/superoptimize.shk .lake/policy.rs
           cmp .lake/policy.rs ../rust/superoptimize/src/policy.rs
-      - name: Replay magnitude and shift proofs and reproduce the shift checkers
+      - name: Replay saturation and shift proofs and reproduce the shift checkers
         working-directory: tests/superoptimize
         run: |
           lake build
           lake env lean -DwarningAsError=true --run Check.lean
+          # CheckPatterns.lean emitted the ASR program for both Rust test suites.
+          cargo +stable test --locked --test vm -- --include-ignored
           LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Superoptimize
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Superoptimize -- \
             Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
@@ -143,7 +155,8 @@ jobs:
           nanoda_bin ../../lean/tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Abs -- \
             Superoptimize.Abs.signed_max \
-            Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct > .lake/proofs.ndjson
+            Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct \
+            Superoptimize.Neg.xor_correct Superoptimize.Neg.add_correct > .lake/proofs.ndjson
           nanoda_bin ../../lean/tools/nanoda.json
       - name: Check byte contracts, admission, and interface identity
         run: |

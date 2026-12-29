@@ -1,13 +1,13 @@
 [package]
 name = "superoptimize"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.85"
 description = "Compile-time search for cheaper integer expressions with Shikaku predicates"
 repository = "https://github.com/shikaku-lang/shikaku"
 license = "MIT OR Apache-2.0"
-keywords = ["superoptimization", "pi32v2", "shikaku", "dsp"]
-categories = ["compilers", "embedded"]
+keywords = ["superoptimization", "proc-macro", "constant-time", "cryptography", "shikaku"]
+categories = ["algorithms", "compilers", "development-tools"]
 
 [lib]
 proc-macro = true
