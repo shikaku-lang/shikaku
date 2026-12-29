@@ -46,6 +46,8 @@ jobs:
             lake env lean -DwarningAsError=true --stdin
       - name: Check preferred witness selection
         run: lake env lean -DwarningAsError=true CheckPreferred.lean
+      - name: Check the binary pattern model
+        run: lake env lean -DwarningAsError=true CheckBinary.lean
       - name: Check exported proofs with Nanoda
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
