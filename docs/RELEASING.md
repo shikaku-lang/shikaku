@@ -1,88 +1,74 @@
 # Releasing the Rust crates
 
-The workspace in `rust/` has two independent packages. The interpreter
-is the default member. Its release workflow selects only `shikaku`.
-
-## SAT solver
-
-The [solver](../rust/shikaku-sat/) has its own version and
-[changelog](../rust/shikaku-sat/CHANGELOG.md). Its version has no
-effect on the policy language or bytecode. For its first manual release,
-review the contents and dry run from `rust/` on a clean checkout.
-
-```sh
-cargo package --locked -p shikaku-sat --list
-cargo publish --locked -p shikaku-sat --dry-run --registry crates-io
-```
-
-Check both licenses and the upstream attribution in the packaged README.
-Run the [proof replay](../lean/lrat/README.md#replay-and-regenerate).
-The interpreter's tag does not publish this package.
-
-## Interpreter
-
-Each new `rust/shikaku/v<VERSION>` tag publishes the `shikaku` crate from
-[`rust/`](../rust/). Use the full Cargo version for the tag. The
-[language and bytecode](GRAMMAR.md) follow the crate's major and minor
-versions. For example, `0.1.0` and `0.1.1` both correspond to Shikaku
-v0.1. The first release, `0.1.0`, was published manually.
+Each new release tag selects one workspace package. The interpreter
+is the default member of [the workspace](../rust/Cargo.toml). Its major
+and minor versions identify the [language and bytecode](GRAMMAR.md).
+The [SAT solver](../rust/shikaku-sat/) has its own version. The first
+release of each crate was published manually.
 
 ## One-time setup
 
-1. Create a [GitHub environment](https://github.com/shikaku-lang/shikaku/settings/environments)
-   named `publish`. Under **Deployment branches and tags**, select
-   **Selected branches and tags** and add a **Tag** rule for
-   `rust/shikaku/v*`. Limit who can create, update, and delete those tags
-   using a [tag ruleset](https://github.com/shikaku-lang/shikaku/settings/rules).
-2. As a crate owner, [add a trusted publisher](https://crates.io/crates/shikaku/settings/new-trusted-publisher)
-   on crates.io using the values below. The workflow lookup uses a public
-   URL. For a private repository, check [publish.yml](../.github/workflows/publish.yml)
-   while signed in if the form reports that it cannot find the file.
+Use the same [workflow](../.github/workflows/publish.yml) for both crates.
+Give each crate its own environment and matching tag rule.
 
-| Field | Value |
-| --- | --- |
-| Publisher | GitHub |
-| Repository owner | `shikaku-lang` |
-| Repository name | `shikaku` |
-| Workflow filename | `publish.yml` |
-| Environment name | `publish` |
+| Crate and crates.io setup link | GitHub environment | Allowed tags |
+| --- | --- | --- |
+| [shikaku](https://crates.io/crates/shikaku/settings/new-trusted-publisher) | `publish` | `rust/shikaku/v*` |
+| [shikaku-sat](https://crates.io/crates/shikaku-sat/settings/new-trusted-publisher) | `publish-sat` | `rust/shikaku-sat/v*` |
 
-The environment name must match in both places. This setup requires a
-GitHub plan that supports environments for the repository. No crates.io
-API token needs to be stored in GitHub.
+1. In [GitHub environments](https://github.com/shikaku-lang/shikaku/settings/environments),
+   create or check the environment for the crate. Under **Deployment
+   branches and tags**, select **Selected branches and tags**. Add a
+   **Tag** rule with only that crate's pattern. Restrict who can create,
+   update, and delete release tags with a [tag ruleset](https://github.com/shikaku-lang/shikaku/settings/rules).
+2. As a crate owner, open the corresponding crates.io setup link above.
+   For [Trusted Publishing](https://crates.io/docs/trusted-publishing/),
+   choose GitHub, owner `shikaku-lang`, repository `shikaku`, and workflow
+   filename `publish.yml`. Set the environment exactly as shown in the table.
+   For an existing publisher, check the configuration before adding another.
+
+A [crates.io token](https://github.com/rust-lang/crates.io/blob/18ce7c5c148b2719a4818378d3dc9ae680a829c0/src/controllers/trustpub/tokens/exchange/mod.rs#L180-L243)
+covers every crate whose publisher matches the job. A blank environment
+matches either job. Check both registrations for that broader permission.
+The environment rules protect deployment and the tag rules protect who
+can select a release commit. No long-lived registry token is needed.
 
 ## Cut a release
 
-Update `rust/Cargo.toml` and the `shikaku` entry in both `rust/Cargo.lock`
-and `tests/wasm/Cargo.lock`. The Wasm test driver depends on the local
-crate, and CI builds it with `--locked`. From `rust/`, check the driver,
-review the archive contents, and verify that Cargo can build the package:
+Update the selected crate's manifest and its entry in `rust/Cargo.lock`.
+Move the corresponding changelog entries from `Unreleased` to a dated
+version heading, using the UTC release date. Leave an empty `Unreleased`
+heading for the next change.
+
+- For [shikaku](../rust/CHANGELOG.md), update the version in
+  `tests/wasm/Cargo.lock` and check the driver from `rust/` with
+  `cargo check --locked --manifest-path ../tests/wasm/Cargo.toml`.
+  Keep the changelog's release comparison links current.
+- For [shikaku-sat](../rust/shikaku-sat/CHANGELOG.md), run the
+  [proof replay](../lean/lrat/README.md#replay-and-regenerate).
+  Check both licenses and upstream attribution in the archive.
+
+From `rust/`, review the archive and dry run on a clean checkout.
+Set `package=shikaku` for an interpreter release.
 
 ```sh
-cargo check --locked --manifest-path ../tests/wasm/Cargo.toml
-cargo package --locked --list
-cargo publish --locked --dry-run --registry crates-io
+package=shikaku-sat
+cargo package --locked --list -p "$package"
+cargo publish --locked --dry-run --registry crates-io -p "$package"
 ```
 
-In the release PR, move the entries under `Unreleased` in the
-[crate changelog](../rust/CHANGELOG.md) to a new `## [VERSION] - YYYY-MM-DD`
-heading. Use the full Cargo version and the UTC release date. Leave an
-empty `Unreleased` heading at the top. Link the release to the comparison
-between the previous and new tags, and update the `Unreleased` link to
-compare the new tag with `main`.
-
-After merging, tag the reviewed commit on `main`. For example, if the
-manifest version is `0.1.1` and the checkout is at that commit:
+After merging, tag the reviewed commit on `main`. Use the full Cargo
+version. This example assumes a future solver release at `0.1.1`.
 
 ```sh
-git tag -s rust/shikaku/v0.1.1 -m "Release shikaku v0.1.1"
-git push origin refs/tags/rust/shikaku/v0.1.1
+git tag -s rust/shikaku-sat/v0.1.1 -m "Release shikaku-sat v0.1.1"
+git push origin refs/tags/rust/shikaku-sat/v0.1.1
 ```
 
 The [publish workflow](https://github.com/shikaku-lang/shikaku/actions/workflows/publish.yml)
-checks the tag against Cargo metadata, checks that the commit is on
-`main`, and runs a dry run. It then runs the full Lean and Rust CI suite
-on the tagged commit. Only the final job can request a short-lived
-crates.io token. Check the [published versions](https://crates.io/crates/shikaku/versions)
-before retrying a failed upload. Rerun the failed job for a transient
-failure. Do not move an existing tag.
+checks that the commit is on `main`, verifies the tag against the selected
+package's version, and dry runs that package. Full CI runs on the tagged
+commit. Only the final job can request a short-lived token. Before retrying
+an upload, check the published versions of [shikaku](https://crates.io/crates/shikaku/versions)
+or [shikaku-sat](https://crates.io/crates/shikaku-sat/versions). Rerun the
+failed job for a transient failure. Do not move an existing tag.
