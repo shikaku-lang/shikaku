@@ -63,10 +63,10 @@ jobs:
       - name: Check each function and detect a leak in each argument register
         run: |
           lld="$(rustc --print target-libdir)/../bin/rust-lld"
-          for entry in magnitude_ct negate_ct add_ct gain_ct branch level_branch; do
+          for entry in magnitude_ct negate_ct add_ct scale_ct branch factor_branch; do
             echo "Checking $entry on $TARGET"
             case "$entry" in
-              branch|level_branch)
+              branch|factor_branch)
                 object=check/control.o
                 verdict=insecure
                 paths=2

@@ -1,5 +1,7 @@
 # superoptimize
 
+A proof-guided Rust superoptimizer with a constant-time mode that can choose cheaper code when only public inputs affect the modeled execution trace.
+
 ![DANGER: EXPERIMENTAL](https://raw.githubusercontent.com/shikaku-lang/shikaku/main/art/danger-experimental.svg)
 
 > Beware of bugs in the above code; I have only proved it correct,
@@ -13,16 +15,95 @@ Do not use it in production, especially for cryptography.**
 We're working toward a proof that the optimizer is sound. In the
 meantime, we want to see how it performs in a few toy applications.
 
-The `superoptimize` attribute searches for a cheaper way to compute
-the same integer result at compile time. It runs on the build host
-and emits ordinary Rust for the caller. It works with `no_std` and
-requires no local Lean installation.
+At compile time, the `superoptimize` attribute searches for a cheaper
+way to compute the same integer result. It runs on the build host,
+emits ordinary Rust, and works with `no_std`. You don't need a local
+Lean installation.
+
+## What does one extra bit buy us?
+
+Add one to `i32::MAX` and the low 32 bits are `0x8000_0000`. Add
+zero to `i32::MIN` and you get the same bits. Saturating addition
+must return different answers.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(size)]
+const fn add(x: i32, y: i32) -> i32 {
+    x.saturating_add(y)
+}
+
+assert_eq!(add(i32::MAX, 1), i32::MAX);
+assert_eq!(add(i32::MIN, 0), i32::MIN);
+```
+
+The exact sum fits in **33 signed bits**. Bit 32 holds its sign.
+If bit 31 agrees, dropping bit 32 preserves the value. Otherwise,
+bit 32 tells us which limit to return. In the first example it's
+zero, so the positive sum saturates at `i32::MAX`. In the second
+it's one, so the low word already represents the exact sum.
+
+The same test works for signed fixed-point scaling. The byte
+`factor` represents the multiplier `factor / 128`. A value of 64
+halves `x`, 128 preserves it, and 255 nearly doubles it. Even when
+the multiplier is one, the intermediate product `x * 128` can
+overflow an `i32`. Widen both operands before multiplying.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(size)]
+fn scale(x: i32, factor: u8) -> i32 {
+    let shifted = (i64::from(x) * i64::from(factor)) >> 7;
+    i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+        .expect("clamped to i32")
+}
+
+assert_eq!(scale(-3, 64), -2);
+assert_eq!(scale(i32::MAX, 128), i32::MAX);
+assert_eq!(scale(i32::MIN, 255), i32::MIN);
+```
+
+The shift rounds down, so half of -3 becomes -2. Integer division
+in Rust would give -1. The product has magnitude at most `2^31 x 255`,
+so dividing by 128 gives a magnitude below `2^32`. Rounding down
+leaves a result in the same signed 33-bit range as addition. The
+[proofs](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Saturation.lean)
+cover every input pair for both operations.
+
+## Can we replace two comparisons with one mask?
+
+Once we know a result fits in 33 signed bits, its upper 32 bits in
+an `i64` are copies of bit 32. An arithmetic right shift of the low
+word gives us 32 copies of bit 31. XOR the two words. We get zero
+when the result fits in an `i32` and all ones when it overflows.
+
+```rust
+fn overflow_mask(q: i64) -> i32 {
+    let [a, b, c, d, e, f, g, h] = q.to_le_bytes();
+    let low = i32::from_le_bytes([a, b, c, d]);
+    let high = i32::from_le_bytes([e, f, g, h]);
+    high ^ (low >> 31)
+}
+
+assert_eq!(overflow_mask(i64::from(i32::MIN)), 0);
+assert_eq!(overflow_mask(i64::from(i32::MAX) + 1), -1);
+assert_eq!(overflow_mask(i64::from(i32::MIN) - 1), -1);
+```
+
+The optimizer uses the mask to select either the low word or the
+appropriate signed limit. The bound is essential. Try `q = 1_i64 << 32`
+and the mask is `1`, which selects just the bottom bit of the limit.
+Each operation needs its own range proof to use this shortcut.
+
+The [measured scaling functions](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes#can-a-wide-product-avoid-two-wide-comparisons)
+show why the choice depends on the target. On i686 the mask reduces
+the function from 62 bytes to 36 and from 20 instructions to 12.
+On AArch64 the original comparisons take 40 bytes and the mask takes
+44, so the search keeps the original.
 
 ## What have we proved?
-
-Suppose a mixer adds one to `i32::MAX`. A wrapping add returns
-`i32::MIN`. A saturating add must return `i32::MAX`. If the wrapping
-add costs less, a search based on price alone will choose it.
 
 We use [Lean](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
 to answer three separate questions.
@@ -41,15 +122,19 @@ to answer three separate questions.
   and trace classifications.
 - **What did the compiler emit?** We use Shikaku
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
-  to check isolated functions. We prove the return value for every
-  input under small instruction models for the exact bytes of negation
-  on all eleven profiles, mixing on Thumbv7-M and pi32v2, and gain
-  on pi32v2.
+  to check isolated functions for saturating negation, saturating
+  addition, and fixed-point scaling on all eleven profiles. Lean
+  proves that each compiled pattern agrees with its checked source
+  on every input byte string.
+  The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
+  also requires an exact match with the bytes in the return-value
+  proof. Each of the 33 proofs covers every valid input under a small
+  model of the instructions and argument locations.
 
 We still need to connect the Rust macro's parsing, search, and code
-generation to these proofs. We also rely on the Rust VM, the compiler,
-and the accuracy of the instruction models. Inlining alone can change
-the bytes in your application.
+generation to these proofs. We also rely on the Shikaku frontend,
+the Rust VM, the Rust compiler, and the accuracy of the instruction
+models. Inlining alone can change the bytes in your application.
 
 **A correct result can still leak a secret.** `constant_time` filters
 candidates using a model of control flow and memory addresses. The
@@ -109,27 +194,26 @@ include the return instruction.
 | RV64GC | 32 | 16 | 10 | 6 |
 | pi32v2 | 40 | 14 | 14 | 5 |
 
-## How do I invert a sample's polarity?
+## Which negative result signals overflow?
 
-For signed 32-bit samples, a polarity inversion exchanges positive and
-negative values. The opposite of `i32::MIN` is 2^31, just outside the
-range. Saturating negation maps it to `i32::MAX`.
+For magnitude, a negative result always signals overflow. For
+negation, every positive input gives a negative result. Only the
+opposite of `i32::MIN` falls outside the signed range.
 
 ```rust
 use superoptimize::superoptimize;
 
 #[superoptimize(size)]
-const fn invert(sample: i32) -> i32 {
-    sample.saturating_neg()
+const fn negate(x: i32) -> i32 {
+    x.saturating_neg()
 }
 
-assert_eq!(invert(7), -7);
-assert_eq!(invert(-7), 7);
-assert_eq!(invert(i32::MIN), i32::MAX);
+assert_eq!(negate(7), -7);
+assert_eq!(negate(-7), 7);
+assert_eq!(negate(i32::MIN), i32::MAX);
 ```
 
-A negative result is ordinary here. How can we distinguish it from
-overflow? Call the wrapping negative `n`. For any nonzero input other
+Call the wrapping negative `n`. For any nonzero input other
 than the minimum, `x` and `n` have opposite signs. At zero both sign
 bits are clear. Only at the minimum are both set. AND the two words
 and copy that sign bit to all 32 positions to get the correction mask.
@@ -151,48 +235,6 @@ input from zero with a saturating `qsub`. Keeping that expression costs
 takes 12 bytes and the original takes 34. See the
 [measurements for all eleven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
 
-## How much headroom does a mixer need?
-
-Suppose a signal uses signed 32-bit counts. A gain byte represents a
-factor of `level / 128`. A level of 64 halves the signal, 128 preserves
-it, and 255 comes just short of doubling it. Keep the full product
-until after the shift. Even at unity gain, multiplying `i32::MAX` by
-128 would overflow a 32-bit accumulator.
-
-```rust
-use superoptimize::superoptimize;
-
-#[superoptimize(size)]
-fn gain(count: i32, level: u8) -> i32 {
-    let shifted = (i64::from(count) * i64::from(level)) >> 7;
-    i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
-}
-
-#[superoptimize(size)]
-const fn mix(left: i32, right: i32) -> i32 {
-    left.saturating_add(right)
-}
-
-assert_eq!(gain(-1, 64), -1);
-assert_eq!(gain(i32::MAX, 128), i32::MAX);
-assert_eq!(gain(i32::MIN, 255), i32::MIN);
-assert_eq!(mix(i32::MAX, 1), i32::MAX);
-```
-
-The first assertion distinguishes arithmetic shift from division that
-truncates toward zero. The other examples illustrate a shared bound.
-The gain product has magnitude at most 2^31 x 255. Dividing by 128 and
-rounding down leaves a result between -2^32 and 2^32 - 1. Adding two
-signed 32-bit counts fits in the same **33 signed bits**.
-
-The result fits in 32 bits exactly when bits 32 and 31 agree. If they
-differ, bit 31 tells us which limit to return. For example, both
-`i32::MAX + 1` in a wider accumulator and `i32::MIN` have low word
-`0x8000_0000`. Their extra bits are zero and one, respectively. Only
-the first value needs clipping. The
-[proofs](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Saturation.lean)
-check the arithmetic for every input pair.
-
 ## What can I annotate?
 
 The function must return a primitive `i32`. The macro recognizes the
@@ -201,8 +243,8 @@ error with `size` or `speed`.
 
 - For one `i32`, use `x.saturating_abs()`, `x.saturating_neg()`, or two
   arithmetic right shifts by unsuffixed integer literals in 1 through 31.
-- For two `i32` inputs, use `left.saturating_add(right)` in parameter order.
-- For `i32` and `u8`, use the two statements in `gain` above. You can
+- For two `i32` inputs, use `x.saturating_add(y)` in parameter order.
+- For `i32` and `u8`, use the two statements in `scale` above. You can
   rename the parameters and local variable and change the string literal.
   The shift, bounds, conversions, and order of operations are significant.
 
@@ -249,8 +291,8 @@ those observations. An unknown trace fails either request.
 For a sum the overflow test depends on both operands. In the pi32v2
 profile, declaring both public admits a 20-byte implementation with
 conditional execution. Keeping either operand secret selects a 22-byte
-implementation with a fixed trace. A public gain setting likewise
-leaves the sample secret.
+implementation with a fixed trace. In `scale`, marking `factor`
+public still requires the trace to be independent of `x`.
 
 ```rust
 # #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
@@ -258,11 +300,11 @@ leaves the sample secret.
 use superoptimize::superoptimize;
 
 #[superoptimize(size, constant_time)]
-fn offset(sample: i32, #[public] bias: i32) -> i32 {
-    sample.saturating_add(bias)
+fn add(x: i32, #[public] y: i32) -> i32 {
+    x.saturating_add(y)
 }
 
-assert_eq!(offset(i32::MAX, 1), i32::MAX);
+assert_eq!(add(i32::MAX, 1), i32::MAX);
 # }
 ```
 
@@ -272,16 +314,23 @@ less. On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
 uses conditional execution. The model treats predication as observable,
 so only a public magnitude qualifies on these profiles.
 
-Negation and addition admit secret inputs on all eleven profiles.
+Negation, addition, and scaling admit secret inputs on all eleven profiles.
 On Thumbv7-M, LLVM predicates the ordinary sum and both corrections
 based on a wrapping sum. Widening before adding retains the overflow
-bit and lets us reuse the gain mask. That costs 30 bytes for secret
-inputs. Two public operands let us keep the 18-byte original.
+bit and lets us reuse the overflow mask from `scale`. That costs
+30 bytes for secret inputs. Two public operands let us keep the
+18-byte original.
 
-RV32I gain calls a multiplication helper even when we split the product
-into smaller parts. Its trace is unknown, so a constant-time request
-fails even with two public operands. The pi32v2 profile also rejects
-constant-time magnitude and shifts because their traces are unmodeled.
+RV32I lacks a multiply instruction. The 88-byte version of `scale`
+calls a helper whose trace is unknown. Even two public inputs cannot
+admit that helper under `constant_time`. Instead, seven signed averages
+and a final saturating addition give the same result without a call.
+The measured function takes 244 bytes. The
+[proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/riscv/Halving.lean)
+explains why rounding down after every average is exact.
+
+The pi32v2 profile still rejects constant-time magnitude and shifts
+because their traces are unmodeled.
 
 The macro applies a `cfg` guard in the caller. These selectors identify
 target families. On bare-metal 32-bit Arm we use the ABI and atomic
@@ -361,6 +410,12 @@ on each proposal. The host supplies costs and observations. The predicate
 never receives the application input. The scan tightens its cost bound
 after each success. No search or interpreter ships in the target code.
 
+This check happens before LLVM chooses instructions. The expansion
+contains no compilation certificate. The
+[Lean checker](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
+certifies the isolated functions after code generation. That proof
+doesn't extend to an arbitrary caller's final binary.
+
 For shifts, a second [predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/pi32v2/asr.shk)
 checks which of the 32 count fields preserves the machine state. The
 macro runs its generated Rust evaluator. The repository tests compare
@@ -370,3 +425,5 @@ set. For saturation, the search minimizes only over the measured
 candidates for that operation and profile.
 
 Licensed under either the MIT or Apache License, Version 2.0, at your option.
+
+`superoptimize` was developed with assistance from OpenAI Codex.

@@ -1,0 +1,80 @@
+// How does the A32 scale_ct probe shift a 64-bit product by seven?
+// Read the A1 encodings from Arm DDI 0406 in little-endian order.
+struct Probe {
+    code: [u8; 56],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // PUSH {r11, lr}, MOV r11, sp, UXTB r1, r1, and SMULL.
+        0: u8, 72: u8, 45: u8, 233: u8,
+        13: u8, 176: u8, 160: u8, 225: u8,
+        7: uint<4>, factor: uint<4>, unsigned_factor: uint<4>, 0: uint<4>, 239: u8, 230: u8,
+        9: uint<4>, factor_in: uint<4>, low: uint<4>, x: uint<4>,
+        12: uint<4>, high: uint<4>, 224: u8,
+
+        // SBFX extracts bit six of the high word. LSR removes
+        // seven fractional bits. EOR with ASR #7 forms the mask.
+        5: uint<4>, extract: uint<4>, sign: uint<4>, 3: uint<4>, 160: u8, 231: u8,
+        10: uint<4>, low_in: uint<4>, lower: uint<4>, 3: uint<4>, 160: u8, 225: u8,
+        12: uint<4>, upper: uint<4>, mask: uint<4>, 3: uint<4>,
+        2: uint<4>, sign_in: uint<4>, 224: u8,
+
+        // ORR inserts the seven new bits at position 25. LSL
+        // places the same bits in a separate register. EOR
+        // with ASR #31 combines the shifted sign and value.
+        8: uint<4>, upper_in: uint<4>, scaled: uint<4>, 12: uint<4>,
+        8: uint<4>, lower_in: uint<4>, 225: u8,
+        8: uint<4>, high_in: uint<4>, left: uint<4>, 12: uint<4>, 160: u8, 225: u8,
+        12: uint<4>, shifted: uint<4>, delta: uint<4>, 15: uint<4>,
+        2: uint<4>, value: uint<4>, 224: u8,
+
+        // EOR with 2 rotated right by two flips bit 31. AND
+        // selects the correction and EOR applies it before POP.
+        2: u8, adjust: uint<4>, 1: uint<4>, 2: uint<4>, delta_in: uint<4>, 226: u8,
+        0: uint<4>, bits_to_flip: uint<4>, correction: uint<4>, 0: uint<4>,
+        0: uint<4>, mask_in: uint<4>, 224: u8,
+        0: uint<4>, original: uint<4>, result: uint<4>, 0: uint<4>,
+        2: uint<4>, correction_in: uint<4>, 224: u8,
+        0: u8, 136: u8, 189: u8, 232: u8,
+    ] = p.code;
+
+    // The product replaces both arguments. The high word must
+    // survive until both shifted pieces have been read.
+    require x == 0;
+    require factor == 1;
+    require unsigned_factor == factor;
+    require factor_in == unsigned_factor;
+    require low == x;
+    require high == factor;
+    require extract == high;
+    require sign == 2;
+    require low_in == low;
+    require lower == low;
+    require upper == high;
+    require sign_in == sign;
+    require mask == sign;
+    require upper_in == high;
+    require lower_in == lower;
+    require scaled == low;
+
+    // Reuse the high register for the bits to flip. Only the
+    // mask can enable those flips in the returned low word.
+    require high_in == high;
+    require left == high;
+    require shifted == left;
+    require value == scaled;
+    require delta == high;
+    require delta_in == delta;
+    require adjust == delta;
+    require mask_in == mask;
+    require bits_to_flip == adjust;
+    require correction == adjust;
+    require original == scaled;
+    require correction_in == correction;
+    require result == x;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

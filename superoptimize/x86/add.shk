@@ -1,0 +1,51 @@
+// Does add_ct return the clipped sum of two i686 stack arguments?
+// For MAX + 1, EAX wraps to MIN. CMOVO must replace it with MAX
+// from EDX. A change from 0F 40 to 0F 41 reverses that decision.
+struct Probe {
+    code: [u8; 26],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // MOV from ESP + disp8. The SIB byte 0x24 selects ESP
+        // with no index. Capture each load's destination and offset.
+        139: u8, 1: uint<2>, left: uint<3>, 4: uint<3>, 36: u8, first: u8,
+        139: u8, 1: uint<2>, right: uint<3>, 4: uint<3>, 36: u8, second: u8,
+
+        // LEA puts the sum in EDX. Its SIB scale field 0 means
+        // multiply the index by one. SAR then ADD form the limit.
+        141: u8, 0: uint<2>, sum: uint<3>, 4: uint<3>,
+        0: uint<2>, index: uint<3>, base: uint<3>,
+        193: u8, 3: uint<2>, 7: uint<3>, sign: uint<3>, amount: u8,
+        129: u8, 3: uint<2>, 0: uint<3>, endpoint: uint<3>,
+        0: u8, 0: u8, 0: u8, 128: u8,
+
+        // ADD EAX, ECX sets OF. CMOVO EAX, EDX consumes it.
+        1: u8, 3: uint<2>, rhs: uint<3>, dst: uint<3>,
+        15: u8, 64: u8, 3: uint<2>, result: uint<3>, limit: uint<3>,
+        195: u8,
+    ] = p.code;
+
+    // The first two argument slots follow the return address.
+    // Both additions must use the same registers in the same order.
+    require first == 4;
+    require second == 8;
+    require left == 0;
+    require right == 1;
+    require base == left;
+    require index == right;
+    require dst == left;
+    require rhs == right;
+
+    // Keep EDX (2) separate from EAX (0) until the conditional move.
+    require sum == 2;
+    require sign == sum;
+    require amount == 31;
+    require endpoint == sign;
+    require limit == endpoint;
+    require result == dst;
+}
+
+entry add {
+    p.code = bytes:0;
+}

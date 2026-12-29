@@ -1,0 +1,41 @@
+// Does the saturating add select a signed limit precisely when ADDS sets V?
+// See Arm DDI 0602, A64 ADDS, SBFM, EOR (immediate), CSEL, and RET.
+// Read each word little-endian and each byte most significant bit first.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // ADDS W8, W0, W1 records signed overflow in V.
+        0: uint<3>, sum: uint<5>, 0: u8, 0: uint<3>, rhs: uint<5>, 43: u8,
+
+        // ASR W9, W8, #31 is SBFM with imms = 31.
+        0: uint<3>, sign: uint<5>, 31: uint<6>, 1: uint<2>,
+        0: uint<3>, shift: uint<5>, 19: u8,
+
+        // EOR W9, W9, #0x80000000 rotates a one-bit mask right once.
+        1: uint<3>, limit: uint<5>, 1: u8, 1: u8, 82: u8,
+
+        // CSEL W0, W9, W8, VS selects the limit or the wrapped sum.
+        32: u8, condition: uint<4>, 1: uint<4>, 4: uint<3>, fallback: uint<5>, 26: u8,
+
+        // RET X30.
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    // The first operand is W0. Preserve W8 for the no-overflow case.
+    require rhs == 1;
+    require sum == 8;
+    require fallback == sum;
+    require sign == 9;
+    require limit == sign;
+    require shift == 31;
+
+    // VS is 6. Changing its low bit to VC reverses the choice.
+    require condition == 6;
+}
+
+entry add {
+    p.code = bytes:0;
+}

@@ -57,33 +57,60 @@ A missing candidate or a wrong classification can change the answer.
 
 ## What do the measured instructions compute?
 
-[Images.lean](Images.lean) compiles each Shikaku pattern and runs it
-on a complete function, including its return. [Probe.sound](Probe.lean)
-requires both a positive VM decision and equality with the exact bytes
-of a value theorem. The equality check keeps the theorem applicable
-even if the pattern accepts a different register assignment.
+The A32 addition and AArch64 negation functions both occupy 16 bytes.
+Give the [addition pattern](../../superoptimize/arm/add.shk) the A32 bytes
+and it accepts. Pair those same bytes with the AArch64 negation proof
+and the check must fail. Give it the AArch64 bytes instead and the
+proof applies, but the pattern rejects them. [Images.lean](Images.lean)
+checks both mistakes.
 
-| Probe | Pattern | Value theorem | Observation |
-| --- | --- | --- | --- |
-| `negate_ct`, 12 to 20 bytes | [Eleven encodings and proofs](../../superoptimize/#what-does-saturating-negation-look-like) | [Shared specification](Abs.lean) | Return the opposite, clipping the minimum input to the maximum output. |
-| Thumbv7-M `add_ct`, 30 bytes | [Mix](../../superoptimize/thumbv7m/mix.shk) | [`mix_correct`](thumbv7m/Mix.lean) | Propagate carry into the high word and clip the sum into r0. |
-| pi32v2 `gain_ct`, 26 bytes | [Gain](../../superoptimize/pi32v2/gain.shk) | [`gain_image`](pi32v2/Arithmetic.lean) | Multiply by the low byte of r1, divide by 128, round down, and saturate into r0. |
-| pi32v2 `add_ct`, 22 bytes | [Mix](../../superoptimize/pi32v2/mix.shk) | [`mix_image`](pi32v2/Arithmetic.lean) | r0 holds the saturated sum of the two counts. |
+[Source.lean](Source.lean) connects the two checks. First,
+`CompiledPattern.agrees` applies the [byte compiler theorem](../Shikaku/ByteCorrect.lean)
+to the named pattern and its independently validated bytecode. Each
+probe supplies one byte string, no scalar facts, and the exact budgets
+the validator computed. For **every** byte string, the Lean VM gives
+the same outcome as the checked source entry, including length errors,
+recognition failures, and denials.
 
-The value theorems quantify over all initial register files and, for
-i686, the contents of the argument slot at ESP + 4. They assume
-straight-line execution, valid stack and return accesses, and the
-modeled instruction meanings. The pi32v2 model delegates scalar shift
-decoding to `pi32v2-lean`. It models the other encodings locally, including
-the adjacent multiply and wide shift as one operation. The proofs
-cover the returned word. They leave instruction fetch, final flags
-(including the sticky Q flag of QSUB), the full calling convention,
-and timing open. The shift rewrite below has a stronger contract
-because a later instruction can read carry.
+Next, `Probe.certified_iff` combines that agreement with
+[the value proof](Probe.lean). It proves that the executable check
+succeeds exactly when the source entry accepts, the bytes equal the
+reviewed function, and the modeled result is correct for every input.
+`Probe.certify` uses this equivalence to decide the claim by running
+the VM and comparing the bytes. Lean erases the proof. The test driver
+also evaluates the source independently on each positive example.
+
+This argument starts at the checked entry. It assumes the parser and
+type checker captured the intended policy. It covers the Lean VM.
+The separate Rust VM tests below check agreement on concrete examples.
+
+Each [profile](Images.lean) supplies all three probes. In each case
+the observation is the signed `i32` that the caller receives.
+
+| Function | Required result | Shikaku patterns and Lean proofs |
+| --- | --- | --- |
+| `negate_ct(x)` | Clip the opposite of x to the signed word range. | [Negation](../../superoptimize/#what-does-saturating-negation-look-like) |
+| `add_ct(x, y)` | Clip the exact sum of the two signed integers. | [Saturating addition](../../superoptimize/#how-do-the-targets-add-and-scale) |
+| `scale_ct(x, factor)` | Multiply `x` by the unsigned byte `factor`, divide by 128, round down, then clip. | [Fixed-point scaling](../../superoptimize/#how-do-the-targets-add-and-scale) |
+
+The input model matters. On [i686](x86/Scale.lean) the two arguments
+occupy stack slots at ESP + 4 and ESP + 8. On [RISC-V](riscv/Scale.lean)
+the caller sign-extends `x` and zero-extends `factor`. The
+RV64 scaling proof observes the low word of a0. Its upper bits need not
+sign-extend that result. The [pi32v2 model](pi32v2/Arithmetic.lean)
+delegates scalar shift decoding to `pi32v2-lean` and models the
+adjacent multiply and wide shift as one operation.
+
+The theorems assume normal execution, valid stack and return accesses,
+and the modeled instruction meanings. They leave instruction fetch,
+final flags, the full calling convention, and timing open. A flag can
+still matter internally. On [Thumb-1](thumbv6m/Scale.lean), ADCS needs
+the carry from ADDS. The [shift rewrite](#what-must-the-replacement-preserve)
+below also preserves the carry a later instruction can read.
 
 Run the following commands from this directory. The first check tries
 every single-bit change to each body, as well as a truncation and an
-extra byte. Use `--targets` to print the target and pattern pairs.
+extra byte. Use `--targets` to list the triples and their negation probes.
 The remaining commands check a fresh AArch64 build with Rust 1.101.0,
 the `aarch64-unknown-none` target, and GNU `nm`. Linking with one entry
 point discards unrelated functions. Extract just the text section to
@@ -104,11 +131,17 @@ symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
 lake env lean --run Images.lean aarch64/negate .lake/negate.bin
 ```
 
-CI rebuilds negation on the ten standard targets. It compares the
-size winner with the secret and public constant-time builds. On
-Thumbv7-M it also checks addition with two secrets and with each
-operand public in turn. CI checks three recorded pi32v2 functions.
-To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
+CI rebuilds all three operations on the ten standard targets. It
+compares negation across the ordinary, public, and secret builds.
+For addition it compares both builds with one public input to the
+build with two secret inputs. A public sum can take a different path,
+as on Thumbv7-M. For scaling all four disclosure policies currently
+produce the same code.
+
+With the three isolated functions in one directory, use
+`lake env lean --run Images.lean --target TRIPLE DIRECTORY`. The checker
+expects `negate_ct.bin`, `add_ct.bin`, and `scale_ct.bin`. CI exercises the
+recorded pi32v2 functions too. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
 Set `RUSTC` to its Rust compiler and put its `ld.lld` on `PATH`.
 
 ```sh
@@ -117,14 +150,12 @@ cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.t
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
   --emit=obj="$PWD/.lake/pi.o"
 negate=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]negate_ct')
-mix=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
-gain=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]gain_ct')
-ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate.bin
-ld.lld --gc-sections -e "$mix" --oformat=binary .lake/pi.o -o .lake/mix.bin
-ld.lld --gc-sections -e "$gain" --oformat=binary .lake/pi.o -o .lake/gain.bin
-lake env lean --run Images.lean pi32v2/negate .lake/negate.bin
-lake env lean --run Images.lean pi32v2/mix .lake/mix.bin
-lake env lean --run Images.lean pi32v2/gain .lake/gain.bin
+add=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
+scale=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]scale_ct')
+ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate_ct.bin
+ld.lld --gc-sections -e "$add" --oformat=binary .lake/pi.o -o .lake/add_ct.bin
+ld.lld --gc-sections -e "$scale" --oformat=binary .lake/pi.o -o .lake/scale_ct.bin
+lake env lean --run Images.lean --target pi32v2-unknown-none .lake
 ```
 
 When a compiler changes an encoding, disassemble the new body before

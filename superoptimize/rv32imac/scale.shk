@@ -1,0 +1,57 @@
+// Does the RV32IMAC scaling code carry the correct seven bits across halves?
+// The byte factor in a1 is zero-extended. MULH can therefore treat both
+// operands as signed when obtaining the upper half of the product.
+struct Probe {
+    code: [u8; 38],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // MUL a2, a1, a0 and MULH a0, a1, a0 read the same input.
+        51: u8, 134: u8, x_lo: uint<4>, 5: uint<4>, 2: u8,
+        51: u8, 149: u8, x_hi: uint<4>, 5: uint<4>, 2: u8,
+
+        // SLLI a1, a0, 25 aligns the top seven bits of the new
+        // low word. C.SRLI and C.OR supply its lower 25 bits.
+        147: u8, 21: u8, align: uint<4>, 5: uint<4>, 1: u8,
+        0: uint<1>, lo_shift: uint<5>, 1: uint<2>, 130: u8,
+        2: uint<3>, carry: uint<3>, 1: uint<2>, 142: u8,
+
+        // C.SRAI scales the upper word and broadcasts the new sign.
+        // XOR compares this sign with the new low word in a2.
+        0: uint<1>, hi_shift: uint<5>, 1: uint<2>, 133: u8,
+        1: uint<1>, sign_shift: uint<5>, 1: uint<2>, 133: u8,
+        179: u8, 198: u8, low: uint<4>, 5: uint<4>, 0: u8,
+
+        // LUI loads MIN in a4. C.XOR compares the upper word with
+        // the sign and completes the correction in a3. C.AND and
+        // C.XOR apply it to the low word before C.JR ra.
+        55: u8, 7: u8, 0: u8, 128: u8,
+        1: uint<3>, sign: uint<3>, 1: uint<2>, 141: u8,
+        5: uint<3>, endpoint: uint<3>, 1: uint<2>, 142: u8,
+        3: uint<3>, delta: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, original: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x_lo == 10;
+    require x_hi == x_lo;
+    require lo_shift == 7;
+    require hi_shift == lo_shift;
+    // Bit 24 supplies 16. A low nibble of 8 would overlap bit 24.
+    require align == 9;
+    require sign_shift == 31;
+
+    // Full instructions name a2 as x12. Compressed operand indices
+    // count from x8, so the final C.XOR must read index 4.
+    require low == 12;
+    require original == 4;
+    require carry == 3;
+    require sign == carry;
+    require endpoint == 6;
+    require delta == 5;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

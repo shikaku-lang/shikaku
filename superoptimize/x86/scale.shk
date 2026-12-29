@@ -1,0 +1,61 @@
+// How does i686 divide the signed product by 128?
+// A negative product makes sign fill important. In particular,
+// scaling -1 by 64/128 must give -1 after rounding down.
+struct Probe {
+    code: [u8; 36],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // MOVZX loads one unsigned byte into EAX. IMUL /5 takes
+        // the signed integer x from the other stack slot and writes
+        // the 64-bit product into EDX:EAX.
+        15: u8, 182: u8, 68: u8, 36: u8, factor_offset: u8,
+        247: u8, 1: uint<2>, 5: uint<3>, 4: uint<3>, 36: u8, x_offset: u8,
+
+        // SHRD draws bits from EDX into EAX. SAR shifts EDX
+        // separately, copying the sign into the high positions.
+        15: u8, 172: u8, 3: uint<2>, high: uint<3>, low: uint<3>, shift: u8,
+        193: u8, 3: uint<2>, 7: uint<3>, upper: uint<3>, again: u8,
+
+        // Copy the low word to ECX and broadcast its sign.
+        // XOR with EDX gives a mask for values needing clipping.
+        137: u8, 3: uint<2>, source: uint<3>, copy: uint<3>,
+        193: u8, 3: uint<2>, 7: uint<3>, sign: uint<3>, amount: u8,
+        49: u8, 3: uint<2>, comparison: uint<3>, mask: uint<3>,
+
+        // XOR ECX, EAX and ADD ECX, 0x80000000 form the correction.
+        // Mask with EDX and XOR into EAX before returning.
+        49: u8, 193: u8, 129: u8, 193: u8, 0: u8, 0: u8, 0: u8, 128: u8,
+        33: u8, 3: uint<2>, gate: uint<3>, delta: uint<3>,
+        49: u8, 3: uint<2>, correction: uint<3>, result: uint<3>,
+        195: u8,
+    ] = p.code;
+
+    // The return address precedes two consecutive argument slots.
+    // Changing only the SHRD count would tear the shifted pair.
+    require factor_offset == 8;
+    require x_offset == 4;
+    require high == 2;
+    require low == 0;
+    require upper == high;
+    require shift == 7;
+    require again == shift;
+
+    // Retain EAX (0) until the final XOR. ECX (1) carries the
+    // correction and EDX (2) holds the mask.
+    require source == low;
+    require copy == 1;
+    require sign == copy;
+    require amount == 31;
+    require comparison == sign;
+    require mask == upper;
+    require gate == mask;
+    require delta == sign;
+    require correction == delta;
+    require result == low;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

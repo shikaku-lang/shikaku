@@ -1,0 +1,29 @@
+// Is the A32 add_ct probe a single saturating add?
+struct Probe {
+    code: [u8; 16],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // PUSH {r11, lr} and MOV r11, sp.
+        0: u8, 72: u8, 45: u8, 233: u8,
+        13: u8, 176: u8, 160: u8, 225: u8,
+
+        // Arm DDI 0406, QADD A1. Read the four bytes from low
+        // to high addresses. Rm and Rn are in separate bytes.
+        5: uint<4>, left: uint<4>,
+        result: uint<4>, 0: uint<4>,
+        0: uint<4>, right: uint<4>, 225: u8,
+
+        // POP {r11, pc}.
+        0: u8, 136: u8, 189: u8, 232: u8,
+    ] = p.code;
+
+    require left == 0;
+    require right == 1;
+    require result == left;
+}
+
+entry add {
+    p.code = bytes:0;
+}

@@ -10,7 +10,7 @@ predicate negate(p: Probe) {
         // NEG a1, a0 expands to SUB x11, x0, x10. The high bit of
         // rs2 is zero. Its low four bits occupy the third byte's
         // high nibble.
-        179: u8, 5: u8, sample: uint<4>, 0: uint<4>, 64: u8,
+        179: u8, 5: u8, x: uint<4>, 0: uint<4>, 64: u8,
 
         // C.AND a0, a1 keeps the shared sign. Bits 4..2 select the
         // second register relative to x8, so a1 (x11) has index 3.
@@ -28,7 +28,7 @@ predicate negate(p: Probe) {
 
     // Index 2 would select the overwritten a0 instead of a1. A
     // shift by 30 would let bit 30 affect the mask as well.
-    require sample == 10;
+    require x == 10;
     require and_rhs == 3;
     require xor_rhs == and_rhs;
     require amount == 31;

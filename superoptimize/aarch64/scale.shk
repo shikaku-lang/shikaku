@@ -1,0 +1,60 @@
+// Does the scale probe clip the full signed quotient before narrowing?
+// See Arm DDI 0602, A64 logical immediates, SMADDL, SBFM, SUBS,
+// CSEL, MOVN, and RET. Each instruction is a little-endian word.
+struct Probe {
+    code: [u8; 40],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // AND X8, X1, #255 keeps imms + 1 low bits of the factor.
+        1: uint<3>, factor: uint<5>, imms: uint<6>, 0: uint<2>, 64: u8, 146: u8,
+
+        // MOV X9, #-2^31 is ORR X9, XZR with bits 63..31 set.
+        7: uint<3>, lower: uint<5>, 131: u8, 97: u8, 178: u8,
+
+        // SMULL X8, W8, W0 multiplies two signed words and adds XZR.
+        0: uint<3>, product: uint<5>, 125: u8, 1: uint<3>, x: uint<5>, 155: u8,
+
+        // ASR X8, X8, #7 rescales the full product by 1/128.
+        0: uint<3>, scaled: uint<5>, 253: u8, 1: uint<2>, shift: uint<6>, 147: u8,
+
+        // CMP X8, X9 then CSEL X8, X8, X9, GT applies the lower limit.
+        31: u8, 1: u8, 0: uint<3>, first_cmp: uint<5>, 235: u8,
+        8: u8, first_cc: uint<4>, 1: uint<4>, 4: uint<3>, first_alt: uint<5>, 154: u8,
+
+        // MOV W9, #2^31-1 uses MOVN and clears the upper half of X9.
+        0: uint<3>, upper: uint<5>, 0: u8, 176: u8, 18: u8,
+
+        // CMP X8, X9 then CSEL X0, X8, X9, LT applies the upper limit.
+        31: u8, 1: u8, 0: uint<3>, second_cmp: uint<5>, 235: u8,
+        0: u8, second_cc: uint<4>, 1: uint<4>, 4: uint<3>, second_alt: uint<5>, 154: u8,
+
+        // RET X30.
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    // X1 contributes exactly one unsigned byte. Shifting by six
+    // instead of seven would halve the divisor before rounding.
+    require factor == 8;
+    require imms == 7;
+    require x == 0;
+    require product == factor;
+    require scaled == product;
+    require shift == 7;
+
+    // Each comparison and its fallback must use the same signed
+    // bound in X9, first with GT (12) and then with LT (11).
+    require lower == 9;
+    require first_cmp == lower;
+    require first_alt == lower;
+    require first_cc == 12;
+    require upper == 9;
+    require second_cmp == upper;
+    require second_alt == upper;
+    require second_cc == 11;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

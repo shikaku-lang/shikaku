@@ -1,0 +1,50 @@
+// Can RV64GC multiply once and still clip at the signed 32-bit limits?
+// The quotient may need bit 32 even though the result fits in a word.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // MUL a0, a1, a0 forms the product. C.SRAI divides by 128
+        // with rounding toward negative infinity. LUI loads MIN in a1.
+        51: u8, 133: u8, x: uint<4>, 5: uint<4>, 2: u8,
+        0: uint<1>, shift: uint<5>, 1: uint<2>, 133: u8,
+        183: u8, 5: u8, 0: u8, 128: u8,
+
+        // SRLI gives a2 the upper half of the quotient. SRAIW
+        // broadcasts the sign of the low word to a3.
+        19: u8, 86: u8, shift_low: uint<4>, 5: uint<4>,
+        0: uint<6>, shift_high: uint<2>,
+        155: u8, 86: u8, sign_shift: uint<4>, 5: uint<4>, 65: u8,
+
+        // C.XOR in a1 forms the difference from the clipping limit
+        // in two steps. C.XOR in a2 compares the upper half with
+        // the expected sign. C.AND and C.XOR apply the correction.
+        5: uint<3>, value: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, expected: uint<3>, 1: uint<2>, 142: u8,
+        5: uint<3>, sign: uint<3>, 1: uint<2>, 141: u8,
+        7: uint<3>, mask: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, delta: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x == 10;
+    require shift == 7;
+    // SRLI uses six shift bits, here 2 * 16 + 0. SRAIW takes
+    // only five, here 16 + 15. SRLI by 33 would lose bit 32.
+    require shift_low == 0;
+    require shift_high == 2;
+    require sign_shift == 15;
+
+    // Compressed indices 2 through 5 select a0 through a3.
+    require value == 2;
+    require expected == 5;
+    require sign == expected;
+    require mask == 4;
+    require delta == 3;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

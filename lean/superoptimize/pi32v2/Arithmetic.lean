@@ -7,7 +7,7 @@ import Pi32v2
 # What value do the straight-line pi32v2 probes return?
 
 For example, adding one to 0x7fffffff wraps to 0x80000000 in r2. The
-mix probe must still return 0x7fffffff in r0. Follow the disassembly
+add probe must still return 0x7fffffff in r0. Follow the disassembly
 one register write at a time, using the previous binding on the right
 of each assignment. Both arguments arrive in r0 and r1.
 
@@ -24,8 +24,8 @@ set_option autoImplicit false
 namespace Superoptimize.Schedule
 open Saturation (Word clamp)
 
-/-- The 22-byte mix probe (`add_ct`) adds two signed counts. -/
-def mix (r0 r1 : Word) : Word :=
+/-- The 22-byte add probe (`add_ct`) adds two signed integers. -/
+def add (r0 r1 : Word) : Word :=
   -- Keep the wrapped sum in r2. The top bit of r0 after AND says
   -- whether the sign of the sum differs from both input signs.
   let r2 := r1 + r0
@@ -46,19 +46,19 @@ def mix (r0 r1 : Word) : Word :=
   r0
 
 /-- The returned word clips the exact integer sum at the signed limits. -/
-theorem mix_correct (x y : Word) :
-    (mix x y).toInt = clamp (x.toInt + y.toInt) := by
+theorem add_correct (x y : Word) :
+    (add x y).toInt = clamp (x.toInt + y.toInt) := by
   -- The two-address instructions reuse the left operand as the
   -- destination. Commute the operands to expose addMask and xor.
-  unfold mix
+  unfold add
   dsimp only
   rw [BitVec.add_comm y x, BitVec.xor_comm x (x + y), BitVec.xor_comm y (x + y),
     BitVec.xor_comm ((x + y).sshiftRight 31), BitVec.xor_comm _ (x + y)]
   exact Saturation.add_xor x y
 
-/-- The 26-byte gain probe (`gain_ct`) takes the unsigned low byte
+/-- The 26-byte scale probe (`scale_ct`) takes the unsigned low byte
 of r1 in units of 1/128. The other 24 incoming bits are arbitrary. -/
-def gain (r0 r1 : Word) : Word :=
+def scale (r0 r1 : Word) : Word :=
   -- The first instruction clears the upper bits before the signed
   -- multiply. Shift the entire product in r1_r0 to round down even
   -- for negative fractions. The last two bindings read the two
@@ -82,38 +82,38 @@ def gain (r0 r1 : Word) : Word :=
 
 /-- An unsigned byte fits in a nonnegative signed 32-bit word,
 so sign extension for the multiply preserves its unsigned value. -/
-private theorem level_unsigned (level : BitVec 8) :
-    (level.setWidth 32).signExtend 64 = BitVec.ofInt 64 level.toNat := by
-  have fits := BitVec.toNat_setWidth_of_le (b := level) (by decide : 8 ≤ 32)
-  have small : 2 * (level.setWidth 32).toNat < 2^32 := by
-    have := level.isLt
+private theorem factor_unsigned (factor : BitVec 8) :
+    (factor.setWidth 32).signExtend 64 = BitVec.ofInt 64 factor.toNat := by
+  have fits := BitVec.toNat_setWidth_of_le (b := factor) (by decide : 8 ≤ 32)
+  have small : 2 * (factor.setWidth 32).toNat < 2^32 := by
+    have := factor.isLt
     omega
   rw [BitVec.signExtend, BitVec.toInt_eq_toNat_of_lt small, fits]
 
 /-- Divide the exact product by 128, rounding down, then saturate. -/
-theorem gain_correct (x y : Word) :
-    (gain x y).toInt = clamp (x.toInt * (y.setWidth 8).toNat / 128) := by
+theorem scale_correct (x y : Word) :
+    (scale x y).toInt = clamp (x.toInt * (y.setWidth 8).toNat / 128) := by
   -- Align the signed product with the widened product in the proof
-  -- of gain_xor. The high half of q then supplies the overflow test.
-  unfold gain
+  -- of scale_xor. The high half of q then supplies the overflow test.
+  unfold scale
   dsimp only
-  rw [level_unsigned, BitVec.mul_comm, ← Saturation.gain]
-  let q := Saturation.gain x (y.setWidth 8)
+  rw [factor_unsigned, BitVec.mul_comm, ← Saturation.scale]
+  let q := Saturation.scale x (y.setWidth 8)
   let sign := (q.setWidth 32).sshiftRight 31
 
   -- The probe XORs the high word into the sign mask and ANDs the
   -- mask into the correction. Both operand orders are interchangeable.
   rw [BitVec.xor_comm sign ((q.sshiftRight 32).setWidth 32),
       BitVec.xor_comm sign (q.setWidth 32), BitVec.and_comm]
-  exact Saturation.gain_xor x (y.setWidth 8)
+  exact Saturation.scale_xor x (y.setWidth 8)
 
 /-- Exact bodies of the isolated probes in memory order. The independent
-Shikaku patterns [mix](../../../superoptimize/pi32v2/mix.shk) and [gain](../../../superoptimize/pi32v2/gain.shk) read these bytes. -/
-def mixCode : List UInt8 :=
+Shikaku patterns [add](../../../superoptimize/pi32v2/add.shk) and [scale](../../../superoptimize/pi32v2/scale.shk) read these bytes. -/
+def addCode : List UInt8 :=
   [0x12, 0x1c, 0x28, 0x19, 0x29, 0x19, 0x90, 0x19, 0xa9, 0xbf, 0x29, 0x19,
    0x39, 0x3f, 0x88, 0xbf, 0x90, 0x19, 0x28, 0x19, 0x80, 0x00]
 
-def gainCode : List UInt8 :=
+def scaleCode : List UInt8 :=
   [0x11, 0x17, 0xf8, 0xe1, 0x10, 0x10, 0xd0, 0xe1, 0x07, 0x0c, 0x8a, 0xbf,
    0x90, 0xe1, 0x21, 0x31, 0x0a, 0x19, 0x3a, 0x3f, 0xb2, 0x19, 0x28, 0x19,
    0x80, 0x00]
@@ -157,15 +157,15 @@ def result : List UInt8 → Regs → Option Int
 
 /-- Reducing the decoder on these bytes recovers exactly the register
 schedule above, independently of all incoming scratch registers. -/
-theorem mix_image (r : Regs) :
-    result mixCode r = some (clamp ((r 0).toInt + (r 1).toInt)) := by
-  change some (mix (r 0) (r 1)).toInt = _
-  exact congrArg some (mix_correct _ _)
+theorem add_image (r : Regs) :
+    result addCode r = some (clamp ((r 0).toInt + (r 1).toInt)) := by
+  change some (add (r 0) (r 1)).toInt = _
+  exact congrArg some (add_correct _ _)
 
-theorem gain_image (r : Regs) :
-    result gainCode r = some (clamp ((r 0).toInt * ((r 1).setWidth 8).toNat / 128)) := by
-  change some (gain (r 0) (r 1)).toInt = _
-  exact congrArg some (gain_correct _ _)
+theorem scale_image (r : Regs) :
+    result scaleCode r = some (clamp ((r 0).toInt * ((r 1).setWidth 8).toNat / 128)) := by
+  change some (scale (r 0) (r 1)).toInt = _
+  exact congrArg some (scale_correct _ _)
 
 /-- The [negation probe](../../../superoptimize/pi32v2/negate.shk)
 leaves the wrapping opposite in r1 while it builds the mask in r0.
@@ -188,20 +188,20 @@ def negateProbe : Probe where
   expected := fun r => Neg.specification (r 0)
   correct := negate_image
 
-def mixProbe : Probe where
-  name := "pi32v2/mix"
-  code := mixCode
+def addProbe : Probe where
+  name := "pi32v2/add"
+  code := addCode
   Regs := Regs
   result := result
   expected := fun r => clamp ((r 0).toInt + (r 1).toInt)
-  correct := mix_image
+  correct := add_image
 
-def gainProbe : Probe where
-  name := "pi32v2/gain"
-  code := gainCode
+def scaleProbe : Probe where
+  name := "pi32v2/scale"
+  code := scaleCode
   Regs := Regs
   result := result
   expected := fun r => clamp ((r 0).toInt * ((r 1).setWidth 8).toNat / 128)
-  correct := gain_image
+  correct := scale_image
 
 end Superoptimize.Schedule

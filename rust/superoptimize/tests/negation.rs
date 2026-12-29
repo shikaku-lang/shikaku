@@ -1,10 +1,10 @@
-//! Can a full-scale negative sample change polarity without wrapping?
+//! What is the saturating opposite of the smallest signed integer?
 //! Widen before negating so the oracle represents the exact opposite.
 use superoptimize::superoptimize;
 
 #[superoptimize(size)]
-const fn invert(sample: i32) -> i32 {
-    sample.saturating_neg()
+const fn negate(x: i32) -> i32 {
+    x.saturating_neg()
 }
 
 #[superoptimize(speed)]
@@ -14,9 +14,9 @@ fn fast(n: i32) -> i32 {
 
 #[test]
 fn only_the_negative_endpoint_needs_saturation() {
-    const FULL_SCALE: i32 = invert(i32::MIN);
-    assert_eq!(FULL_SCALE, i32::MAX);
-    let functions: [fn(i32) -> i32; 2] = [invert, fast];
+    const NEGATED_MIN: i32 = negate(i32::MIN);
+    assert_eq!(NEGATED_MIN, i32::MAX);
+    let functions: [fn(i32) -> i32; 2] = [negate, fast];
 
     // Check both sides of zero and both ends of the signed range.
     // A mask using only the result's sign would corrupt positive inputs.

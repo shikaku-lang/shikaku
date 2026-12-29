@@ -1,0 +1,93 @@
+// How does the Thumb-1 scale_ct probe avoid a wide multiply?
+// Arm DDI 0419 encodes each instruction here in one halfword.
+struct Probe {
+    code: [u8; 52],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // PUSH saves r4 for scratch space. ADD sets r7 to sp + 8.
+        208: u8, 181: u8, 2: u8, 175: u8,
+
+        // UXTB isolates the factor byte in r1. ASR #8 and MULS compute
+        // the signed high product h from the top 24 bits of x.
+        3: uint<2>, factor: uint<3>, 1: uint<3>, 178: u8,
+        0: uint<2>, x: uint<3>, upper: uint<3>, 18: u8,
+        1: uint<2>, factor_h: uint<3>, high: uint<3>, 67: u8,
+
+        // LSR #31 extracts bit 31. ASR #31 copies it to all
+        // positions. LSL r4, r4, #1 and ADDS form the upper word of 2h.
+        // The third operand of ADDS is fixed to r3.
+        3: uint<2>, high_in: uint<3>, bit: uint<3>, 15: u8,
+        3: uint<2>, for_sign: uint<3>, sign: uint<3>, 23: u8,
+        100: u8, 0: u8,
+        3: uint<2>, doubled_in: uint<3>, upper_sum: uint<3>, 24: u8,
+
+        // UXTB r0, r0 and MULS form the low product l. LSR #7
+        // divides l by 128 and LSL r2, r2, #1 doubles h.
+        192: u8, 178: u8,
+        1: uint<2>, factor_l: uint<3>, low: uint<3>, 67: u8,
+        3: uint<2>, low_in: uint<3>, fraction: uint<3>, 9: u8,
+        82: u8, 0: u8,
+
+        // MOVS clears r0. ADDS adds r1 to the low word, and
+        // ADCS consumes its carry in the high word.
+        0: u8, 32: u8,
+        1: uint<2>, lower_in: uint<3>, scaled: uint<3>, 24: u8,
+        1: uint<2>, upper_in: uint<3>, total_high: uint<3>, 65: u8,
+
+        // ASR, MOV r3, r2, and EOR preserve the sign of the scaled
+        // low word while forming its difference from that sign.
+        3: uint<2>, scaled_in: uint<3>, scaled_sign: uint<3>, 23: u8,
+        19: u8, 70: u8,
+        1: uint<2>, value: uint<3>, delta: uint<3>, 64: u8,
+
+        // MOVS and LSL put bit 31 in r4. EOR flips that bit of the difference.
+        // EOR compares the low sign with the high word, giving
+        // the mask used by AND and EOR before POP.
+        1: u8, 36: u8, 228: u8, 7: u8,
+        1: uint<2>, delta_in: uint<3>, adjust: uint<3>, 64: u8,
+        1: uint<2>, expected: uint<3>, mask: uint<3>, 64: u8,
+        0: uint<2>, adjust_in: uint<3>, correction: uint<3>, 64: u8,
+        1: uint<2>, original: uint<3>, result: uint<3>, 64: u8,
+        208: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require factor == 1;
+    require upper == 2;
+    require factor_h == factor;
+    require high == upper;
+    require high_in == high;
+    require bit == 3;
+    require for_sign == high;
+    require sign == 4;
+    require doubled_in == sign;
+    require upper_sum == bit;
+
+    require factor_l == factor;
+    require low == x;
+    require low_in == low;
+    require fraction == 1;
+    require lower_in == high;
+    require scaled == fraction;
+    require upper_in == upper_sum;
+    require total_high == x;
+
+    require scaled_in == scaled;
+    require scaled_sign == upper;
+    require value == scaled;
+    require delta == upper_sum;
+    require delta_in == delta;
+    require adjust == sign;
+    require expected == scaled_sign;
+    require mask == total_high;
+    require adjust_in == adjust;
+    require correction == mask;
+    require original == scaled;
+    require result == correction;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

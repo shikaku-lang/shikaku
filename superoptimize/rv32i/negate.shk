@@ -1,4 +1,4 @@
-// Does RV32I negate the sample in a0 while saturating i32::MIN?
+// Does RV32I negate the integer in a0 while saturating i32::MIN?
 // Each instruction takes four bytes in little-endian memory order.
 // The host supplies the entire body of negate_ct, including its return.
 struct Probe {
@@ -10,7 +10,7 @@ predicate negate(p: Probe) {
         // NEG a1, a0 expands to SUB x11, x0, x10. The low bit of
         // the destination sits above the seven-bit opcode. The next
         // byte supplies its upper four bits, so x11 is 2 * 5 + 1.
-        179: u8, 5: u8, sample: uint<4>, 0: uint<4>, 64: u8,
+        179: u8, 5: u8, x: uint<4>, 0: uint<4>, 64: u8,
 
         // AND x10, x10, x11 keeps the sign bit only at MIN. Bits
         // 24..20 name the second source. Bit 24 is fixed at zero.
@@ -29,7 +29,7 @@ predicate negate(p: Probe) {
 
     // Both operations must read the same wrapping opposite. Shifting
     // by 16 + 14 would also propagate bit 30 into the correction.
-    require sample == 10;
+    require x == 10;
     require and_rhs == 11;
     require xor_rhs == and_rhs;
     require shift_lo == 15;

@@ -1,0 +1,51 @@
+// Does the RV32I sum detect overflow in both directions?
+// Read little-endian instructions. For register operands below x16,
+// the low four bits of rs2 are the high nibble of byte 2.
+struct Probe {
+    code: [u8; 48],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // ADD a2, a1, a0, then XOR the sum with each input.
+        51: u8, 134: u8, x: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 69: u8, compare_x: uint<4>, 6: uint<4>, 0: u8,
+        179: u8, 69: u8, compare_y: uint<4>, 6: uint<4>, 0: u8,
+
+        // LUI puts MIN in a3. AND in a0 keeps only the bits that
+        // differ from both inputs. SRAI broadcasts the sign of a2.
+        183: u8, 6: u8, 0: u8, 128: u8,
+        51: u8, 117: u8, other: uint<4>, 5: uint<4>, 0: u8,
+        147: u8, 85: u8, sign_shift: uint<4>, 6: uint<4>, 65: u8,
+
+        // XOR a3 with a2, then XOR the result with the sign in a1.
+        // SRAI expands the shared sign difference to a full mask.
+        179: u8, 70: u8, endpoint: uint<4>, 6: uint<4>, 0: u8,
+        179: u8, 197: u8, sign: uint<4>, 6: uint<4>, 0: u8,
+        19: u8, 85: u8, mask_shift: uint<4>, 5: uint<4>, 65: u8,
+
+        // AND keeps the correction only on overflow. XOR a0 with
+        // the wrapped sum, then JALR x0, 0(ra).
+        51: u8, 117: u8, delta: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 69: u8, sum: uint<4>, 5: uint<4>, 0: u8,
+        103: u8, 128: u8, 0: u8, 0: u8,
+    ] = p.code;
+
+    require x == 10;
+    require compare_x == x;
+    require compare_y == 11;
+    require other == compare_y;
+    require endpoint == 13;
+    require sign == compare_y;
+    require delta == sign;
+    require sum == 12;
+
+    // Bit 24 supplies 16 in each SRAI. Changing the low nibble
+    // from 15 to 14 would also test bit 30.
+    require sign_shift == 15;
+    require mask_shift == sign_shift;
+}
+
+entry add {
+    p.code = bytes:0;
+}

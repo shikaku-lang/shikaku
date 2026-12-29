@@ -35,14 +35,14 @@ pub fn add_size(x: i32, y: i32) -> i32 {
 
 /// The intermediate retains all 40 signed bits until rescaling.
 #[superoptimize(none)]
-pub fn gain_baseline(count: i32, level: u8) -> i32 {
-    let shifted = (i64::from(count) * i64::from(level)) >> 7;
+pub fn scale_baseline(x: i32, factor: u8) -> i32 {
+    let shifted = (i64::from(x) * i64::from(factor)) >> 7;
     i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
 }
 
 #[superoptimize(size)]
-pub fn gain_size(count: i32, level: u8) -> i32 {
-    let shifted = (i64::from(count) * i64::from(level)) >> 7;
+pub fn scale_size(x: i32, factor: u8) -> i32 {
+    let shifted = (i64::from(x) * i64::from(factor)) >> 7;
     i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
 }
 
@@ -105,22 +105,30 @@ pub mod traces {
         x.saturating_add(y)
     }
 
-    // RV32I has no multiply. Even the split product calls a helper
-    // whose trace we have not established.
-    #[cfg(not(all(target_arch = "riscv32", not(target_feature = "m"))))]
     #[superoptimize(size, constant_time)]
-    pub fn gain_ct(count: i32, level: u8) -> i32 {
-        let shifted = (i64::from(count) * i64::from(level)) >> 7;
+    pub fn scale_ct(x: i32, factor: u8) -> i32 {
+        let shifted = (i64::from(x) * i64::from(factor)) >> 7;
         i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
             .expect("clamped to i32")
     }
 
-    // The negative build on RV32I asks for the most permissive policy.
-    // Two public inputs still cannot make a helper's trace known.
-    #[cfg(all(probe_rejection, target_arch = "riscv32", not(target_feature = "m")))]
     #[superoptimize(size, constant_time)]
-    pub fn gain_public(#[public] count: i32, #[public] level: u8) -> i32 {
-        let shifted = (i64::from(count) * i64::from(level)) >> 7;
+    pub fn scale_x_public(#[public] x: i32, factor: u8) -> i32 {
+        let shifted = (i64::from(x) * i64::from(factor)) >> 7;
+        i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+            .expect("clamped to i32")
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn scale_factor_public(x: i32, #[public] factor: u8) -> i32 {
+        let shifted = (i64::from(x) * i64::from(factor)) >> 7;
+        i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+            .expect("clamped to i32")
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn scale_public(#[public] x: i32, #[public] factor: u8) -> i32 {
+        let shifted = (i64::from(x) * i64::from(factor)) >> 7;
         i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
             .expect("clamped to i32")
     }
@@ -188,9 +196,12 @@ pub mod traces {
                 assert_eq!(add_left_public(x, y), sum);
                 assert_eq!(add_public(x, y), sum);
             }
-            #[cfg(not(all(target_arch = "riscv32", not(target_feature = "m"))))]
-            for level in 0..=u8::MAX {
-                assert_eq!(gain_ct(x, level), gain_baseline(x, level));
+            for factor in 0..=u8::MAX {
+                let scaled = scale_baseline(x, factor);
+                assert_eq!(scale_ct(x, factor), scaled);
+                assert_eq!(scale_x_public(x, factor), scaled);
+                assert_eq!(scale_factor_public(x, factor), scaled);
+                assert_eq!(scale_public(x, factor), scaled);
             }
             #[cfg(not(any(
                 target_arch = "pi32v2",
@@ -217,7 +228,7 @@ pub fn add(x: i32) -> i32 {
     y.wrapping_add(y >> 31)
 }
 
-/// Invert polarity, saturating the one input whose opposite does not fit.
+/// Negate a signed integer, saturating only the most negative input.
 #[superoptimize(none)]
 pub fn negate_baseline(x: i32) -> i32 {
     x.saturating_neg()
@@ -278,8 +289,8 @@ fn boundary_inputs() {
         for y in INPUTS {
             assert_eq!(add_size(x, y), add_baseline(x, y));
         }
-        for level in 0..=u8::MAX {
-            assert_eq!(gain_size(x, level), gain_baseline(x, level));
+        for factor in 0..=u8::MAX {
+            assert_eq!(scale_size(x, factor), scale_baseline(x, factor));
         }
         assert_eq!(rescale(x), shift_pair(x));
         assert_eq!(sign_mask(x), x >> 31);
