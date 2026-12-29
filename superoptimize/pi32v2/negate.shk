@@ -1,0 +1,29 @@
+// Negate a signed word and clamp the one unrepresentable result.
+// The six halfwords include the four-byte subtract and the return.
+struct Negate {
+    code: [u8; 12],
+}
+
+predicate negate(p: Negate) {
+    let bits [
+        // Subtract from zero into r1. Keep the sign bit in r0
+        // only if both the input and its opposite are negative.
+        161: u8, 224: u8, 0: u8, 0: u8,  // r1 = 0 - r0
+        144: u8, 25: u8,                 // r0 &= r1
+
+        // Broadcast the surviving bit into the correction mask.
+        1: uint<1>, src: uint<3>, 1: uint<1>, dst: uint<3>,
+        5: uint<3>, count: uint<5>,      // r0 = r0 >>> 31
+        24: u8, 25: u8,                  // r0 ^= r1
+        128: u8, 0: u8,                  // rts
+    ] = p.code;
+
+    // Shifting r1 instead would complement every negative opposite.
+    require src == 0;
+    require dst == src;
+    require count == 31;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

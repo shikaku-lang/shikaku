@@ -1,0 +1,37 @@
+// Does thumbv7em-none-eabihf still use the DSP extension for negate_ct?
+// Saturating subtraction from zero can cap the opposite of i32::MIN
+// directly. Check the narrow MOVS and both halfwords of QSUB.
+struct Probe {
+    code: [u8; 12],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and MOV r7, sp save the return address.
+        128: u8, 181: u8, 111: u8, 70: u8,
+
+        // MOVS r1, #0. Bits 10..8 select the scratch register.
+        zero: u8, 4: uint<5>, scratch: uint<3>,
+
+        // QSUB r0, r1, r0. Arm DDI 0403, QSUB T1, encodes Rn in
+        // the first halfword and Rm and Rd in the second. Pin the
+        // high bit of each register to compare with the MOVS field.
+        16: uint<5>, input: uint<3>, 250: u8,
+        20: uint<5>, minuend: uint<3>, 30: uint<5>, result: uint<3>,
+
+        // POP {r7, pc} consumes the saved frame and returns.
+        128: u8, 189: u8,
+    ] = p.code;
+
+    // QSUB must consume the zero written by MOVS. Changing that
+    // immediate to 1 would give the wrong answer for an input of 0.
+    require zero == 0;
+    require scratch == 1;
+    require minuend == scratch;
+    require input == 0;
+    require result == input;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

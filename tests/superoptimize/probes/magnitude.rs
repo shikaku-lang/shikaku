@@ -49,14 +49,19 @@ pub fn gain_size(count: i32, level: u8) -> i32 {
 /// Exercise constant-time requests on the targets with modeled traces.
 /// Leave the portable probes available on other development hosts.
 #[cfg(any(
+    all(
+        target_arch = "x86",
+        target_os = "linux",
+        target_env = "gnu",
+        target_feature = "sse2"
+    ),
     target_arch = "x86_64",
     all(target_arch = "aarch64", target_endian = "little"),
     all(
         target_arch = "arm",
         target_os = "none",
         target_endian = "little",
-        target_abi = "eabi",
-        not(target_has_atomic = "32")
+        target_abi = "eabi"
     ),
     all(
         target_arch = "arm",
@@ -70,9 +75,13 @@ pub fn gain_size(count: i32, level: u8) -> i32 {
         target_arch = "riscv32",
         target_os = "none",
         target_endian = "little",
-        target_feature = "a",
-        target_feature = "m",
-        target_feature = "c",
+        any(
+            all(target_feature = "a", target_feature = "m", target_feature = "c"),
+            all(
+                target_abi = "",
+                not(any(target_feature = "a", target_feature = "m", target_feature = "c"))
+            )
+        ),
         not(any(target_feature = "d", target_feature = "f"))
     ),
     all(
@@ -96,8 +105,21 @@ pub mod traces {
         x.saturating_add(y)
     }
 
+    // RV32I has no multiply. Even the split product calls a helper
+    // whose trace we have not established.
+    #[cfg(not(all(target_arch = "riscv32", not(target_feature = "m"))))]
     #[superoptimize(size, constant_time)]
     pub fn gain_ct(count: i32, level: u8) -> i32 {
+        let shifted = (i64::from(count) * i64::from(level)) >> 7;
+        i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+            .expect("clamped to i32")
+    }
+
+    // The negative build on RV32I asks for the most permissive policy.
+    // Two public inputs still cannot make a helper's trace known.
+    #[cfg(all(probe_rejection, target_arch = "riscv32", not(target_feature = "m")))]
+    #[superoptimize(size, constant_time)]
+    pub fn gain_public(#[public] count: i32, #[public] level: u8) -> i32 {
         let shifted = (i64::from(count) * i64::from(level)) >> 7;
         i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
             .expect("clamped to i32")
@@ -107,6 +129,11 @@ pub mod traces {
     /// operand public must still rule that implementation out.
     #[superoptimize(size, constant_time)]
     pub fn add_mixed(x: i32, #[public] y: i32) -> i32 {
+        x.saturating_add(y)
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn add_left_public(#[public] x: i32, y: i32) -> i32 {
         x.saturating_add(y)
     }
 
@@ -121,12 +148,22 @@ pub mod traces {
         x.saturating_neg()
     }
 
-    /// Thumbv7E-M uses predication for magnitude, so only public inputs
-    /// are allowed. The pi32v2 magnitude trace is unknown.
-    #[cfg(not(any(
-        target_arch = "pi32v2",
-        all(target_arch = "arm", target_abi = "eabihf")
-    )))]
+    /// A public input may change the choice of recipe. Keep this probe
+    /// separate so CI can check the compiled result for either policy.
+    #[superoptimize(size, constant_time)]
+    pub fn negate_public(#[public] x: i32) -> i32 {
+        x.saturating_neg()
+    }
+
+    /// The measured A32 and Thumb-2 forms predicate magnitude, so only
+    /// public inputs qualify. The pi32v2 magnitude trace is unknown.
+    #[cfg(any(
+        probe_rejection,
+        not(any(
+            target_arch = "pi32v2",
+            all(target_arch = "arm", target_has_atomic = "32")
+        ))
+    ))]
     #[superoptimize(speed, constant_time)]
     pub fn magnitude_ct(x: i32) -> i32 {
         x.saturating_abs()
@@ -143,18 +180,21 @@ pub mod traces {
     fn trace_boundary_inputs() {
         for x in INPUTS {
             assert_eq!(negate_ct(x), negate_baseline(x));
+            assert_eq!(negate_public(x), negate_baseline(x));
             for y in INPUTS {
                 let sum = add_baseline(x, y);
                 assert_eq!(add_ct(x, y), sum);
                 assert_eq!(add_mixed(x, y), sum);
+                assert_eq!(add_left_public(x, y), sum);
                 assert_eq!(add_public(x, y), sum);
             }
+            #[cfg(not(all(target_arch = "riscv32", not(target_feature = "m"))))]
             for level in 0..=u8::MAX {
                 assert_eq!(gain_ct(x, level), gain_baseline(x, level));
             }
             #[cfg(not(any(
                 target_arch = "pi32v2",
-                all(target_arch = "arm", target_abi = "eabihf")
+                all(target_arch = "arm", target_has_atomic = "32")
             )))]
             assert_eq!(magnitude_ct(x), baseline(x));
             #[cfg(not(target_arch = "pi32v2"))]

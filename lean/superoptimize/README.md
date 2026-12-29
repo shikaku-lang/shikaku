@@ -3,7 +3,7 @@
 ## Can we compute a saturated result more cheaply?
 
 The [Rust caller](../../tests/superoptimize/probes/magnitude.rs) asks for the same result on
-x86-64, AArch64, Thumbv6-M, Thumbv7E-M, RV32IMAC, RV64GC, and pi32v2.
+[eleven target profiles](../../superoptimize/#what-does-saturating-negation-look-like).
 Start with three separate questions.
 
 1. Does each correction return the right value for every input?
@@ -65,22 +65,26 @@ even if the pattern accepts a different register assignment.
 
 | Probe | Pattern | Value theorem | Observation |
 | --- | --- | --- | --- |
-| AArch64 `negate_ct`, 16 bytes | [Negate](../../superoptimize/aarch64/negate.shk) | [`negate_correct`](aarch64/Negate.lean) | W0 holds the saturated opposite of the input. |
+| `negate_ct`, 12 to 20 bytes | [Eleven encodings and proofs](../../superoptimize/#what-does-saturating-negation-look-like) | [Shared specification](Abs.lean) | Return the opposite, clipping the minimum input to the maximum output. |
+| Thumbv7-M `add_ct`, 30 bytes | [Mix](../../superoptimize/thumbv7m/mix.shk) | [`mix_correct`](thumbv7m/Mix.lean) | Propagate carry into the high word and clip the sum into r0. |
 | pi32v2 `gain_ct`, 26 bytes | [Gain](../../superoptimize/pi32v2/gain.shk) | [`gain_image`](pi32v2/Arithmetic.lean) | Multiply by the low byte of r1, divide by 128, round down, and saturate into r0. |
 | pi32v2 `add_ct`, 22 bytes | [Mix](../../superoptimize/pi32v2/mix.shk) | [`mix_image`](pi32v2/Arithmetic.lean) | r0 holds the saturated sum of the two counts. |
 
-The value theorems quantify over all initial register files. They
-assume straight-line execution and the instruction meanings in the
-two models. The pi32v2 model delegates scalar shift decoding to
-`pi32v2-lean`. It models the other observed encodings locally, including
+The value theorems quantify over all initial register files and, for
+i686, the contents of the argument slot at ESP + 4. They assume
+straight-line execution, valid stack and return accesses, and the
+modeled instruction meanings. The pi32v2 model delegates scalar shift
+decoding to `pi32v2-lean`. It models the other encodings locally, including
 the adjacent multiply and wide shift as one operation. The proofs
-cover the returned word. They leave instruction fetch, flags, the
-calling convention, and timing open. The shift rewrite below has a
-stronger contract because a later instruction can read carry.
+cover the returned word. They leave instruction fetch, final flags
+(including the sticky Q flag of QSUB), the full calling convention,
+and timing open. The shift rewrite below has a stronger contract
+because a later instruction can read carry.
 
 Run the following commands from this directory. The first check tries
 every single-bit change to each body, as well as a truncation and an
-extra byte. The second checks a fresh AArch64 build with Rust 1.101.0,
+extra byte. Use `--targets` to print the target and pattern pairs.
+The remaining commands check a fresh AArch64 build with Rust 1.101.0,
 the `aarch64-unknown-none` target, and GNU `nm`. Linking with one entry
 point discards unrelated functions. Extract just the text section to
 exclude unwind data.
@@ -88,6 +92,7 @@ exclude unwind data.
 ```sh
 lake build
 lake env lean --run Images.lean
+lake env lean --run Images.lean --targets
 cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
   --lib --target aarch64-unknown-none -- \
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
@@ -99,8 +104,11 @@ symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
 lake env lean --run Images.lean aarch64/negate .lake/negate.bin
 ```
 
-CI rebuilds the AArch64 probe and checks the two recorded pi32v2
-bodies. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
+CI rebuilds negation on the ten standard targets. It compares the
+size winner with the secret and public constant-time builds. On
+Thumbv7-M it also checks addition with two secrets and with each
+operand public in turn. CI checks three recorded pi32v2 functions.
+To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
 Set `RUSTC` to its Rust compiler and put its `ld.lld` on `PATH`.
 
 ```sh
@@ -108,10 +116,13 @@ cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.t
   --lib --target pi32v2-unknown-none -- \
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
   --emit=obj="$PWD/.lake/pi.o"
+negate=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]negate_ct')
 mix=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
 gain=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]gain_ct')
+ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate.bin
 ld.lld --gc-sections -e "$mix" --oformat=binary .lake/pi.o -o .lake/mix.bin
 ld.lld --gc-sections -e "$gain" --oformat=binary .lake/pi.o -o .lake/gain.bin
+lake env lean --run Images.lean pi32v2/negate .lake/negate.bin
 lake env lean --run Images.lean pi32v2/mix .lake/mix.bin
 lake env lean --run Images.lean pi32v2/gain .lake/gain.bin
 ```
@@ -214,7 +225,14 @@ The [binary pattern checks](../CheckPatterns.lean) generate
 `pi32v2-asr.shkc` at the repository root. Both the [interpreter
 tests](../../rust/tests/binary_patterns.rs) and the raw comparison in
 [vm.rs](../../tests/superoptimize/vm.rs) read that same file. The Lean CI
-job runs them after generation. Run these commands from this directory.
+job runs them after generation.
+
+[Images.lean](Images.lean) writes the compiled patterns, machine code,
+and expected outcomes to `.lake/images/`. For each byte, a mask marks
+the bits whose reversal prevents recognition. Changing any other bit
+must reach a false decision. The Rust VM repeats the checks, including
+the two length errors, on these same inputs. Run these commands from
+this directory.
 
 ```sh
 lake build
@@ -230,8 +248,8 @@ cmp .lake/policy.rs ../../rust/superoptimize/src/policy.rs
 
 Without Lean, run `cargo test --locked` from `tests/superoptimize/`
 for the scalar comparison and the Rust probes. Cargo skips the raw
-comparison by default. With `--include-ignored` the test fails if
-its input is missing.
+comparisons by default. With `--include-ignored` the tests fail if
+their inputs are missing.
 
 To regenerate the Rust shift evaluator, run
 `lake env lean --run Check.lean --write`. For a policy change, review

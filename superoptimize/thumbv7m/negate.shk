@@ -1,0 +1,44 @@
+// Does the Thumb-2 negate_ct probe still use a shifted XOR operand?
+// Cortex-M3 can combine the Thumb-1 shift and XOR in one instruction.
+// Read the two halfwords of the wide instruction in address order.
+struct Probe {
+    code: [u8; 14],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and MOV r7, sp establish the frame.
+        128: u8, 181: u8, 111: u8, 70: u8,
+
+        // RSBS r1, r0, #0 forms the wrapping opposite. The AND into
+        // r0 forms the word whose sign distinguishes i32::MIN.
+        1: uint<2>, input: uint<3>, opposite: uint<3>, 66: u8,
+        0: uint<2>, and_rhs: uint<3>, both: uint<3>, 64: u8,
+
+        // EOR.W r0, r1, r0, ASR #31. Arm DDI 0403, EOR (register)
+        // T2, splits the shift count between bits 14..12 and 7..6
+        // of the second halfword. Pin the high register bits to zero.
+        16: uint<5>, left: uint<3>, 234: u8,
+        lo: uint<2>, 2: uint<2>, 0: uint<1>, right: uint<3>,
+        0: uint<1>, hi: uint<3>, 0: uint<1>, result: uint<3>,
+
+        // POP {r7, pc} returns.
+        128: u8, 189: u8,
+    ] = p.code;
+
+    // The arithmetic shift applies to the AND, leaving the opposite
+    // intact. Shifting the opposite instead would change ordinary -7.
+    require input == 0;
+    require opposite == 1;
+    require and_rhs == opposite;
+    require both == input;
+    require left == opposite;
+    require right == both;
+    require hi == 7;
+    require lo == 3;
+    require result == input;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

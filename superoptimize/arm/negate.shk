@@ -1,0 +1,38 @@
+// Does armv7a-none-eabi still subtract the input from zero?
+// In A32 each word arrives low byte first. Check all five instructions,
+// including the frame and return, in the isolated negate_ct probe.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // PUSH {r11, lr} and MOV r11, sp establish the frame.
+        0: u8, 72: u8, 45: u8, 233: u8,
+        13: u8, 176: u8, 160: u8, 225: u8,
+
+        // MOV r1, #0. Rd is the high nibble of byte 1. The other
+        // nibble selects rotation zero for the immediate in byte 0.
+        zero: u8, scratch: uint<4>, 0: uint<4>, 160: u8, 227: u8,
+
+        // QSUB r0, r1, r0. Arm DDI 0406, QSUB A1, places the
+        // minuend Rm below the subtrahend Rn in the encoding.
+        5: uint<4>, minuend: uint<4>, result: uint<4>, 0: uint<4>,
+        2: uint<4>, input: uint<4>, 225: u8,
+
+        // POP {r11, pc} returns with the saturated difference in r0.
+        0: u8, 136: u8, 189: u8, 232: u8,
+    ] = p.code;
+
+    // Preserve r0 until QSUB. Reversing the subtraction would turn
+    // an input of 7 into 7 even though the caller asked for -7.
+    require zero == 0;
+    require scratch == 1;
+    require minuend == scratch;
+    require input == 0;
+    require result == input;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

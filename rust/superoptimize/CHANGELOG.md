@@ -5,13 +5,16 @@
 ### Added
 
 - Prove the cost and disclosure policy and the minimum over a supplied
-  candidate list in Lean. Check the return values of the recorded
-  AArch64 negation and pi32v2 gain and mixing instructions.
+  candidate list in Lean. Check the emitted negation on all eleven
+  profiles, mixing on Thumbv7-M and pi32v2, and gain on pi32v2.
+- Measure Armv7-A (A32), Thumbv7-M (Thumb-2), i686, and RV32I. Widen
+  the sum on Thumbv7-M when either operand must stay secret. Reject
+  constant-time gain on RV32I until we can account for its helpers.
 - Optimize `i32::saturating_add` and a widened `i32` times `u8` gain
   followed by a seven-bit shift and saturation to `i32`. Both operations
   accept `constant_time` with either or both inputs marked `#[public]`.
 - Optimize `i32::saturating_neg()` for size or static instruction count
-  with a constant-time trace model on each of the seven target profiles.
+  with a constant-time trace model on each of the eleven target profiles.
 
 ### Changed
 

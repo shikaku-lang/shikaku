@@ -30,10 +30,14 @@ size. LLVM can give identical functions multiple names at one address.
 
 | Target | Baseline | Optimized | XOR | Add | Either shift by 23 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `x86_64-unknown-linux-gnu` | 28 / 12 | 15 / 7 | 15 / 7 | 15 / 7 | 6 / 3 |
+| `armv7a-none-eabi` | 28 / 7 | 24 / 6 | 24 / 6 | 24 / 6 | 16 / 4 |
 | `aarch64-unknown-none` | 24 / 6 | 16 / 4 | 16 / 4 | 16 / 4 | 8 / 2 |
 | `thumbv6m-none-eabi` | 36 / 15 | 16 / 8 | 16 / 8 | 16 / 8 | 8 / 4 |
+| `thumbv7m-none-eabi` | 24 / 11 | 16 / 7 | 16 / 7 | 16 / 7 | 8 / 4 |
 | `thumbv7em-none-eabihf` | 16 / 7 | 16 / 7 | 16 / 7 | 16 / 7 | 8 / 4 |
+| `i686-unknown-linux-gnu` | 30 / 12 | 19 / 8 | 19 / 8 | 19 / 8 | 8 / 3 |
+| `x86_64-unknown-linux-gnu` | 28 / 12 | 15 / 7 | 15 / 7 | 15 / 7 | 6 / 3 |
+| `riscv32i-unknown-none-elf` | 44 / 11 | 24 / 6 | 24 / 6 | 24 / 6 | 8 / 2 |
 | `riscv32imac-unknown-none-elf` | 36 / 11 | 16 / 6 | 16 / 6 | 16 / 6 | 4 / 2 |
 | `riscv64gc-unknown-none-elf` | 32 / 10 | 16 / 6 | 16 / 6 | 16 / 6 | 4 / 2 |
 | `pi32v2-unknown-none` | 40 / 14 | 14 / 5 | 14 / 5 | 14 / 5 | 4 / 2 |
@@ -51,24 +55,30 @@ constant-time guarantee.
 The `negate_baseline` probe leaves `x.saturating_neg()` to LLVM. Compare
 the two corrections (`negate_xor` and `negate_add`) with the size winner
 (`negate_size`) and the winner for a secret input (`negate_ct`, minimizing
-instruction count). Both searches select the same code on each target.
-As above, each cell gives bytes / static instructions.
+instruction count). Compare a public input too (`negate_public`).
+All three functions have identical bytes within each profile. The
+[patterns and proofs](../../../superoptimize/#what-does-saturating-negation-look-like)
+cover those exact bytes. Each cell gives bytes / static instructions.
 
 | Target | Baseline | XOR | Add | Selected | Winner |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `x86_64-unknown-linux-gnu` | 20 / 8 | 12 / 6 | 12 / 6 | 12 / 6 | XOR |
+| `armv7a-none-eabi` | 20 / 5 | 24 / 6 | 24 / 6 | 20 / 5 | Original |
 | `aarch64-unknown-none` | 16 / 4 | 16 / 4 | 20 / 5 | 16 / 4 | XOR |
 | `thumbv6m-none-eabi` | 24 / 9 | 14 / 7 | 14 / 7 | 14 / 7 | XOR |
+| `thumbv7m-none-eabi` | 20 / 9 | 14 / 6 | 14 / 6 | 14 / 6 | XOR |
 | `thumbv7em-none-eabihf` | 12 / 5 | 14 / 6 | 14 / 6 | 12 / 5 | Original |
+| `i686-unknown-linux-gnu` | 25 / 9 | 16 / 7 | 16 / 7 | 16 / 7 | XOR |
+| `x86_64-unknown-linux-gnu` | 20 / 8 | 12 / 6 | 12 / 6 | 12 / 6 | XOR |
+| `riscv32i-unknown-none-elf` | 32 / 8 | 20 / 5 | 20 / 5 | 20 / 5 | XOR |
 | `riscv32imac-unknown-none-elf` | 26 / 8 | 12 / 5 | 14 / 5 | 12 / 5 | XOR |
 | `riscv64gc-unknown-none-elf` | 20 / 6 | 14 / 5 | 16 / 5 | 14 / 5 | XOR |
 | `pi32v2-unknown-none` | 34 / 12 | 12 / 5 | 12 / 5 | 12 / 5 | XOR |
 
-The baseline branches on Thumbv6-M, both RISC-V targets, and pi32v2.
-On Thumbv7E-M it subtracts from zero with an unconditional `qsub`,
-saving one instruction over either correction. AArch64 folds the sign
-shift into `eor`, tying the original. The search visits XOR first and
-keeps it on a tie.
+The baseline branches on Thumbv6-M, all three RISC-V profiles, and
+pi32v2. Thumbv7-M predicates the subtraction. Armv7-A and Thumbv7E-M
+subtract from zero with an unconditional `qsub`, saving one instruction
+over either correction. AArch64 folds the sign shift into `eor`, tying
+the original. The search visits XOR first and keeps it on a tie.
 
 ## How does a second input change the choice?
 
@@ -86,18 +96,29 @@ for either binary operation keeps the original expression.
 
 | Target | Original | XOR | Blend | Size | Speed, constant time |
 | --- | ---: | ---: | ---: | --- | --- |
-| x86-64 | 17 / 6 | 29 / 12 | 23 / 9 | Original | Original |
+| Armv7-A (A32) | 16 / 4 | 40 / 10 | 40 / 10 | Original | Original |
 | AArch64 | 20 / 5 | 36 / 9 | 32 / 8 | Original | Original |
 | Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 19 | Original | XOR |
+| Thumbv7-M | 18 / 7 | 26 / 11 | 26 / 11 | Original | Wide (30 / 11) |
 | Thumbv7E-M | 10 / 4 | 26 / 11 | 26 / 11 | Original | Original |
+| x86 | 26 / 8 | 38 / 14 | 33 / 13 | Original | Original |
+| x86-64 | 17 / 6 | 29 / 12 | 23 / 9 | Original | Original |
+| RV32I | 36 / 9 | 48 / 12 | 40 / 10 | Original | XOR |
 | RV32IMAC | 24 / 9 | 30 / 12 | 24 / 10 | Original | XOR |
 | RV64GC | 22 / 8 | 32 / 12 | 26 / 10 | Original | XOR |
 | pi32v2 | 34 / 15 | 22 / 11 | 20 / 9 | Blend | XOR |
 
-Thumbv7E-M already uses an unconditional `qadd`. On pi32v2 the blend
-uses conditional execution. Since the condition depends on both
-operands, `add_mixed` needs the XOR correction even with a public
-second input. Only `add_public` permits the blend under `constant_time`.
+Armv7-A and Thumbv7E-M already use an unconditional `qadd`. On
+Thumbv7-M all three ordinary candidates predicate part of the sum.
+Only this profile considers `sum_wide`. It preserves bit 32 by widening
+before addition, then applies the same mask as the gain probe below.
+The [Thumb-2 pattern](../../../superoptimize/thumbv7m/mix.shk) checks
+the carry into the high word and the instructions that use it.
+
+On pi32v2 the blend uses conditional execution. Since the condition
+depends on both operands, `add_mixed` and `add_left_public` need the XOR
+correction even with one public input. Only `add_public` permits the
+blend under `constant_time`.
 
 ## Can a wide product avoid two wide comparisons?
 
@@ -112,10 +133,14 @@ also requires a fixed trace for two secret inputs.
 
 | Target | Original | XOR | Size | Size, constant time |
 | --- | ---: | ---: | --- | --- |
-| x86-64 | 50 / 11 | 41 / 14 | XOR | XOR |
+| Armv7-A (A32) | 64 / 16 | 56 / 14 | XOR | XOR |
 | AArch64 | 40 / 10 | 44 / 11 | Original | Original |
 | Thumbv6-M | 76 / 34 | 42 / 20 | XOR | Split (52 / 26) |
+| Thumbv7-M | 52 / 18 | 40 / 14 | XOR | XOR |
 | Thumbv7E-M | 52 / 18 | 40 / 14 | XOR | XOR |
+| x86 | 62 / 20 | 36 / 12 | XOR | XOR |
+| x86-64 | 50 / 11 | 41 / 14 | XOR | XOR |
+| RV32I | 140 / 35 | 88 / 22 | XOR | Rejected |
 | RV32IMAC | 74 / 27 | 38 / 14 | XOR | XOR |
 | RV64GC | 36 / 12 | 30 / 11 | XOR | XOR |
 | pi32v2 | 82 / 27 | 26 / 10 | XOR | XOR |
@@ -129,6 +154,11 @@ Writing the count as `256a + b` with `0 <= b < 256` gives
 `floor((256a + b)y / 128) = 2ay + floor(by / 128)`. This holds even
 for negative counts because the first term is an integer.
 
+RV32I calls `__muldi3` for the wide product. Splitting it still calls
+`__mulsi3`. Neither helper has a modeled trace. A constant-time request
+therefore fails even with two public arguments. As on Thumbv6-M, the
+counts include calls and exclude helper bodies.
+
 ## What does the secret input change?
 
 On x86-64 and AArch64, `magnitude_ct` treats the input as secret and
@@ -141,11 +171,12 @@ using a conditional move on x86-64 and a conditional negation on AArch64.
 `add_ct`, and `gain_ct` for secret-dependent control flow and memory addresses on
 both targets.
 
-Thumbv7E-M shows why the distinction matters. Both the baseline and
-the corrections use `it mi` to execute an instruction only for negative
-inputs. The [cost model](../../../rust/superoptimize/src/search.rs)
-treats this predication as observable. It admits a public magnitude
-and rejects a secret one.
+On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
+uses conditional execution. The [cost model](../../../rust/superoptimize/src/search.rs)
+treats predication as observable. It admits a public magnitude and
+rejects a secret one. CI passes `--cfg probe_rejection` to the probe
+crate on these three targets and on RV32I. It requires the policy
+diagnostic for secret magnitude and for public RV32I gain, respectively.
 
 ## Inspect pi32v2
 

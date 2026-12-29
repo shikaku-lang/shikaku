@@ -41,9 +41,10 @@ to answer three separate questions.
   and trace classifications.
 - **What did the compiler emit?** We use Shikaku
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
-  to check three isolated functions. For the exact bytes of AArch64
-  negation and pi32v2 gain and mixing, we prove the return value for
-  every input under small, instruction-specific models.
+  to check isolated functions. We prove the return value for every
+  input under small instruction models for the exact bytes of negation
+  on all eleven profiles, mixing on Thumbv7-M and pi32v2, and gain
+  on pi32v2.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Rust VM, the compiler,
@@ -96,10 +97,14 @@ include the return instruction.
 
 | Target | Original bytes | Selected bytes | Original instructions | Selected instructions |
 | --- | ---: | ---: | ---: | ---: |
-| x86-64 | 28 | 15 | 12 | 7 |
+| Armv7-A (A32) | 28 | 24 | 7 | 6 |
 | AArch64 | 24 | 16 | 6 | 4 |
 | Thumbv6-M | 36 | 16 | 15 | 8 |
+| Thumbv7-M | 24 | 16 | 11 | 7 |
 | Thumbv7E-M | 16 | 16 | 7 | 7 |
+| x86 | 30 | 19 | 12 | 8 |
+| x86-64 | 28 | 15 | 12 | 7 |
+| RV32I | 44 | 24 | 11 | 6 |
 | RV32IMAC | 36 | 16 | 11 | 6 |
 | RV64GC | 32 | 16 | 10 | 6 |
 | pi32v2 | 40 | 14 | 14 | 5 |
@@ -144,7 +149,7 @@ the original expression. On Thumbv7E-M the compiler can subtract the
 input from zero with a saturating `qsub`. Keeping that expression costs
 12 bytes, while either correction costs 14. On pi32v2 the XOR expression
 takes 12 bytes and the original takes 34. See the
-[measurements for all seven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
+[measurements for all eleven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
 
 ## How much headroom does a mixer need?
 
@@ -263,23 +268,29 @@ assert_eq!(offset(i32::MAX, 1), i32::MAX);
 
 For magnitude, the measured x86-64 baseline branches on the argument.
 Declaring it public admits that baseline, but the correction still costs
-less. The Thumbv7E-M magnitude candidates all use conditional execution
-under an IT instruction. The model conservatively counts that as an
-observation. Only the public request admits a magnitude on this profile.
+less. On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
+uses conditional execution. The model treats predication as observable,
+so only a public magnitude qualifies on these profiles.
 
-Negation, addition, and gain admit secret inputs on all seven measured
-profiles. For negation, Thumbv7E-M executes the subtraction
-unconditionally. On pi32v2 the XOR correction uses only registers
-and a return. The pi32v2 profile still rejects constant-time requests
-for magnitude and shifts because those traces are unmodeled.
+Negation and addition admit secret inputs on all eleven profiles.
+On Thumbv7-M, LLVM predicates the ordinary sum and both corrections
+based on a wrapping sum. Widening before adding retains the overflow
+bit and lets us reuse the gain mask. That costs 30 bytes for secret
+inputs. Two public operands let us keep the 18-byte original.
+
+RV32I gain calls a multiplication helper even when we split the product
+into smaller parts. Its trace is unknown, so a constant-time request
+fails even with two public operands. The pi32v2 profile also rejects
+constant-time magnitude and shifts because their traces are unmodeled.
 
 The macro applies a `cfg` guard in the caller. These selectors identify
-target families. For example, the two bare-metal Arm profiles use the
-ABI and availability of 32-bit atomics as proxies. Thumbv8-M Mainline
-can match the same selector as Thumbv7E-M. RISC-V profiles require the
-bare-metal ISA features reported by rustc. Older compilers may omit
-floating-point features and reject RV64GC. A selector with no admitted
-recipe produces a compile error.
+target families. On bare-metal 32-bit Arm we use the ABI and atomic
+widths as proxies. For example, soft-float Thumbv7E-M can match the
+Thumbv7-M selector. The i686 profile assumes Linux with GNU and SSE2.
+RISC-V selectors inspect the bare-metal features reported by rustc.
+Additional extensions can change the code even when a selector still
+matches. A constant-time request without an admitted recipe produces
+a compile error.
 
 **Check the shipped binary independently.** This option provides no
 machine-code timing guarantee. It cannot constrain later optimizations,

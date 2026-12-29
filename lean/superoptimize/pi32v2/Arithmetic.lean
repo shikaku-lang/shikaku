@@ -1,16 +1,17 @@
+import Abs
 import Probe
 import Saturation
 import Pi32v2
 
 /-!
-# What value do the two straight-line pi32v2 probes return?
+# What value do the straight-line pi32v2 probes return?
 
 For example, adding one to 0x7fffffff wraps to 0x80000000 in r2. The
 mix probe must still return 0x7fffffff in r0. Follow the disassembly
 one register write at a time, using the previous binding on the right
 of each assignment. Both arguments arrive in r0 and r1.
 
-The decoder below covers only the forms in the two measured images.
+The decoder below covers only the forms in the measured images.
 It uses pi32v2-lean for scalar shifts. The other instructions assume
 the word operations shown in the disassembly. Assume straight-line
 execution from entry to return. Observe only the result in r0, leaving
@@ -128,6 +129,7 @@ is never read elsewhere. Keep both halves until the shift is complete.
 Only a final RTS can return a value. -/
 def result : List UInt8 → Regs → Option Int
   | [0x80, 0x00], r => some (r 0).toInt
+  | 0xa1 :: 0xe0 :: 0 :: 0 :: rest, r => result rest (put r 1 (0 - r 0))
   | 0xf8 :: 0xe1 :: 0x10 :: 0x10 :: 0xd0 :: 0xe1 :: 7 :: 0x0c :: rest, r =>
     let q := ((r 1).signExtend 64 * (r 0).signExtend 64).sshiftRight 7
     result rest (put (put r 0 (q.setWidth 32)) 1 ((q.sshiftRight 32).setWidth 32))
@@ -139,6 +141,7 @@ def result : List UInt8 → Regs → Option Int
     let next ← match lo, hi with
       | 0x11, 0x17 => some (put r 1 (((r 1).setWidth 8).setWidth 32))
       | 0x12, 0x1c => some (put r 2 (r 1 + r 0))
+      | 0x18, 0x19 => some (put r 0 (r 0 ^^^ r 1))
       | 0x28, 0x19 => some (put r 0 (r 0 ^^^ r 2))
       | 0x29, 0x19 => some (put r 1 (r 1 ^^^ r 2))
       | 0x0a, 0x19 => some (put r 2 (r 2 ^^^ r 0))
@@ -163,6 +166,27 @@ theorem gain_image (r : Regs) :
     result gainCode r = some (clamp ((r 0).toInt * ((r 1).setWidth 8).toNat / 128)) := by
   change some (gain (r 0) (r 1)).toInt = _
   exact congrArg some (gain_correct _ _)
+
+/-- The [negation probe](../../../superoptimize/pi32v2/negate.shk)
+leaves the wrapping opposite in r1 while it builds the mask in r0.
+Its final two-address XOR reads those words in reverse order. -/
+def negateCode : List UInt8 :=
+  [0xa1, 0xe0, 0, 0, 0x90, 0x19, 0x88, 0xbf, 0x18, 0x19, 0x80, 0]
+
+theorem negate_image (r : Regs) :
+    result negateCode r = some (Neg.specification (r 0)) := by
+  let x := r 0
+  change some (((x &&& (0 - x)).sshiftRight 31) ^^^ (0 - x)).toInt = _
+  rw [BitVec.xor_comm]
+  simpa using congrArg some (Neg.xor_correct x)
+
+def negateProbe : Probe where
+  name := "pi32v2/negate"
+  code := negateCode
+  Regs := Regs
+  result := result
+  expected := fun r => Neg.specification (r 0)
+  correct := negate_image
 
 def mixProbe : Probe where
   name := "pi32v2/mix"

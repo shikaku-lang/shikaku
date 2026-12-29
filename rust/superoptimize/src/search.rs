@@ -22,11 +22,12 @@ pub(super) enum Recipe {
     Add,
     Blend,
     Split,
+    Wide,
     Shift(u8),
 }
 
 /// A fixed trace has input-independent control flow and memory addresses.
-/// Treat Thumb IT and pi32v2 predication as observations too. For binary
+/// Treat Arm and pi32v2 predication as observations too. For binary
 /// operations every input-dependent trace here depends on both arguments.
 #[derive(Clone, Copy)]
 enum Trace {
@@ -71,10 +72,14 @@ struct Saturation {
 
 #[derive(Clone, Copy)]
 enum Arch {
+    X86,
     X86_64,
+    Arm,
     Aarch64,
     Thumbv6m,
+    Thumbv7m,
     Thumbv7em,
+    Rv32i,
     Rv32imac,
     Rv64gc,
     Pi32v2,
@@ -85,7 +90,22 @@ impl Arch {
     // build host, even when the application is being cross-compiled.
     fn selector(self) -> Meta {
         match self {
+            Self::X86 => parse_quote!(all(
+                target_arch = "x86",
+                target_os = "linux",
+                target_env = "gnu",
+                target_feature = "sse2"
+            )),
             Self::X86_64 => parse_quote!(target_arch = "x86_64"),
+            // On the measured soft-float targets, atomic widths separate
+            // Armv7-A (64), Armv7-M (32), and Armv6-M (no atomic CAS).
+            Self::Arm => parse_quote!(all(
+                target_arch = "arm",
+                target_os = "none",
+                target_endian = "little",
+                target_abi = "eabi",
+                target_has_atomic = "64"
+            )),
             Self::Aarch64 => parse_quote!(all(target_arch = "aarch64", target_endian = "little")),
             Self::Thumbv6m => parse_quote!(all(
                 target_arch = "arm",
@@ -94,6 +114,14 @@ impl Arch {
                 target_abi = "eabi",
                 not(target_has_atomic = "32")
             )),
+            Self::Thumbv7m => parse_quote!(all(
+                target_arch = "arm",
+                target_os = "none",
+                target_endian = "little",
+                target_abi = "eabi",
+                target_has_atomic = "32",
+                not(target_has_atomic = "64")
+            )),
             Self::Thumbv7em => parse_quote!(all(
                 target_arch = "arm",
                 target_os = "none",
@@ -101,6 +129,19 @@ impl Arch {
                 target_abi = "eabihf",
                 not(target_has_atomic = "64"),
                 target_has_atomic = "32"
+            )),
+            Self::Rv32i => parse_quote!(all(
+                target_arch = "riscv32",
+                target_os = "none",
+                target_endian = "little",
+                target_abi = "",
+                not(any(
+                    target_feature = "a",
+                    target_feature = "m",
+                    target_feature = "c",
+                    target_feature = "d",
+                    target_feature = "f"
+                ))
             )),
             Self::Rv32imac => parse_quote!(all(
                 target_arch = "riscv32",
@@ -129,11 +170,34 @@ impl Arch {
 // Whole-function bytes and static instruction counts, including returns.
 // See tests/superoptimize/probes for the inputs and compiler settings.
 // Shift costs use the rescaling probe as a proxy for all immediate counts.
-// A tie for a binary operation retains the original. Thumbv6-M lowers
-// wide multiplication to __aeabi_lmul. Its body is outside the probe:
-// count the call once, and leave its trace unknown. Only this profile
-// needs the split product to avoid calling a helper.
+// A tie for a binary operation retains the original. Count instructions
+// at each call site but leave helpers outside the trace model. Thumbv6-M
+// can avoid __aeabi_lmul with two small products. On RV32I even a word
+// multiply calls a helper, so splitting cannot establish a fixed trace.
 const PROFILES: &[Profile] = &[
+    Profile {
+        arch: Arch::X86,
+        magnitude: Saturation {
+            original: cost(30, 12, Input),
+            xor: cost(19, 8, Fixed),
+            add: cost(19, 8, Fixed),
+        },
+        negation: Saturation {
+            original: cost(25, 9, Fixed),
+            xor: cost(16, 7, Fixed),
+            add: cost(16, 7, Fixed),
+        },
+        sum: &[
+            (Recipe::Original, cost(26, 8, Fixed)),
+            (Recipe::Xor, cost(38, 14, Fixed)),
+            (Recipe::Blend, cost(33, 13, Fixed)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(62, 20, Fixed)),
+            (Recipe::Xor, cost(36, 12, Fixed)),
+        ],
+        shift: cost(8, 3, Fixed),
+    },
     Profile {
         arch: Arch::X86_64,
         magnitude: Saturation {
@@ -156,6 +220,29 @@ const PROFILES: &[Profile] = &[
             (Recipe::Xor, cost(41, 14, Fixed)),
         ],
         shift: cost(6, 3, Fixed),
+    },
+    Profile {
+        arch: Arch::Arm,
+        magnitude: Saturation {
+            original: cost(28, 7, Input),
+            xor: cost(24, 6, Input),
+            add: cost(24, 6, Input),
+        },
+        negation: Saturation {
+            original: cost(20, 5, Fixed),
+            xor: cost(24, 6, Fixed),
+            add: cost(24, 6, Fixed),
+        },
+        sum: &[
+            (Recipe::Original, cost(16, 4, Fixed)),
+            (Recipe::Xor, cost(40, 10, Input)),
+            (Recipe::Blend, cost(40, 10, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(64, 16, Input)),
+            (Recipe::Xor, cost(56, 14, Fixed)),
+        ],
+        shift: cost(16, 4, Fixed),
     },
     Profile {
         arch: Arch::Aarch64,
@@ -205,6 +292,30 @@ const PROFILES: &[Profile] = &[
         shift: cost(8, 4, Fixed),
     },
     Profile {
+        arch: Arch::Thumbv7m,
+        magnitude: Saturation {
+            original: cost(24, 11, Input),
+            xor: cost(16, 7, Input),
+            add: cost(16, 7, Input),
+        },
+        negation: Saturation {
+            original: cost(20, 9, Input),
+            xor: cost(14, 6, Fixed),
+            add: cost(14, 6, Fixed),
+        },
+        sum: &[
+            (Recipe::Original, cost(18, 7, Input)),
+            (Recipe::Xor, cost(26, 11, Input)),
+            (Recipe::Blend, cost(26, 11, Input)),
+            (Recipe::Wide, cost(30, 11, Fixed)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(52, 18, Input)),
+            (Recipe::Xor, cost(40, 14, Fixed)),
+        ],
+        shift: cost(8, 4, Fixed),
+    },
+    Profile {
         arch: Arch::Thumbv7em,
         magnitude: Saturation {
             original: cost(16, 7, Input),
@@ -226,6 +337,29 @@ const PROFILES: &[Profile] = &[
             (Recipe::Xor, cost(40, 14, Fixed)),
         ],
         shift: cost(8, 4, Fixed),
+    },
+    Profile {
+        arch: Arch::Rv32i,
+        magnitude: Saturation {
+            original: cost(44, 11, Input),
+            xor: cost(24, 6, Fixed),
+            add: cost(24, 6, Fixed),
+        },
+        negation: Saturation {
+            original: cost(32, 8, Input),
+            xor: cost(20, 5, Fixed),
+            add: cost(20, 5, Fixed),
+        },
+        sum: &[
+            (Recipe::Original, cost(36, 9, Input)),
+            (Recipe::Xor, cost(48, 12, Fixed)),
+            (Recipe::Blend, cost(40, 10, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(140, 35, Unknown)),
+            (Recipe::Xor, cost(88, 22, Unknown)),
+        ],
+        shift: cost(8, 2, Fixed),
     },
     Profile {
         arch: Arch::Rv32imac,
@@ -471,7 +605,14 @@ mod tests {
                     };
                     let secret = constant_time && !public;
                     let sum = match profile.arch {
-                        Arch::Thumbv6m | Arch::Rv32imac | Arch::Rv64gc | Arch::Pi32v2 if secret => {
+                        Arch::Thumbv7m if secret => Recipe::Wide,
+                        Arch::Thumbv6m
+                        | Arch::Rv32i
+                        | Arch::Rv32imac
+                        | Arch::Rv64gc
+                        | Arch::Pi32v2
+                            if secret =>
+                        {
                             Recipe::Xor
                         }
                         Arch::Pi32v2 => Recipe::Blend,
@@ -485,9 +626,19 @@ mod tests {
                         Arch::Thumbv6m if constant_time => Recipe::Split,
                         _ => Recipe::Xor,
                     };
-                    for (op, expected) in [(Operation::Sum, sum), (Operation::Scale, scale)] {
-                        assert_eq!(profile.choose(&vm, options, public, op), Ok(Some(expected)));
-                    }
+                    let gain = if constant_time && matches!(profile.arch, Arch::Rv32i) {
+                        None
+                    } else {
+                        Some(scale)
+                    };
+                    assert_eq!(
+                        profile.choose(&vm, options, public, Operation::Sum),
+                        Ok(Some(sum))
+                    );
+                    assert_eq!(
+                        profile.choose(&vm, options, public, Operation::Scale),
+                        Ok(gain)
+                    );
                 }
             }
         }
@@ -497,10 +648,10 @@ mod tests {
     fn negation_respects_native_saturating_subtraction() {
         let vm = Program::validate(policy::PROGRAM).unwrap();
         for profile in PROFILES {
-            // Thumbv7E-M has a shorter saturating subtraction. Every
+            // Armv7-A and Armv7E-M have a shorter saturating subtraction. Every
             // other profile chooses XOR, including ties with ADD.
             let expected = match profile.arch {
-                Arch::Thumbv7em => Recipe::Original,
+                Arch::Arm | Arch::Thumbv7em => Recipe::Original,
                 _ => Recipe::Xor,
             };
             for goal in [Goal::Size, Goal::Speed] {
@@ -513,16 +664,36 @@ mod tests {
                         profile.choose(&vm, options, public, Operation::Negation),
                         Ok(Some(expected))
                     );
-                    if constant_time && matches!(profile.arch, Arch::Pi32v2) {
-                        assert_eq!(
-                            profile.choose(&vm, options, public, Operation::Magnitude),
-                            Ok(None)
-                        );
-                        assert_eq!(
-                            profile.choose(&vm, options, public, Operation::Shift(23)),
-                            Ok(None)
-                        );
-                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn magnitude_and_shift_require_known_traces_for_every_profile() {
+        let vm = Program::validate(policy::PROGRAM).unwrap();
+        for profile in PROFILES {
+            for goal in [Goal::Size, Goal::Speed] {
+                for public in [false, true] {
+                    let options = Options {
+                        goal,
+                        constant_time: true,
+                    };
+                    let magnitude = match profile.arch {
+                        Arch::Pi32v2 => None,
+                        Arch::Arm | Arch::Thumbv7m | Arch::Thumbv7em if !public => None,
+                        _ => Some(Recipe::Xor),
+                    };
+                    let shift =
+                        (!matches!(profile.arch, Arch::Pi32v2)).then_some(Recipe::Shift(23));
+                    assert_eq!(
+                        profile.choose(&vm, options, public, Operation::Magnitude),
+                        Ok(magnitude)
+                    );
+                    assert_eq!(
+                        profile.choose(&vm, options, public, Operation::Shift(23)),
+                        Ok(shift)
+                    );
                 }
             }
         }

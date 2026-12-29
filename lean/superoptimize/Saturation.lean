@@ -214,6 +214,22 @@ private theorem wide (x : Word) :
   rw [BitVec.toInt_signExtend, Nat.min_eq_right (by decide : 32 ≤ 64),
     Int.bmod_eq_of_le (by omega) (by omega)]
 
+/-- The Armv7-M candidate adds in 64 bits before narrowing. Signed
+32-bit inputs make the sum fit in 33 bits, so the high word is the
+sign mask used by the same clipping rule as the gain operation. -/
+theorem wide_add (x y : Word) :
+    let q := x.signExtend 64 + y.signExtend 64
+    (xor (q.setWidth 32) (narrowMask q)).toInt = clamp (x.toInt + y.toInt) := by
+  have xl := BitVec.le_toInt x
+  have xh := BitVec.toInt_lt (x := x)
+  have yl := BitVec.le_toInt y
+  have yh := BitVec.toInt_lt (x := y)
+  let q := x.signExtend 64 + y.signExtend 64
+  have value : q.toInt = x.toInt + y.toInt := by
+    rw [BitVec.toInt_add, wide, wide, Int.bmod_eq_of_le (by omega) (by omega)]
+  rw [← value]
+  exact (narrow (by decide) q (by omega) (by omega)).1
+
 private theorem scaled (x : Word) (level : BitVec 8) :
     (gain x level).toInt = x.toInt * level.toNat / 128 := by
   -- The full product has magnitude at most 2^31 * 255. Consequently

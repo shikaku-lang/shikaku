@@ -18,6 +18,8 @@ rev = "c80da73d30c256c00bb8a64132cbb29ab9d66558"
 name = "Superoptimize"
 roots = [
     "Abs", "Check", "Images", "Policy", "Probe", "Saturation",
-    "aarch64.Negate",
+    "Arm", "arm.Negate", "aarch64.Negate",
+    "thumbv6m.Negate", "thumbv7m.Negate", "thumbv7m.Mix", "thumbv7em.Negate",
+    "x86.WordOps", "x86.Negate", "x86_64.Negate", "riscv.Negate",
     "pi32v2.Arithmetic", "pi32v2.Fold", "pi32v2.Shift",
 ]

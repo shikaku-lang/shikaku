@@ -1,0 +1,45 @@
+// Does the Thumb-1 negate_ct probe still correct only i32::MIN?
+// Read all seven 16-bit instructions in memory order. Arm DDI 0403
+// places the low source and destination register numbers in bits
+// 5..3 and 2..0 of each arithmetic instruction.
+struct Probe {
+    code: [u8; 14],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and ADD r7, sp, #0 establish the frame.
+        128: u8, 181: u8, 0: u8, 175: u8,
+
+        // RSBS r1, r0, #0 computes the wrapping opposite. The AND
+        // into r0 retains the sign bit only if both are negative.
+        1: uint<2>, input: uint<3>, opposite: uint<3>, 66: u8,
+        0: uint<2>, and_rhs: uint<3>, both: uint<3>, 64: u8,
+
+        // ASRS r0, r0, #31 broadcasts that bit. Its five-bit shift
+        // amount crosses the boundary between the two bytes.
+        lo: uint<2>, sign: uint<3>, mask: uint<3>, 2: uint<5>, hi: uint<3>,
+
+        // EORS r0, r1 applies the mask. POP {r7, pc} returns.
+        1: uint<2>, xor_rhs: uint<3>, result: uint<3>, 64: u8,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require input == 0;
+    require opposite == 1;
+    require and_rhs == opposite;
+    require both == input;
+    require sign == both;
+    require mask == both;
+
+    // The count is 4 x hi + lo = 31. A shift by 30 would also copy
+    // bit 30 of the AND into the mask for an input of 0x40000000.
+    require hi == 7;
+    require lo == 3;
+    require xor_rhs == opposite;
+    require result == mask;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

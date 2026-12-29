@@ -1,0 +1,52 @@
+// Does the i686 negate_ct probe negate the caller's argument?
+// The four bytes at ESP hold the return address. The signed input
+// starts at ESP + 4. Reading ESP + 8 would keep the instruction
+// shape but select the wrong word.
+struct Probe {
+    code: [u8; 16],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // MOV from memory. ModR/M mode 1 supplies an 8-bit offset.
+        // The low three bits select a scale-index-base byte, where
+        // index 4 means no index and base 4 denotes ESP.
+        139: u8, 1: uint<2>, input: uint<3>, 4: uint<3>,
+        0: uint<2>, 4: uint<3>, base: uint<3>, offset: u8,
+
+        // Mode 3 selects two registers. Copy EAX to ECX and form
+        // its wrapping opposite with F7 /3 (NEG).
+        137: u8, 3: uint<2>, source: uint<3>, copy: uint<3>,
+        247: u8, 3: uint<2>, 3: uint<3>, opposite: uint<3>,
+
+        // AND keeps the shared sign. C1 /7 (SAR) replicates it.
+        33: u8, 3: uint<2>, rhs: uint<3>, both: uint<3>,
+        193: u8, 3: uint<2>, 7: uint<3>, mask: uint<3>, amount: u8,
+
+        // XOR the opposite into the mask in EAX, then return.
+        49: u8, 3: uint<2>, value: uint<3>, result: uint<3>,
+        195: u8,
+    ] = p.code;
+
+    // Load the argument into EAX (0). ECX (1) must retain its
+    // opposite through both uses in the correction.
+    require base == 4;
+    require offset == 4;
+    require input == 0;
+    require source == input;
+    require copy == 1;
+    require opposite == copy;
+    require rhs == opposite;
+    require value == opposite;
+
+    // Only at MIN are both signs set. Copy just that bit to all
+    // positions and return the corrected opposite in EAX.
+    require both == input;
+    require mask == both;
+    require amount == 31;
+    require result == mask;
+}
+
+entry negate {
+    p.code = bytes:0;
+}
