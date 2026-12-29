@@ -374,7 +374,7 @@ fn local_banks_are_bounded_independently() {
 // Check every triple of count fields against a separate calculation on
 // decoded counts. Zero represents 32, including for a saturated sum.
 #[test]
-#[ignore = "requires ../pi32v2-asr.shkc compiled from examples/pi32v2-asr.shk"]
+#[ignore = "requires ../pi32v2-asr.shkc compiled from superoptimize/pi32v2/asr-bytes.shk"]
 fn pi32v2_shift_counts() {
     let code = std::fs::read("../pi32v2-asr.shkc").unwrap();
     let p = Program::validate(&code).unwrap();

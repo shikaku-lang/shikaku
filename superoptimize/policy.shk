@@ -1,0 +1,39 @@
+// Check a proposed instruction sequence against a cost bound and a
+// disclosure policy. The build host supplies one target profile at a
+// time. No runtime argument or secret value ever enters this search.
+struct Cost {
+    bytes: u64,
+    instructions: u64,
+    known: bool,
+    observes_input: bool,
+}
+
+struct Request {
+    speed: bool,
+    limit: u64,
+    constant_time: bool,
+    public_input: bool,
+}
+
+predicate fits(c: Cost, r: Request) {
+    // Size counts encoded bytes. Speed counts instructions in the
+    // sequence, including a return when the measured profile has one.
+    require r.speed || c.bytes <= r.limit;
+    require !r.speed || c.instructions <= r.limit;
+
+    // A missing trace model always fails a constant-time request.
+    // An input-dependent observation is legal only for a public input.
+    require !r.constant_time || c.known;
+    require !r.constant_time || r.public_input || !c.observes_input;
+}
+
+entry fits {
+    c.bytes = word:0;
+    c.instructions = word:1;
+    r.limit = word:2;
+    r.speed = flag:0;
+    r.constant_time = flag:1;
+    r.public_input = flag:2;
+    c.known = flag:3;
+    c.observes_input = flag:4;
+}

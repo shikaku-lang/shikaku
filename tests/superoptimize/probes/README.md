@@ -77,7 +77,7 @@ The two inputs can push a sum past either limit. Compare
 Both corrections compute the wrapping sum and test whether its sign
 differs from **both** inputs. XOR changes only the bits that differ
 from the desired saturated result. The blend selects whole words with
-complementary masks. [Saturation.lean](../Saturation.lean) proves both.
+complementary masks. [Saturation.lean](../../../lean/superoptimize/Saturation.lean) proves both.
 
 As above, the costs are bytes / static instructions. The last two
 columns give the winners for `add_size` and `add_ct`, respectively.
@@ -168,7 +168,7 @@ On pi32v2, `optimized` takes 14 bytes instead of 40, a 65% reduction.
 The first two instructions compute the wrapping magnitude in `r0`.
 Only `i32::MIN` stays negative. Its sign extends to an all-ones mask,
 so XOR turns `0x8000_0000` into `0x7fff_ffff`. Every other magnitude
-gets a zero mask. [Abs.lean](../Abs.lean) proves both corrections for
+gets a zero mask. [Abs.lean](../../../lean/superoptimize/Abs.lean) proves both corrections for
 all 32-bit inputs under the specified word semantics.
 
 ```text

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="50" viewBox="0 0 400 50"
+     role="img" aria-label="DANGER: EXPERIMENTAL">
+  <title>DANGER: EXPERIMENTAL</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .badge-danger { fill: #ff534d }
+      .badge-experimental { fill: #f6f8fa }
+    }
+  </style>
+
+  <!-- A single opaque tile. The rest of the badge is transparent. -->
+  <rect width="50" height="50" rx="4" fill="#ffda00"/>
+  <g transform="translate(25 26.5)" fill="#101113">
+    <circle r="4.6"/>
+    <path d="M-11.25-19.49A22.5 22.5 0 0 1 11.25-19.49L3.35-5.8A6.7 6.7 0 0 0-3.35-5.8Z
+             M22.5 0A22.5 22.5 0 0 1 11.25 19.49L3.35 5.8A6.7 6.7 0 0 0 6.7 0Z
+             M-11.25 19.49A22.5 22.5 0 0 1-22.5 0H-6.7A6.7 6.7 0 0 0-3.35 5.8Z"/>
+  </g>
+
+  <!-- DANGER: -->
+  <g class="badge-danger" fill="#df1319" fill-rule="evenodd" transform="translate(0 16)">
+    <path transform="translate(60)" d="M0 0H7.6C13.8 0 17.4 3.1 17.4 9S13.8 18 7.6 18H0ZM5.2 4.3V13.7H7.5C10.5 13.7 12 12.2 12 9S10.5 4.3 7.5 4.3Z"/>
+    <path transform="translate(77.6)" d="M0 18 6.8 0H13L19.8 18H14.2L13.1 14.7H6.5L5.4 18ZM7.8 10.8H11.8L9.8 4.8Z"/>
+    <path transform="translate(98.7)" d="M0 18V0H4.9L12.1 9.7V0H17.1V18H12.3L5 8.2V18Z"/>
+    <path transform="translate(117.9)" d="M17.8 5.3 13 6.8C12.4 5.1 11.3 4 9.4 4 6.7 4 5.3 5.9 5.3 9S6.8 14.1 9.6 14.1C11.7 14.1 12.9 13.2 13.2 11.5H9.1V7.9H18.2V9.9C18.2 15 14.8 18.3 9.5 18.3 3.8 18.3 0 14.7 0 9S3.8-.3 9.4-.3C13.6-.3 16.6 1.7 17.8 5.3Z"/>
+    <path transform="translate(138.2)" d="M0 0H14.1V4.1H5.1V7H13.3V10.9H5.1V13.9H14.3V18H0Z"/>
+    <path transform="translate(154.7)" d="M0 0H8.9Q16.3 0 16.3 6.2 16.3 10.2 12.9 11.7L17.1 18H11.2L7.7 12.5H5.2V18H0ZM5.2 4.1V8.5H8.5Q11.1 8.5 11.1 6.3 11.1 4.1 8.5 4.1Z"/>
+    <path transform="translate(173.3)" d="M0 4H5.1V9H0ZM0 13H5.1V18H0Z"/>
+  </g>
+
+  <!-- EXPERIMENTAL -->
+  <g class="badge-experimental" fill="#101113" fill-rule="evenodd" transform="translate(0 16)">
+    <path transform="translate(187)" d="M0 0H14.1V4.1H5.1V7H13.3V10.9H5.1V13.9H14.3V18H0Z"/>
+    <path transform="translate(202.5)" d="M0 0H6L9.4 5.3 12.8 0H18.7L12.5 8.8 18.9 18H12.8L9.3 12.4 5.7 18H-.2L6.2 8.9Z"/>
+    <path transform="translate(222.8)" d="M0 0H8.5Q15.9 0 15.9 6.5 15.9 13 8.5 13H5.2V18H0ZM5.2 4.1V8.9H8.1Q10.7 8.9 10.7 6.5 10.7 4.1 8.1 4.1Z"/>
+    <path transform="translate(240.6)" d="M0 0H14.1V4.1H5.1V7H13.3V10.9H5.1V13.9H14.3V18H0Z"/>
+    <path transform="translate(257.1)" d="M0 0H8.9Q16.3 0 16.3 6.2 16.3 10.2 12.9 11.7L17.1 18H11.2L7.7 12.5H5.2V18H0ZM5.2 4.1V8.5H8.5Q11.1 8.5 11.1 6.3 11.1 4.1 8.5 4.1Z"/>
+    <path transform="translate(276)" d="M0 0H5.2V18H0Z"/>
+    <path transform="translate(284.1)" d="M0 18V0H6.5L10.6 10.2 14.7 0H21.2V18H16.3V7.4L12.4 17H8.7L4.8 7.4V18Z"/>
+    <path transform="translate(308.2)" d="M0 0H14.1V4.1H5.1V7H13.3V10.9H5.1V13.9H14.3V18H0Z"/>
+    <path transform="translate(324.7)" d="M0 18V0H4.9L12.1 9.7V0H17.1V18H12.3L5 8.2V18Z"/>
+    <path transform="translate(343.6)" d="M0 0H16.6V4.5H10.9V18H5.7V4.5H0Z"/>
+    <path transform="translate(359.2)" d="M0 18 6.8 0H13L19.8 18H14.2L13.1 14.7H6.5L5.4 18ZM7.8 10.8H11.8L9.8 4.8Z"/>
+    <path transform="translate(380.3)" d="M0 0H5.2V13.5H14.1V18H0Z"/>
+  </g>
+</svg>

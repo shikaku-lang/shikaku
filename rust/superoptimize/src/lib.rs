@@ -32,9 +32,11 @@ use search::{Operation, Recipe};
 /// Minimize modeled bytes with `size` or static instructions with
 /// `speed`. Use `none` as a control.
 ///
+/// **Experimental. Do not use in production, especially for cryptography.**
+///
 /// `constant_time` filters candidates by the trace model in the crate
 /// documentation. Every parameter is secret unless marked `#[public]`.
-/// This experimental filter cannot certify the final executable.
+/// This filter cannot certify the final executable.
 ///
 /// ```compile_fail
 /// use superoptimize::superoptimize;

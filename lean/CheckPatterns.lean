@@ -74,7 +74,7 @@ private def examples : IO Unit := do
     ([1, 0x20, 4, 0, 255], .error .recognition)]
 
 private def shifts : IO Unit := do
-  let source ← IO.FS.readFile "../examples/pi32v2-asr.shk"
+  let source ← IO.FS.readFile "../superoptimize/pi32v2/asr-bytes.shk"
   let .ok entry := Surface.checkNamed source | throw <| IO.userError "invalid shift policy"
   let code ← build source
   let p ← validate code

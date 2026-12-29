@@ -16,7 +16,7 @@
    "name": "shikaku",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
-   "dir": "../../lean",
+   "dir": "..",
    "copy": false,
    "configFile": "lakefile.toml"}],
  "name": "superoptimize",

@@ -83,7 +83,7 @@ pub(super) fn guards(op: Operation, y: &Ident, body: &Block) -> impl ToTokens {
 /// Rebind the two parameter names to the low word and the correction
 /// mask. This avoids introducing temporaries that could shadow names
 /// in the caller. The mask is zero for a representable result and -1
-/// otherwise. See tests/superoptimize/Saturation.lean for both proofs.
+/// otherwise. See lean/superoptimize/Saturation.lean for both proofs.
 pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> impl ToTokens {
     let setup = match op {
         Operation::Sum => {

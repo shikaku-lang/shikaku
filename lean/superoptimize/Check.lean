@@ -1,13 +1,15 @@
-import Superoptimize
+import pi32v2.Shift
+import Policy
 import Shikaku.ByteFrontend
 import Shikaku.Bindings
 
 /-!
 # Replay the path from a named Shikaku rule to a Rust checker
 
-Run from tests/superoptimize/ after building the modules. Fail on any
+Run from lean/superoptimize/ after building the modules. Fail on any
 difference between the assembled trees and their compiled sources.
-The scalar Rust evaluator shipped in the crate uses decoded shifts.
+The macro runs the cost policy in the Rust VM and uses a generated
+scalar evaluator for decoded shifts.
 The binary policy receives only the six machine-code bytes. Compile
 it in memory so this check also works without a bytecode file.
 -/
@@ -49,12 +51,12 @@ private def instruction (lo hi : String) : IO Asr := do
 /-- Compile the binary pattern, checking its complete layout, instruction
 stream, and budgets against the program used for the proof. -/
 private def binaryPolicy : IO Shikaku.Pattern.Validated := do
-  let source ← IO.FS.readFile "../../examples/pi32v2-asr.shk"
+  let source ← IO.FS.readFile "../../superoptimize/pi32v2/asr-bytes.shk"
   let code ← match Shikaku.compileProgram source with
     | .error msg => throw <| IO.userError msg
     | .ok code => pure code
   unless code == Shikaku.Pattern.encode Raw.program Raw.layouts do
-    throw <| IO.userError "pi32v2-asr.shk differs from the binary rule"
+    throw <| IO.userError "pi32v2/asr-bytes.shk differs from the binary rule"
   let some p := Shikaku.Pattern.validate code
     | throw <| IO.userError "invalid binary program"
   unless p.steps == 82 && p.peak == 13 && p.pairs == 0 && p.reads == 18 do
@@ -83,8 +85,20 @@ private def solve (p : Shikaku.Pattern.Validated) (a b : Asr) (candidate : List 
   let (lo, hi) := encode c
   IO.println s!"{lo.toHex} {hi.toHex}"
 
+/-- Bind the policy theorem to the actual named program. In particular,
+changing a slot assignment or an inclusive bound in the source must
+fail this check, even if the Rust bindings have been regenerated. -/
+private def checkPolicy : IO Unit := do
+  let source ← IO.FS.readFile "../../superoptimize/policy.shk"
+  let bytes ← match Shikaku.compileSource source with
+    | .error msg => throw <| IO.userError msg
+    | .ok bytes => pure bytes
+  unless bytes == Policy.program do
+    throw <| IO.userError "policy.shk differs from the proved cost and disclosure policy"
+
 def main (args : List String) : IO Unit := do
-  let source ← IO.FS.readFile "../../examples/asr.shk"
+  checkPolicy
+  let source ← IO.FS.readFile "../../superoptimize/pi32v2/asr.shk"
   let bytes ← match Shikaku.compileSource source with
     | .error msg => throw <| IO.userError msg
     | .ok bytes => pure bytes
@@ -110,7 +124,7 @@ def main (args : List String) : IO Unit := do
     discard <| check p ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 0⟩
     let .error .recognition := p.evaluate {} [[0, 0xa7, 0xbb, 0xa1], [0x8b, 0xa8]] 82 0 18
       | throw <| IO.userError "malformed ASR did not fail recognition"
-    IO.println "Matched both Shikaku programs and the Rust checker."
+    IO.println "Matched the cost policy, both shift programs, and the Rust shift checker."
   | lo₁ :: hi₁ :: lo₂ :: hi₂ :: rest =>
     solve p (← instruction lo₁ hi₁) (← instruction lo₂ hi₂) rest
   | _ => throw <| IO.userError "expected two source instructions and an optional candidate"
