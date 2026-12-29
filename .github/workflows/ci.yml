@@ -3,8 +3,7 @@ name: CI
 on:
   push:
     # publish.yml calls this workflow on Rust release tags.
-    branches: ['**']
-    tags-ignore: ['rust/shikaku/v*', 'rust/shikaku-sat/v*']
+    branches: [main]
   pull_request:
   workflow_call:
 
@@ -126,6 +125,26 @@ jobs:
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
+      - name: Reproduce the Shikaku cost and disclosure policy
+        run: |
+          lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/superoptimize.shk .lake/policy.rs
+          cmp .lake/policy.rs ../rust/superoptimize/src/policy.rs
+      - name: Replay magnitude and shift proofs and reproduce the shift checkers
+        working-directory: tests/superoptimize
+        run: |
+          lake build
+          lake env lean -DwarningAsError=true --run Check.lean
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Superoptimize
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Superoptimize -- \
+            Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
+            Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
+            Superoptimize.carry_matters Superoptimize.Raw.accepts_iff \
+            Superoptimize.Raw.minimum > .lake/proofs.ndjson
+          nanoda_bin ../../lean/tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Abs -- \
+            Superoptimize.Abs.signed_max \
+            Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct > .lake/proofs.ndjson
+          nanoda_bin ../../lean/tools/nanoda.json
       - name: Check byte contracts, admission, and interface identity
         run: |
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
@@ -273,6 +292,23 @@ jobs:
           cargo +stable fmt --all --check
           cargo +stable clippy --locked --workspace --all-targets -- -D warnings
           cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Test and package the procedural macro
+        run: |
+          cargo +stable test --locked -p superoptimize
+          cargo +stable package --locked -p superoptimize
+      - name: Check the no_std caller and compare witnesses with the VM
+        working-directory: tests/superoptimize
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
+      - name: Cross-compile the same caller on standard embedded targets
+        working-directory: tests/superoptimize
+        run: |
+          for target in aarch64-unknown-none thumbv6m-none-eabi thumbv7em-none-eabihf riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf; do
+            rustup target add --toolchain stable "$target"
+            cargo +stable build --locked --release --target "$target"
+          done
       - name: Check the isolated Wasm test driver
         working-directory: tests/wasm
         run: |

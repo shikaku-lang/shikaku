@@ -1,0 +1,9 @@
+load sections .text from file
+starting from <probe>
+with concrete stack pointer
+@[rsp, 8] := 0x00000000ffff0000
+DF := 0
+edi := secret
+reach 0x00000000ffff0000
+halt at 0x00000000ffff0000
+explore all

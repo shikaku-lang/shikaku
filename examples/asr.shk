@@ -1,0 +1,38 @@
+// The decoder supplies low register numbers and effective counts in 1..32.
+// In particular, a zero count field means 32. The first two instructions
+// are fixed. The builder infers the two registers and searches the count.
+// For r0 shifted by 15 and then 8, the only accepted count is 23.
+struct Shift {
+    src: u64,
+    dst: u64,
+    count: u64,
+}
+
+// At 31 the result has only sign bits, but carry still reads bit 30.
+// At 32 and above, both the result and the carry come from bit 31.
+predicate sign_fill(a: Shift, b: Shift, c: Shift) {
+    require c.count == 32;
+    require 32 <= a.count + b.count;
+}
+
+predicate replaces(a: Shift, b: Shift, c: Shift) {
+    // The second instruction must consume and overwrite the intermediate.
+    // This lets us keep every register observable at the exit.
+    require b.src == a.dst;
+    require b.dst == a.dst;
+    require c.src == a.src;
+    require c.dst == a.dst;
+    require a.count + b.count == c.count || sign_fill(a, b, c);
+}
+
+entry replaces {
+    a.src = word:0;
+    a.dst = word:1;
+    a.count = word:2;
+    b.src = word:3;
+    b.dst = word:4;
+    b.count = word:5;
+    c.src = word:6;
+    c.dst = word:7;
+    c.count = word:8;
+}

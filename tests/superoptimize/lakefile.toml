@@ -1,0 +1,19 @@
+name = "superoptimize"
+defaultTargets = ["Superoptimize"]
+
+[leanOptions]
+autoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "shikaku"
+path = "../../lean"
+
+[[require]]
+name = "pi32v2-lean"
+git = "https://github.com/fm1-rust/pi32v2-lean.git"
+rev = "c80da73d30c256c00bb8a64132cbb29ab9d66558"
+
+[[lean_lib]]
+name = "Superoptimize"
+roots = ["Abs", "Check", "Fold", "Superoptimize"]
