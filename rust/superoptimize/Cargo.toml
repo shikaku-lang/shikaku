@@ -1,0 +1,18 @@
+[package]
+name = "superoptimize"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+description = "Compile-time search for cheaper integer expressions with Shikaku predicates"
+repository = "https://github.com/shikaku-lang/shikaku"
+license = "MIT OR Apache-2.0"
+keywords = ["superoptimization", "pi32v2", "shikaku", "dsp"]
+categories = ["compilers", "embedded"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+quote = "1"
+shikaku = "0.1.1"
+syn = { version = "3", features = ["full"] }

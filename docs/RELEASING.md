@@ -4,12 +4,17 @@ Each new release tag selects one workspace package. The interpreter
 is the default member of [the workspace](../rust/Cargo.toml). Its major
 and minor versions identify the [language and bytecode](GRAMMAR.md).
 The [SAT solver](../rust/shikaku-sat/) has its own version. The first
-release of each crate was published manually.
+releases of the interpreter and solver were published manually.
+
+The [procedural macro](../rust/superoptimize/) also has its own version.
+See [the manual release instructions](#publish-superoptimize-manually)
+for `superoptimize`. The tag workflow covers only the interpreter and solver.
 
 ## One-time setup
 
-Use the same [workflow](../.github/workflows/publish.yml) for both crates.
-Give each crate its own environment and matching tag rule.
+Use the same [workflow](../.github/workflows/publish.yml) for the
+interpreter and solver. Give each crate its own environment and
+matching tag rule.
 
 | Crate and crates.io setup link | GitHub environment | Allowed tags |
 | --- | --- | --- |
@@ -35,15 +40,23 @@ can select a release commit. No long-lived registry token is needed.
 
 ## Cut a release
 
-Update the selected crate's manifest and its entry in `rust/Cargo.lock`.
+For the interpreter or solver, update the selected crate's manifest
+and its entry in `rust/Cargo.lock`.
 Move the corresponding changelog entries from `Unreleased` to a dated
 version heading, using the UTC release date. Leave an empty `Unreleased`
 heading for the next change.
 
-- For [shikaku](../rust/CHANGELOG.md), update the version in
-  `tests/wasm/Cargo.lock` and check the driver from `rust/` with
-  `cargo check --locked --manifest-path ../tests/wasm/Cargo.toml`.
-  Keep the changelog's release comparison links current.
+- For [shikaku](../rust/CHANGELOG.md), update the local interpreter's
+  version in `tests/wasm/Cargo.lock` and `tests/superoptimize/Cargo.lock`.
+  The latter also contains the published VM used by the macro. Keep
+  that dependency separate. Check both drivers from `rust/` and keep
+  the changelog's release comparison links current.
+
+  ```sh
+  cargo check --locked --manifest-path ../tests/wasm/Cargo.toml
+  cargo test --locked --manifest-path ../tests/superoptimize/Cargo.toml
+  ```
+
 - For [shikaku-sat](../rust/shikaku-sat/CHANGELOG.md), run the
   [proof replay](../lean/lrat/README.md#replay-and-regenerate).
   Check both licenses and upstream attribution in the archive.
@@ -72,3 +85,20 @@ commit. Only the final job can request a short-lived token. Before retrying
 an upload, check the published versions of [shikaku](https://crates.io/crates/shikaku/versions)
 or [shikaku-sat](https://crates.io/crates/shikaku-sat/versions). Rerun the
 failed job for a transient failure. Do not move an existing tag.
+
+## Publish superoptimize manually
+
+For the first release, check the version in
+[`rust/superoptimize/Cargo.toml`](../rust/superoptimize/Cargo.toml),
+`rust/Cargo.lock`, and `tests/superoptimize/Cargo.lock`. Date the
+[changelog](../rust/superoptimize/CHANGELOG.md) as described above.
+Review the [proofs](../tests/superoptimize/), [target measurements](../tests/superoptimize/probes/),
+and [BINSEC checks](../tests/superoptimize/binsec/) for the release commit.
+
+From `rust/` on a clean checkout, check that the archive includes both
+licenses and the generated `src/checker.rs` and `src/policy.rs` modules.
+
+```sh
+cargo package --locked --list -p superoptimize
+cargo publish --locked --dry-run --registry crates-io -p superoptimize
+```

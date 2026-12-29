@@ -294,6 +294,53 @@ checks, [byte contracts](GRAMMAR.md#byte-contracts), and
 [interface](INTERFACE.md). Validate the new costs independently and
 say which budgets the comparison assumes.
 
+### Can an instruction be a witness?
+
+Suppose two stages of a fixed-point calculation discard 15 and then
+8 fractional bits. Can we replace both shifts with one instruction?
+
+```rust
+#[superoptimize(size)]
+fn rescale(product: i32) -> i32 {
+    (product >> 15) >> 8
+}
+```
+
+In [`replaces(a, b, c)`](../examples/asr.shk), fix the two original
+instructions `a` and `b`. Leave `c` blank. The [attribute](../rust/superoptimize/)
+fixes the input and output registers and tries the 32 possible shift
+fields on pi32v2. The checker accepts a shift by 23. It never sees
+the product.
+
+What counts as equivalent depends on what the caller can observe.
+Try shifts by 31 and 1 instead. The first shift fills the register
+with copies of the sign bit. The second leaves that value alone.
+Can we delete it? A Rust function returning the word can. A machine
+instruction that branches on carry can distinguish the two sequences.
+The [counterexample](../tests/superoptimize/Superoptimize.lean) uses
+`0x4000_0000`, where the last two bits shifted out differ.
+
+Why can we call this a minimum? The [proof](../tests/superoptimize/Superoptimize.lean)
+has two parts. First, the accepted instruction produces the same
+registers and flags for every starting state. Second, a cheaper sequence
+of these shifts would have to be empty. Start with a zero input and
+the zero flag clear. Shifting sets the flag. Doing nothing leaves it
+clear. That one counterexample rules out every cheaper sequence in
+this instruction set.
+
+The [binary pattern](../examples/pi32v2-asr.shk) poses the same question
+about the raw bytes. The [comparison](../tests/superoptimize/vm.rs)
+checks all 32 x 32 x 32 counts with a fixed register chain.
+
+Can a cheaper candidate reveal more? The original x86-64 implementation
+of [saturating magnitude](../tests/superoptimize/probes/) branches on
+the input in the measured build. If that input is secret, the
+[selection rule](../examples/superoptimize.shk) must exclude the
+branch before it compares costs. If the caller declares the input
+public, either implementation can compete. The cheaper alternative
+still wins here. The [independent check](../tests/superoptimize/binsec/)
+asks whether the compiled code respects the assumed trace.
+
 ### How should we order witnesses?
 
 **A witness establishes viability. An ordering tells us which witnesses

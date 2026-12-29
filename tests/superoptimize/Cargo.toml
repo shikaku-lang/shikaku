@@ -1,0 +1,18 @@
+[package]
+name = "superoptimize-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "probes/magnitude.rs"
+
+[dependencies]
+superoptimize = { path = "../../rust/superoptimize" }
+
+[dev-dependencies]
+shikaku = { path = "../../rust" }
+
+[[test]]
+name = "vm"
+path = "vm.rs"
