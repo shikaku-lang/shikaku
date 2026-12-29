@@ -4,7 +4,7 @@ on:
   push:
     # publish.yml calls this workflow on Rust release tags.
     branches: ['**']
-    tags-ignore: ['rust/shikaku/v*']
+    tags-ignore: ['rust/shikaku/v*', 'rust/shikaku-sat/v*']
   pull_request:
   workflow_call:
 
