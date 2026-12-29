@@ -1,14 +1,15 @@
 # Check a proposed optimization
 
-## Can we compute a saturating magnitude more cheaply?
+## Can we compute a saturating magnitude or negation more cheaply?
 
 The [Rust caller](probes/magnitude.rs) asks for the same result on
 x86-64, AArch64, Thumbv6-M, Thumbv7E-M, RV32IMAC, RV64GC, and pi32v2.
 Start with three separate questions.
 
 1. Does each correction return the right value for every input?
-   [Abs.lean](Abs.lean) proves both corrections against mathematical
-   magnitude capped at the largest signed 32-bit integer.
+   [Abs.lean](Abs.lean) proves the XOR and addition corrections for
+   magnitude and negation. Each specification caps the mathematical
+   result at the largest signed 32-bit integer.
 2. Which candidate has the lowest cost for this request?
    [The host](../../rust/superoptimize/src/search.rs) supplies measured
    costs and trace classifications. The published Shikaku VM checks
@@ -16,8 +17,9 @@ Start with three separate questions.
    next limit to one less than the winning cost. A tie keeps the first
    choice. If no candidate qualifies, the request fails.
 3. Does the build support the model? [Measure the object](probes/)
-   and [check two compiled functions with BINSEC](binsec/). Changing the
-   compiler or its flags can change both cost and observable behavior.
+   and [check both operations with BINSEC](binsec/) on x86-64 and
+   AArch64. Changing the compiler or its flags can change both cost
+   and observable behavior.
 
 The published VM can check `fits`. The shift rule below also uses
 bounded sums, and the binary version needs pattern matching. To keep
@@ -108,20 +110,31 @@ recognizer, macro parser, and Rust compiler are outside that proof.
 ## Change the rule
 
 The [Lake manifest](lake-manifest.json) pins the ISA model and uses the
-local Shikaku compiler. Run the following after editing the policy or
-the compiler. The check first compares the compiled policy against the
-assembled Lean tree, then reproduces the scalar Rust bindings and the
-binary program byte for byte.
+local Shikaku compiler. [Check.lean](Check.lean) compares both compiled
+policies with their assembled Lean trees in memory and checks the
+generated scalar Rust bindings byte for byte.
+
+The [binary pattern checks](../../lean/CheckPatterns.lean) generate
+`pi32v2-asr.shkc` at the repository root. Both the [interpreter
+tests](../../rust/tests/binary_patterns.rs) and the raw comparison in
+[vm.rs](vm.rs) read that same file. The Lean CI job runs them after
+generation. From this directory, reproduce the checks with the following
+commands.
 
 ```sh
 lake build
 lake env lean --run Check.lean
-cargo test --locked
+(cd ../../lean && lake env lean --run CheckPatterns.lean)
+cargo test --locked -- --include-ignored
 cargo test --locked --manifest-path ../../rust/superoptimize/Cargo.toml
 lake build Shikaku.Interface Shikaku.Wasm
 lake env lean --run ../../lean/Main.lean bindings ../../examples/superoptimize.shk .lake/policy.rs
 cmp .lake/policy.rs ../../rust/superoptimize/src/policy.rs
 ```
+
+Without Lean, `cargo test --locked` runs the scalar comparison and the
+Rust probes. It reports the raw comparison as ignored. The command above
+explicitly enables that test, which fails if the file is missing.
 
 If you intended to change the bindings, run
 `lake env lean --run Check.lean --write`, review the diff, and rerun

@@ -1,4 +1,4 @@
-//! Can the macro make a saturating magnitude smaller?
+//! How cheaply can we compute a saturating magnitude or negation?
 //!
 //! Both `baseline(-7)` and `optimized(-7)` must return 7. At `i32::MIN`
 //! even a wrapping absolute value is negative. Compare the machine code
@@ -20,8 +20,8 @@ pub fn optimized(x: i32) -> i32 {
     x.saturating_abs()
 }
 
-/// Exercise the trace model on each target that admits a magnitude.
-/// Thumbv7E-M only admits public inputs because its correction uses predication.
+/// Exercise constant-time requests on the targets with modeled traces.
+/// Leave the portable probes available on other development hosts.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "aarch64", target_endian = "little"),
@@ -58,19 +58,31 @@ pub fn optimized(x: i32) -> i32 {
         target_feature = "c",
         target_feature = "d",
         target_feature = "f"
-    )
+    ),
+    target_arch = "pi32v2"
 ))]
 pub mod traces {
     use super::*;
 
-    /// With no parameter annotation, the search must treat the input as secret.
-    #[cfg(not(all(target_arch = "arm", target_abi = "eabihf")))]
+    /// Request a fixed trace for every supported target, including Thumbv7E-M.
+    #[superoptimize(speed, constant_time)]
+    pub fn negate_ct(x: i32) -> i32 {
+        x.saturating_neg()
+    }
+
+    /// Thumbv7E-M uses predication for magnitude, so only public inputs
+    /// are allowed. The pi32v2 model covers negation alone.
+    #[cfg(not(any(
+        target_arch = "pi32v2",
+        all(target_arch = "arm", target_abi = "eabihf")
+    )))]
     #[superoptimize(speed, constant_time)]
     pub fn magnitude_ct(x: i32) -> i32 {
         x.saturating_abs()
     }
 
     /// Compare the same search with the caller declaring the input public.
+    #[cfg(not(target_arch = "pi32v2"))]
     #[superoptimize(speed, constant_time)]
     pub fn magnitude_public(#[public] x: i32) -> i32 {
         x.saturating_abs()
@@ -79,8 +91,13 @@ pub mod traces {
     #[test]
     fn trace_boundary_inputs() {
         for x in INPUTS {
-            #[cfg(not(all(target_arch = "arm", target_abi = "eabihf")))]
+            assert_eq!(negate_ct(x), negate_baseline(x));
+            #[cfg(not(any(
+                target_arch = "pi32v2",
+                all(target_arch = "arm", target_abi = "eabihf")
+            )))]
             assert_eq!(magnitude_ct(x), baseline(x));
+            #[cfg(not(target_arch = "pi32v2"))]
             assert_eq!(magnitude_public(x), baseline(x));
         }
     }
@@ -98,6 +115,31 @@ pub fn xor(x: i32) -> i32 {
 pub fn add(x: i32) -> i32 {
     let y = x.wrapping_abs();
     y.wrapping_add(y >> 31)
+}
+
+/// Invert polarity, saturating the one input whose opposite does not fit.
+#[superoptimize(none)]
+pub fn negate_baseline(x: i32) -> i32 {
+    x.saturating_neg()
+}
+
+/// The cheapest implementation can differ across targets.
+#[superoptimize(size)]
+pub fn negate_size(x: i32) -> i32 {
+    x.saturating_neg()
+}
+
+/// The sign bits of x and its wrapping negative agree at MIN and zero.
+/// Only MIN has both sign bits set, so the mask complements MIN to MAX.
+pub fn negate_xor(x: i32) -> i32 {
+    let n = x.wrapping_neg();
+    n ^ ((x & n) >> 31)
+}
+
+/// The same all-ones mask represents -1. MIN - 1 wraps to MAX.
+pub fn negate_add(x: i32) -> i32 {
+    let n = x.wrapping_neg();
+    n.wrapping_add((x & n) >> 31)
 }
 
 /// Two ordinary stages of fixed-point rescaling discard 23 bits in all.
@@ -129,6 +171,10 @@ fn boundary_inputs() {
         assert_eq!(optimized(x), expected);
         assert_eq!(xor(x), expected);
         assert_eq!(add(x), expected);
+        let inverse = negate_baseline(x);
+        assert_eq!(negate_size(x), inverse);
+        assert_eq!(negate_xor(x), inverse);
+        assert_eq!(negate_add(x), inverse);
         assert_eq!(rescale(x), shift_pair(x));
         assert_eq!(sign_mask(x), x >> 31);
     }

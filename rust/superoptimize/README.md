@@ -54,22 +54,66 @@ include the return instruction.
 | RV64GC | 32 | 16 | 10 | 6 |
 | pi32v2 | 40 | 14 | 14 | 5 |
 
+## How do I invert a sample's polarity?
+
+For signed 32-bit samples, a polarity inversion exchanges positive and
+negative values. The opposite of `i32::MIN` is 2^31, just outside the
+range. Saturating negation maps it to `i32::MAX`.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(size)]
+const fn invert(sample: i32) -> i32 {
+    sample.saturating_neg()
+}
+
+assert_eq!(invert(7), -7);
+assert_eq!(invert(-7), 7);
+assert_eq!(invert(i32::MIN), i32::MAX);
+```
+
+A negative result is ordinary here. How can we distinguish it from
+overflow? Call the wrapping negative `n`. For any nonzero input other
+than the minimum, `x` and `n` have opposite signs. At zero both sign
+bits are clear. Only at the minimum are both set. AND the two words
+and copy that sign bit to all 32 positions to get the correction mask.
+
+```rust
+fn corrected(x: i32) -> i32 {
+    let n = x.wrapping_neg();
+    n ^ ((x & n) >> 31)
+}
+
+assert_eq!(corrected(7), -7);
+assert_eq!(corrected(i32::MIN), i32::MAX);
+```
+
+The same two corrections work with this mask. The search also considers
+the original expression. On Thumbv7E-M the compiler can subtract the
+input from zero with a saturating `qsub`. Keeping that expression costs
+12 bytes, while either correction costs 14. On pi32v2 the XOR expression
+takes 12 bytes and the original takes 34. See the
+[measurements for all seven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
+
 ## What can I annotate?
 
 Use one primitive `i32` parameter and return an `i32`. The entire body
-must be either `x.saturating_abs()` or two arithmetic right shifts of
-the parameter by unsuffixed integer literals in 1 through 31. Other
-expressions cause a compile error.
+must be `x.saturating_abs()`, `x.saturating_neg()`, or two arithmetic
+right shifts of the parameter by unsuffixed integer literals in 1
+through 31. Other expressions cause a compile error.
 
 - `#[superoptimize(size)]` minimizes estimated encoded bytes.
 - `#[superoptimize(speed)]` minimizes static instruction count. Measure
   cycles in your application before drawing conclusions about speed.
 - `#[superoptimize(none)]` passes a function through for comparison.
 
-The seven profiles agree on the chosen Rust expression. It can compile
-on other targets too. The estimates come from isolated release builds
-with LLVM 23.1.8. The macro does not inspect the compiler's output.
-CPU features, optimization flags, and inlining can all change the code.
+The search chooses an expression for each target. When profiles disagree,
+`cfg` selects the winner in the caller's crate. For targets outside the
+model, ordinary requests use the first profile's portable expression.
+Estimates come from isolated release builds with LLVM 23.1.8. The macro
+does not inspect the compiler's output. CPU features, optimization flags,
+and inlining can all change the code.
 
 ## Which inputs can affect the trace?
 
@@ -102,7 +146,12 @@ Declaring it public admits that baseline, but the correction still costs
 less. The Thumbv7E-M magnitude candidates all use conditional execution
 under an IT instruction. The model conservatively counts that as an
 observation. Only the public request admits a magnitude on this profile.
-The pi32v2 profile has no trace model, so it rejects both requests.
+
+Saturating negation admits a secret input on all seven measured profiles.
+On Thumbv7E-M the subtraction runs unconditionally. On pi32v2 the XOR
+correction uses only registers and a return. The pi32v2 profile still
+rejects constant-time requests for magnitude and shifts because those
+traces are unmodeled.
 
 The macro applies a `cfg` guard in the caller. These selectors identify
 target families. For example, the two bare-metal Arm profiles use the
@@ -186,6 +235,6 @@ checks which of the 32 count fields preserves the machine state. The
 macro runs its generated Rust evaluator. The repository tests compare
 that evaluator with the development VM on both decoded instructions
 and raw bytes. The minimum proof covers the modeled shift instruction
-set. The magnitude search compares only the three listed expressions.
+set. Each saturation search compares only the three listed expressions.
 
 Licensed under either the MIT or Apache License, Version 2.0, at your option.

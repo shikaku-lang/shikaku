@@ -1,4 +1,4 @@
-# Where does a saturating magnitude get smaller?
+# Where does saturation get smaller?
 
 In [magnitude.rs](magnitude.rs), `baseline` and `optimized` have the same
 body, `x.saturating_abs()`. The first uses `#[superoptimize(none)]` to
@@ -46,6 +46,30 @@ link-time optimization, other compilers, and other flags can change
 the result. Static instruction counts give no cycle measurements or
 constant-time guarantee.
 
+## What about saturating negation?
+
+The `negate_baseline` probe leaves `x.saturating_neg()` to LLVM. Compare
+the two corrections (`negate_xor` and `negate_add`) with the size winner
+(`negate_size`) and the winner for a secret input (`negate_ct`, minimizing
+instruction count). Both searches select the same code on each target.
+As above, each cell gives bytes / static instructions.
+
+| Target | Baseline | XOR | Add | Selected | Winner |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `x86_64-unknown-linux-gnu` | 20 / 8 | 12 / 6 | 12 / 6 | 12 / 6 | XOR |
+| `aarch64-unknown-none` | 16 / 4 | 16 / 4 | 20 / 5 | 16 / 4 | XOR |
+| `thumbv6m-none-eabi` | 24 / 9 | 14 / 7 | 14 / 7 | 14 / 7 | XOR |
+| `thumbv7em-none-eabihf` | 12 / 5 | 14 / 6 | 14 / 6 | 12 / 5 | Original |
+| `riscv32imac-unknown-none-elf` | 26 / 8 | 12 / 5 | 14 / 5 | 12 / 5 | XOR |
+| `riscv64gc-unknown-none-elf` | 20 / 6 | 14 / 5 | 16 / 5 | 14 / 5 | XOR |
+| `pi32v2-unknown-none` | 34 / 12 | 12 / 5 | 12 / 5 | 12 / 5 | XOR |
+
+The baseline branches on Thumbv6-M, both RISC-V targets, and pi32v2.
+On Thumbv7E-M it subtracts from zero with an unconditional `qsub`,
+saving one instruction over either correction. AArch64 folds the sign
+shift into `eor`, tying the original. The search visits XOR first and
+keeps it on a tie.
+
 ## What does the secret input change?
 
 On x86-64 and AArch64, `magnitude_ct` treats the input as secret and
@@ -54,8 +78,9 @@ baseline branches on the sign of the input. Declaring the input public
 admits that branch, but the XOR candidate still wins on instruction
 count. LLVM emits the same code for both functions on each target,
 using a conditional move on x86-64 and a conditional negation on AArch64.
-[The BINSEC check](../binsec/) tests the compiled `magnitude_ct` for
-secret-dependent control flow and memory addresses on both targets.
+[The BINSEC checks](../binsec/) test the compiled `magnitude_ct` and
+`negate_ct` for secret-dependent control flow and memory addresses on
+both targets.
 
 Thumbv7E-M shows why the distinction matters. Both the baseline and
 the corrections use `it mi` to execute an instruction only for negative
@@ -92,6 +117,18 @@ a1 e0 00 00   r1 = 0x0 - r0
 89 bf         r1 = r0 >>> 31
 18 19         r0 ^= r1
 80 00         rts
+```
+
+For negation, `r1` holds the wrapping opposite of `r0`. AND preserves
+the sign bit only when both words are negative, which happens only at
+the minimum. The last two arithmetic instructions apply the correction.
+
+```text
+r1 = 0x0 - r0
+r0 &= r1
+r0 = r0 >>> 31
+r0 ^= r1
+rts
 ```
 
 Both shift probes emit `88 b7` and a return. [The carry example](../README.md)

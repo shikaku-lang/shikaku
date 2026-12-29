@@ -6,6 +6,13 @@ use crate::{Goal, Options, policy};
 use shikaku::{Facts, Program};
 use syn::{Meta, Stmt, parse_quote};
 
+#[derive(Clone, Copy)]
+pub(super) enum Operation {
+    Magnitude,
+    Negation,
+    Shift(u8),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Recipe {
     Original,
@@ -42,10 +49,17 @@ const fn cost(bytes: u8, instructions: u8, trace: Trace) -> Cost {
 
 struct Profile {
     arch: Arch,
-    baseline: Cost,
-    // Both corrections tied on each measured target.
-    correction: Cost,
+    magnitude: Saturation,
+    negation: Saturation,
     shift: Cost,
+}
+
+/// Both saturating operations admit the same choices, but their
+/// correction masks and measured costs differ.
+struct Saturation {
+    original: Cost,
+    xor: Cost,
+    add: Cost,
 }
 
 #[derive(Clone, Copy)]
@@ -62,8 +76,8 @@ enum Arch {
 impl Arch {
     // Expand cfg on the consumer. cfg! in the proc macro describes the
     // build host, even when the application is being cross-compiled.
-    fn selector(self) -> Option<Meta> {
-        Some(match self {
+    fn selector(self) -> Meta {
+        match self {
             Self::X86_64 => parse_quote!(target_arch = "x86_64"),
             Self::Aarch64 => parse_quote!(all(target_arch = "aarch64", target_endian = "little")),
             Self::Thumbv6m => parse_quote!(all(
@@ -100,8 +114,8 @@ impl Arch {
                 target_feature = "d",
                 target_feature = "f"
             )),
-            Self::Pi32v2 => return None,
-        })
+            Self::Pi32v2 => parse_quote!(target_arch = "pi32v2"),
+        }
     }
 }
 
@@ -111,44 +125,100 @@ impl Arch {
 const PROFILES: &[Profile] = &[
     Profile {
         arch: Arch::X86_64,
-        baseline: cost(28, 12, Input),
-        correction: cost(15, 7, Fixed),
+        magnitude: Saturation {
+            original: cost(28, 12, Input),
+            xor: cost(15, 7, Fixed),
+            add: cost(15, 7, Fixed),
+        },
+        negation: Saturation {
+            original: cost(20, 8, Fixed),
+            xor: cost(12, 6, Fixed),
+            add: cost(12, 6, Fixed),
+        },
         shift: cost(6, 3, Fixed),
     },
     Profile {
         arch: Arch::Aarch64,
-        baseline: cost(24, 6, Fixed),
-        correction: cost(16, 4, Fixed),
+        magnitude: Saturation {
+            original: cost(24, 6, Fixed),
+            xor: cost(16, 4, Fixed),
+            add: cost(16, 4, Fixed),
+        },
+        negation: Saturation {
+            original: cost(16, 4, Fixed),
+            xor: cost(16, 4, Fixed),
+            add: cost(20, 5, Fixed),
+        },
         shift: cost(8, 2, Fixed),
     },
     Profile {
         arch: Arch::Thumbv6m,
-        baseline: cost(36, 15, Input),
-        correction: cost(16, 8, Fixed),
+        magnitude: Saturation {
+            original: cost(36, 15, Input),
+            xor: cost(16, 8, Fixed),
+            add: cost(16, 8, Fixed),
+        },
+        negation: Saturation {
+            original: cost(24, 9, Input),
+            xor: cost(14, 7, Fixed),
+            add: cost(14, 7, Fixed),
+        },
         shift: cost(8, 4, Fixed),
     },
     Profile {
         arch: Arch::Thumbv7em,
-        baseline: cost(16, 7, Input),
-        correction: cost(16, 7, Input),
+        magnitude: Saturation {
+            original: cost(16, 7, Input),
+            xor: cost(16, 7, Input),
+            add: cost(16, 7, Input),
+        },
+        negation: Saturation {
+            original: cost(12, 5, Fixed),
+            xor: cost(14, 6, Fixed),
+            add: cost(14, 6, Fixed),
+        },
         shift: cost(8, 4, Fixed),
     },
     Profile {
         arch: Arch::Rv32imac,
-        baseline: cost(36, 11, Input),
-        correction: cost(16, 6, Fixed),
+        magnitude: Saturation {
+            original: cost(36, 11, Input),
+            xor: cost(16, 6, Fixed),
+            add: cost(16, 6, Fixed),
+        },
+        negation: Saturation {
+            original: cost(26, 8, Input),
+            xor: cost(12, 5, Fixed),
+            add: cost(14, 5, Fixed),
+        },
         shift: cost(4, 2, Fixed),
     },
     Profile {
         arch: Arch::Rv64gc,
-        baseline: cost(32, 10, Input),
-        correction: cost(16, 6, Fixed),
+        magnitude: Saturation {
+            original: cost(32, 10, Input),
+            xor: cost(16, 6, Fixed),
+            add: cost(16, 6, Fixed),
+        },
+        negation: Saturation {
+            original: cost(20, 6, Input),
+            xor: cost(14, 5, Fixed),
+            add: cost(16, 5, Fixed),
+        },
         shift: cost(4, 2, Fixed),
     },
     Profile {
         arch: Arch::Pi32v2,
-        baseline: cost(40, 14, Unknown),
-        correction: cost(14, 5, Unknown),
+        magnitude: Saturation {
+            original: cost(40, 14, Unknown),
+            xor: cost(14, 5, Unknown),
+            add: cost(14, 5, Unknown),
+        },
+        negation: Saturation {
+            original: cost(34, 12, Input),
+            xor: cost(12, 5, Fixed),
+            add: cost(12, 5, Fixed),
+        },
         shift: cost(4, 2, Unknown),
     },
 ];
@@ -206,67 +276,141 @@ fn best(
     Ok(winner)
 }
 
-/// Each profile searches independently. Require a common portable
-/// expression across all admitted profiles. A new backend with a
-/// different optimum will need explicit dispatch at the call site.
+/// The build host can compare all profiles, but only the caller knows
+/// its target. Emit cfg branches only for exceptions to the first choice.
+pub(super) struct Selection {
+    pub default: Recipe,
+    pub alternatives: Vec<(Meta, Recipe)>,
+    pub guards: Vec<Stmt>,
+}
+
+impl Profile {
+    fn choose(
+        &self,
+        vm: &Program<'_>,
+        options: Options,
+        public: bool,
+        op: Operation,
+    ) -> Result<Option<Recipe>, shikaku::Error> {
+        let costs = match op {
+            Operation::Magnitude => &self.magnitude,
+            Operation::Negation => &self.negation,
+            Operation::Shift(count) => {
+                return best(vm, options, public, &[(Recipe::Shift(count), self.shift)]);
+            }
+        };
+        let candidates = [
+            (Recipe::Xor, costs.xor),
+            (Recipe::Add, costs.add),
+            (Recipe::Original, costs.original),
+        ];
+        best(vm, options, public, &candidates)
+    }
+}
+
+/// Unmodeled targets can use the first portable recipe for an ordinary
+/// request. A constant-time request also requires an admitted profile.
 pub(super) fn select(
     options: Options,
     public: bool,
-    shift: Option<u8>,
+    op: Operation,
     site: &syn::Ident,
-) -> syn::Result<(Recipe, Vec<Stmt>)> {
+) -> syn::Result<Selection> {
     let error = |msg| syn::Error::new(site.span(), msg);
     let vm =
         Program::validate(policy::PROGRAM).map_err(|_| error("invalid Shikaku cost policy"))?;
-    let mut winner = None;
+    let mut default = None;
+    let mut alternatives = Vec::new();
     let mut selectors = Vec::new();
     let mut guards = Vec::new();
-    for p in PROFILES {
-        let candidates: &[_] = match shift {
-            Some(count) => &[(Recipe::Shift(count), p.shift)],
-            None => &[
-                (Recipe::Xor, p.correction),
-                (Recipe::Add, p.correction),
-                (Recipe::Original, p.baseline),
-            ],
+    let mut custom = Vec::new();
+    for profile in PROFILES {
+        let Some(recipe) = profile
+            .choose(&vm, options, public, op)
+            .map_err(|_| error("could not evaluate Shikaku cost policy"))?
+        else {
+            continue;
         };
-        let choice = best(&vm, options, public, candidates)
-            .map_err(|_| error("could not evaluate Shikaku cost policy"))?;
-        if let Some(recipe) = choice {
-            if winner.is_some_and(|previous| previous != recipe) {
-                return Err(error("target profiles require different recipes"));
-            }
-            winner = Some(recipe);
-            if options.constant_time {
-                if let Some(selector) = p.arch.selector() {
-                    // On Rust 1.85, bare-metal Armv4T and Armv5TE have
-                    // the same cfg as Thumbv6-M. Only the latter provides
-                    // 32-bit atomic loads and stores without compare-exchange.
-                    // Require the type without emitting an atomic operation.
-                    if matches!(p.arch, Arch::Thumbv6m) {
-                        guards.push(parse_quote! {
-                            #[cfg(#selector)]
-                            const _: usize = ::core::mem::size_of::<::core::sync::atomic::AtomicU32>();
-                        });
-                    }
-                    selectors.push(selector);
-                }
-            }
+        if *default.get_or_insert(recipe) != recipe {
+            alternatives.push((profile.arch.selector(), recipe));
+        }
+        if !options.constant_time {
+            continue;
+        }
+        let selector = profile.arch.selector();
+        // On Rust 1.85, bare-metal Armv4T and Armv5TE have the same
+        // cfg as Thumbv6-M. Only the latter provides 32-bit atomic loads
+        // and stores. Require the type without emitting any operations.
+        if matches!(profile.arch, Arch::Thumbv6m) {
+            guards.push(parse_quote! {
+                #[cfg(#selector)]
+                const _: usize = ::core::mem::size_of::<::core::sync::atomic::AtomicU32>();
+            });
+        }
+        // The upstream compiler does not recognize pi32v2 in check-cfg.
+        // Test custom targets only after ruling out built-in families.
+        if matches!(profile.arch, Arch::Pi32v2) {
+            custom.push(selector);
+        } else {
+            selectors.push(selector);
         }
     }
-    let recipe = winner.ok_or_else(|| error("no admissible recipe"))?;
+    let default = default.ok_or_else(|| error("no admissible recipe"))?;
     if options.constant_time {
         guards.push(parse_quote! {
             #[cfg(not(any(#(#selectors),*)))]
-            ::core::compile_error!("no constant_time recipe for this target and input policy");
+            #[allow(unexpected_cfgs)]
+            {
+                #[cfg(not(any(#(#custom),*)))]
+                ::core::compile_error!("no constant_time recipe for this target and input policy");
+            }
         });
     }
-    Ok((recipe, guards))
+    Ok(Selection {
+        default,
+        alternatives,
+        guards,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negation_respects_native_saturating_subtraction() {
+        let vm = Program::validate(policy::PROGRAM).unwrap();
+        for profile in PROFILES {
+            // Thumbv7E-M has a shorter saturating subtraction. Every
+            // other profile chooses XOR, including ties with ADD.
+            let expected = match profile.arch {
+                Arch::Thumbv7em => Recipe::Original,
+                _ => Recipe::Xor,
+            };
+            for goal in [Goal::Size, Goal::Speed] {
+                for (constant_time, public) in [(false, false), (true, false), (true, true)] {
+                    let options = Options {
+                        goal,
+                        constant_time,
+                    };
+                    assert_eq!(
+                        profile.choose(&vm, options, public, Operation::Negation),
+                        Ok(Some(expected))
+                    );
+                    if constant_time && matches!(profile.arch, Arch::Pi32v2) {
+                        assert_eq!(
+                            profile.choose(&vm, options, public, Operation::Magnitude),
+                            Ok(None)
+                        );
+                        assert_eq!(
+                            profile.choose(&vm, options, public, Operation::Shift(23)),
+                            Ok(None)
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn disclosure_and_cost_bounds_match_the_written_policy() {

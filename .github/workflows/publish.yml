@@ -2,7 +2,7 @@ name: Publish a Rust crate to crates.io
 
 on:
   push:
-    tags: ['rust/shikaku/v*', 'rust/shikaku-sat/v*']
+    tags: ['rust/shikaku/v*', 'rust/shikaku-sat/v*', 'rust/superoptimize/v*']
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
             exit 1
           }
 
-          # Only these two package and environment pairs may reach the
+          # Only these package and environment pairs may reach the
           # credentialed job. Check the entire tag against Cargo's version.
           case "$GITHUB_REF_NAME" in
             rust/shikaku/v*)
@@ -46,6 +46,10 @@ jobs:
             rust/shikaku-sat/v*)
               package=shikaku-sat
               environment=publish-sat
+              ;;
+            rust/superoptimize/v*)
+              package=superoptimize
+              environment=publish
               ;;
             *)
               echo "::error::Unknown release tag."
@@ -67,6 +71,8 @@ jobs:
   ci:
     needs: verify
     uses: ./.github/workflows/ci.yml
+    with:
+      package: ${{ needs.verify.outputs.package }}
 
   publish:
     needs: [verify, ci]
