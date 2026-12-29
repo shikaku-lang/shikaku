@@ -20,6 +20,9 @@ Notable changes to the `shikaku` crate follow
   compare whole views. Pass the byte table and a byte pair budget
   alongside scalar facts and the instruction budget. The original
   `Program` and C API continue to accept only marker `01`.
+- Use `patterns::Program` for marker `03` programs that destructure
+  byte inputs. Supply a separate byte read budget for integer fields.
+  A mismatched pattern returns `RecognitionFailed` before the decision.
 
 ### Changed
 

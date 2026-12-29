@@ -1,0 +1,12 @@
+; The reference vector for frame.shk. The outer split checks the
+; markers before reading the record from view:0. The inner split
+; binds the count, the kind, and exactly the remaining bytes.
+(bounded bytes:0 const:259)
+(split bytes:0
+  ((const:1 const:8))
+  (rest view:0 ((const:255 const:8)))
+  (split view:0
+    ((const:2 const:4) (bits:0 const:8) (bits:1 const:4))
+    (rest view:1 ())
+    (and (eq.word bits:1 const:4)
+         (eq.word bits:0 (len view:1)))))

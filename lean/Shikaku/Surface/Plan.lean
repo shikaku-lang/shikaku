@@ -1,3 +1,4 @@
+import Shikaku.PatternEval
 import Shikaku.Bytes
 import Shikaku.Surface.Parser
 import Shikaku.Surface.Selector
@@ -146,6 +147,7 @@ structure Checked where
   widths : List (UInt8 × Nat)
   guards : List (Expr .flag)
   body : Plan
+  patterns : List Pattern.Split := []
 
 private abbrev ByteResult := Except Bytes.Error
 
@@ -214,13 +216,36 @@ private def admitViews (entry : Checked) (inputs : List (List UInt8)) : ByteResu
     table := (i, ⟨c, v⟩) :: table
   return table
 
+/-- The reference evaluator substitutes the recognized integer values
+directly in the tree. Unrelated host word loads remain symbolic. -/
+def substitute (words : List (UInt8 × UInt64)) : {t : Ty} → Expr t → Expr t
+  | _, .word i => match words.lookup i with
+    | some n => .lit n
+    | none => .word i
+  | _, .not a => .not (substitute words a)
+  | _, .and a b => .and (substitute words a) (substitute words b)
+  | _, .or a b => .or (substitute words a) (substitute words b)
+  | _, .lt a b => .lt (substitute words a) (substitute words b)
+  | _, .le a b => .le (substitute words a) (substitute words b)
+  | _, .eqWord a b => .eqWord (substitute words a) (substitute words b)
+  | _, .bits op a b => .bits op (substitute words a) (substitute words b)
+  | _, .sumCmp op a b c => .sumCmp op (substitute words a) (substitute words b) (substitute words c)
+  | _, .within a b c => .within (substitute words a) (substitute words b) (substitute words c)
+  | _, e => e
+
 /-- Resolve every byte operation against one admitted snapshot. Keep
 the selector and width checks outside all user Boolean operations. -/
 def Checked.specializeBytes (entry : Checked) (inputs : List (List UInt8)) :
     Except Bytes.Error (Expr .flag) := do
-  let table ← admitViews entry inputs
+  let mut table ← admitViews entry inputs
+  let some locals := Pattern.recognize entry.patterns inputs | throw .recognition
+  for (i, bytes) in locals.views do
+    let c := Bytes.Contract.exact bytes.length.toUInt64
+    let some v := Bytes.admit c bytes | throw .recognition
+    table := (i, ⟨c, v⟩) :: table
   let policy ← resolvePlan table entry.body
-  return Widths.protect entry.widths (guardPolicy entry.guards policy)
+  let body := Widths.protect entry.widths (guardPolicy entry.guards policy)
+  return if locals.words.isEmpty then body else substitute locals.words body
 
 /-- Reference evaluation takes total scalar facts. The result is an
 error before evaluation or one Boolean decision on the supplied facts. -/

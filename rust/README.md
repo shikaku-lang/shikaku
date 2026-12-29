@@ -102,6 +102,35 @@ Use `bytes::MAX_PROGRAM_BYTES` for a marker `02` program buffer.
 The original `Program`, the `eval` example, and the C interface accept
 only marker `01`. Their calling conventions are unchanged.
 
+## Destructuring binary data
+
+The [frame policy](https://github.com/shikaku-lang/shikaku/blob/main/examples/frame.shk)
+reads an eight-bit count that starts halfway through a byte. Does it
+match the number of bytes between the header and trailer? Validate
+the marker `03` program with `shikaku::patterns::Program::validate`,
+then supply the complete frame as a single borrowed input.
+
+```rust
+use shikaku::{Facts, patterns};
+
+fn fits(program: &patterns::Program<'_>, wire: &[u8]) -> Result<bool, patterns::Error> {
+    program.evaluate(Facts::default(), &[wire], 15, 0, 6)
+}
+```
+
+In hex, `01 20 24 00 91 FF` carries two bytes and returns `Ok(true)`.
+Changing `24` to `04` says there are zero bytes and returns `Ok(false)`.
+With only `01 20 FF`, the header is incomplete. Recognition stops with
+`Err(patterns::Error::RecognitionFailed)` before the comparison.
+
+Two splits, five fields, and eight body instructions cost 15 steps.
+No whole views are compared, so the pair budget is zero. The two
+markers, tag, and kind each cost one byte read. The count touches two
+bytes, bringing the read budget to six. Check `instruction_count()`
+and `requirements()` for each policy. The VM stores up to 32 local
+words and 32 local views without allocating. Use
+`patterns::MAX_PROGRAM_BYTES` for a marker `03` program buffer.
+
 ## Calling from C
 
 Enable `ffi` for the allocation-free C interface. Add `std` for a

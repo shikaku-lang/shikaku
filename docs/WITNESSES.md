@@ -281,8 +281,9 @@ Give the relation two proved alternatives for `!(a <= b)` on words.
 | Reversed | Load `b`, load `a`, compare with `<` | 3 |
 
 Both read the same slots and need a peak of two stack entries. The
-second wins on instruction count among these two choices. Discovering
-the rewrite is a separate problem from choosing it.
+second saves one instruction. We can
+[discover the rewrite offline](#can-we-discover-optimizations-offline)
+and prove it for every pair of word slots.
 
 A tempting rewrite of `x == x` to `true` shows why equivalence on total
 facts is insufficient. If `x` reads `word:7`, the original expression
@@ -629,12 +630,72 @@ witness. So that one check also decides feasibility. This assumes a total
 some viable `w` is smaller than `g(x)`. Exhausting a grammar only rules
 out programs in that grammar.
 
-The [scalar builder](#can-a-checker-produce-a-compiler) needs no solver
-because each expression has one applicable rule. A better target for
-search is the [three-instruction comparison](#what-would-an-optimizer-choose).
-Give the solver a budget, typed loads, and comparisons. Let it discover
-the operand order. Prove the rewrite once in Lean and let every subsequent
-compilation use it directly.
+### Can we discover optimizations offline?
+
+**Search offline. Prove the rewrite once in Lean.** The
+[scalar builder](#can-a-checker-produce-a-compiler) needs no solver
+because each expression has one applicable rule. A solver could help
+us improve on the code for `!(a <= b)`. Why pay for that search every
+time we compile a policy?
+
+Try two ways to find the [shorter comparison](#what-would-an-optimizer-choose).
+
+- **Equality saturation.** Give a tool like [`egg`][egg] two identities.
+  We can express `a <= b` as `!(b < a)` and cancel a double negation.
+  An *e-graph* records `!(a <= b)`, `!!(b < a)`, and `b < a` as equivalent.
+  The first step costs an extra instruction. A search that insists
+  on improving at every step would miss this path. Keep all three
+  forms and extract the one with the fewest VM instructions.
+- **Satisfiability modulo theories (SMT).** Give the solver two word
+  loads and one comparison. Leave the operand order and comparison
+  open. Ask for a program that agrees with the original for every
+  pair of words. The [counterexample loop](#how-would-we-automate-the-search)
+  above lets us start with a few pairs and add any that break a proposal.
+
+Either search could suggest `b < a`. How do we check it once for every
+policy? Let `i` and `j` be the slots holding `a` and `b`, `p` the instructions
+before the match, and `k` the instructions after it. For any facts `f`
+and starting stack `s`, both programs must give the same VM result and
+require the same input table lengths. After [building Shikaku](LEAN.md#ask-lean),
+run `lake env lean --stdin` from `lean/` with the following proof.
+
+```lean
+import Shikaku.Codegen
+open Shikaku
+
+theorem reverseComparison (i j : UInt8) (f : Facts) (s : Stack) (p k : List Op) :
+    let direct := Op.word i :: .word j :: .le :: .not :: k
+    let shorter := Op.word j :: .word i :: .lt :: k
+    run f (p ++ direct) s = run f (p ++ shorter) s ∧
+    requiredInputs (p ++ direct) = requiredInputs (p ++ shorter) := by
+  constructor
+  · induction p generalizing s with
+    -- At the match, both sequences pass the same flag to k.
+    | nil => simp [run, step, ← decide_not, Nat.not_le]
+    -- An earlier step either fails on both sides or gives both the same stack.
+    | cons op p ih => cases h : step f op s <;> simp [run, h, ih]
+
+  -- Each load raises the required length to at least its index plus one.
+  -- Taking the maximum in either order gives the same bound.
+  · simp [requiredInputs, InputShape.record, Nat.max_comm, Nat.max_left_comm]
+```
+
+Try keeping the loads in their original order. The proof fails.
+For `a = 12` and `b = 20`, the original returns false and `a < b`
+returns true. Even with the correct order, the theorem leaves the
+budget out. With no surrounding code and a budget of three, only
+the shorter program fits.
+
+The search can be expensive, incomplete, or even buggy. If we cannot
+prove a proposed rule, leave it out. For a rule we keep, use its theorem
+to prove that the compiler pass applies it correctly. Ordinary compilation
+then needs only to match the pattern, emit the replacement, and
+[validate the resulting program](BACKENDS.md#validate-each-translation).
+Neither the compiler nor the VM needs the search tool.
+
+The authors of [Souper (section 3.2)][souper] generalized 40 optimizations
+by hand, checked the generalizations with Alive, and implemented them
+in the Visual C++ compiler.
 
 ### From a relation to reusable code
 
@@ -643,10 +704,10 @@ compilation use it directly.
   the grant these are the guard and the incremented age.
 - [Sketch][sketch] uses cooperating SAT queries to fill holes and look
   for counterexamples. [Synthesis of Loop-free Programs][loop-free]
-  uses satisfiability modulo theories (SMT) to choose the order and
-  wiring of a collection of operations. The constraint encoding can be
-  quadratic in the number of components. The resulting straight-line
-  program only runs the operations. Solver time is a separate cost.
+  uses SMT to choose the order and wiring of a collection of operations.
+  The constraint encoding can be quadratic in the number of components.
+  The resulting straight-line program only runs the operations. Solver
+  time is a separate cost.
 - [Arjun][arjun] can synthesize Boolean functions of the inputs, called
   *Skolem functions*, and write them as Verilog or an AND-inverter graph.
   Such a circuit can be far larger than a short program over whole words.
@@ -883,6 +944,8 @@ previous compiler's output alone would also reproduce its mistakes.
 [backbone]: https://sat.inesc-id.pt/~mikolas/ecai10.pdf#page=3
 [horn]: https://doi.org/10.1016/0743-1066(84)90014-1
 [sketch]: https://people.csail.mit.edu/asolar/papers/Solar-LezamaTBSS06.pdf#page=9
+[egg]: https://arxiv.org/pdf/2004.03082#page=5
+[souper]: https://arxiv.org/pdf/1711.04422#page=9
 [loop-free]: https://susmitjha.github.io/papers/pldi11.pdf#page=6
 [arjun]: https://github.com/meelgroup/arjun#usage
 [qsygus]: https://cseweb.ucsd.edu/~ldantoni/papers/cav18-qsygus.pdf#page=3

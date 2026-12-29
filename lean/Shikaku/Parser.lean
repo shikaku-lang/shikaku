@@ -1,4 +1,5 @@
 import Shikaku.Surface
+import Shikaku.CorePattern
 
 /-!
 # Reading a Shikaku policy
@@ -16,7 +17,7 @@ when the policy needs no byte inputs.
   [jobs and windows](../../docs/TYPES.md#source-types-and-representations)
   has already been erased.
 * [fingerprint.core.shk](../../examples/fingerprint.core.shk) declares
-  the lengths of two byte slots. `parsePlan` returns these obligations
+  the lengths of two byte slots. `parseProgram` returns these obligations
   alongside the expression for the [byte compiler](ByteCompile.lean).
 
 The [core grammar](../../docs/GRAMMAR.md#core-expressions) allows nested
@@ -62,6 +63,23 @@ private def declaration : List Item → Option (UInt8 × Bytes.Contract)
   | [.word (.scalar (.lit n)), .bytes i, .operator "bounded" _] => some (i, .bounded n)
   | _ => none
 
+/-- Narrow integer fields carry their widths through both spellings.
+Literal comparisons must fit even under negation. A sum comparison,
+on the other hand, always compares mathematical sums of whole words. -/
+private def checkWidths (widths : List (UInt8 × Nat)) (stack : List Item) : Except String Unit := do
+  let .word (.scalar right) :: .word (.scalar left) :: .operator op pos :: _ := stack
+    | return ()
+  let bitTest := op == "bits.contains" || op == "bits.intersects"
+  unless bitTest || op == "eq.word" || op == "lt" || op == "le" do return ()
+  match left, right with
+  | .word i, .lit v | .lit v, .word i =>
+    if let some w := widths.lookup i then
+      if v.toNat ≥ 2 ^ w then throw s!"byte {pos}: literal exceeds field width"
+  | .word i, .word j =>
+    if bitTest && (widths.lookup i).getD 64 != (widths.lookup j).getD 64 then
+      throw s!"byte {pos}: bit test operands must have the same width"
+  | _, _ => return ()
+
 /-- A closing parenthesis reduces exactly one call. The last argument
 is on top. Requiring the operator immediately below the arguments
 checks arity and prevents consuming an enclosing call's operands. -/
@@ -77,6 +95,7 @@ private def close (stack : List Item) (offset : Nat) (contracts : List (UInt8 ×
   -- order in .lt a b so the policy asks whether the current second
   -- precedes certificate expiry. Preserve the enclosing stack s.
   match stack with
+  | .flag a :: .operator "split" _ :: s => return .flag a :: s
   | .flag a :: .operator "not" _ :: s => return .flag (.neg a) :: s
   | .flag b :: .flag a :: .operator "and" _ :: s => return .flag (.block a [b]) :: s
   | .flag b :: .flag a :: .operator "or" _ :: s => return .flag (.either a b) :: s
@@ -113,7 +132,7 @@ private def close (stack : List Item) (offset : Nat) (contracts : List (UInt8 ×
     for item in stack do
       if let .operator name pos := item then
         let args ← match name with
-          | "not" => pure "flag"
+          | "not" | "split" => pure "flag"
           | "and" | "or" => pure "flag flag"
           | "eq.word" | "le" | "lt" | "bits.contains" | "bits.intersects" => pure "word word"
           | "eq.id" => pure "id id"
@@ -125,73 +144,73 @@ private def close (stack : List Item) (offset : Nat) (contracts : List (UInt8 ×
         throw s!"byte {pos}: expected ({name} {args})"
     throw s!"byte {offset}: unexpected ')'"
 
-/-- Parse a sequence of declarations followed by one Boolean expression.
-Only tokens in the expression count toward the instruction limit. The
-separate VM stack bound is checked during assembly. -/
-def parsePlan (source : String) : Except String (List (UInt8 × Bytes.Contract) × Surface.Plan) := do
+/-- Parse one token stream with an explicit stack, even for nested
+splits. A header consumes a flat sequence of fields and installs a
+scope until exactly one Boolean body has been read. Its obligations
+stay in the global list when restoring the enclosing names. -/
+def parseProgram (source : String) :
+    Except String (List (UInt8 × Bytes.Contract) × Surface.Plan × List Pattern.Split) := do
   if source.utf8ByteSize > 65536 then throw "source exceeds 65536 bytes"
+  let input ← tokenize source
+  let mut tokens := input
   let mut stack : List Item := []
   let mut contracts : List (UInt8 × Bytes.Contract) := []
+  let mut binds : Bindings := { words := ← hostWords input }
+  let mut scopes : List Scope := []
   let mut terms := 0
-  let mut offset := 0
-  let mut token := ""
-  let mut comment := false
 
-  -- A final newline terminates the last token even when the file ends
-  -- immediately after an atom. Comments stop at either kind of line end.
-  for c in source.push '\n' do
-    -- Offsets start at zero and count UTF-8 bytes even in a comment.
-    let pos := offset
-    offset := offset + c.utf8Size
-    let newline := c == '\n' || c == '\r'
-    if newline then comment := false
-    if comment then continue
-
-    unless newline || c == ' ' || c == '\t' || c == ';' || c == '(' || c == ')' do
-      token := token.push c
-      -- The longest valid token is the six-byte const: prefix and
-      -- the 20 decimal digits of the largest unsigned word.
-      if token.utf8ByteSize > 26 then throw s!"byte {pos}: token too long"
-      continue
-
-    -- Flush a token before consuming its delimiter, including an adjacent
-    -- parenthesis or the start of a comment.
-    if !token.isEmpty then
-      let start := pos - token.utf8ByteSize
-      terms := terms + 1
-      if terms > 1024 then throw s!"byte {start}: policy exceeds 1024 instructions"
-
-      -- Only the token immediately after '(' names an operator. Keep
-      -- that opening position for reporting a missing closing delimiter.
-      match stack with
-      | .opening left :: s => stack := .operator token left :: s
-      | _ => stack := (← atom token start) :: stack
-      token := ""
-
-    -- An opening parenthesis must be followed by an operator.
-    -- Reject consecutive openings before allocating more stack space.
-    match c with
-    | ';' => comment := true
-    | '(' =>
+  -- Each iteration consumes at least one token. Neither nesting nor
+  -- adversarial field counts can make the reader revisit a subtree.
+  for _ in [:input.length] do
+    let (t, pos) :: tail := tokens | break
+    tokens := tail
+    if t == "(" then
       if let .opening _ :: _ := stack then throw s!"byte {pos}: expected an operator"
       stack := .opening pos :: stack
-    | ')' =>
-      -- Each complete declaration accounts for exactly three tokens.
-      -- Its unique eight-bit slot bounds the table at 256 entries.
-      -- Reset the provisional count before scanning the expression.
+    else if t == ")" then
       if let some (i, contract) := declaration stack then
         if (contracts.lookup i).isSome then throw s!"byte {pos}: duplicate bytes:{i}"
         contracts := (i, contract) :: contracts
         stack := []
         terms := 0
       else
-        stack ← close stack pos contracts
-    | _ => pure ()
+        if let .flag _ :: .operator "split" _ :: _ := stack then
+          let outer :: more := scopes | throw "missing split scope"
+          binds := { binds with scope := outer }
+          scopes := more
+        checkWidths binds.widths stack
+        stack ← close stack pos (binds.views ++ contracts)
+    else
+      match stack with
+      | .opening left :: s =>
+        if t == "split" then
+          scopes := binds.scope :: scopes
+          let (after, next) ← splitHeader contracts tokens binds
+          tokens := after
+          binds := next
+        else terms := terms + 1
+        stack := .operator t left :: s
+      | _ =>
+        -- A local address may be used only through its lexical name.
+        -- In particular bytes:255 cannot reach a view:0 mapped there.
+        terms := terms + 1
+        if t.startsWith "bits:" then
+          let i ← localSlot binds.scope true (t, pos)
+          stack := .word (.scalar (.word i)) :: stack
+        else if t.startsWith "view:" then
+          let i ← localSlot binds.scope false (t, pos)
+          stack := .bytes i :: stack
+        else
+          let item ← atom t pos
+          if let .bytes i := item then
+            if (binds.views.lookup i).isSome then throw s!"byte {pos}: undeclared bytes:{i}"
+          stack := item :: stack
+      if terms + binds.steps > 1024 then throw s!"byte {pos}: policy exceeds 1024 instructions"
 
-  -- Matching the whole stack rules out a valid prefix followed by a
-  -- second policy. Any operator still on the stack awaits its ')'.
   match stack with
-  | [.flag e] => return (contracts.mergeSort fun a b => a.1 <= b.1, e)
+  | [.flag e] =>
+    let hosts := contracts.mergeSort fun a b => a.1 <= b.1
+    return (hosts, e, binds.splits.reverse)
   | [.word _] | [.ident _] | [.bytes _] => throw "expected a Boolean policy"
   | _ =>
     for item in stack do
@@ -200,13 +219,20 @@ def parsePlan (source : String) : Except String (List (UInt8 × Bytes.Contract) 
       | _ => pure ()
     throw "expected exactly one policy"
 
+/-- Existing consumers of the plain decision plan cannot express a
+recognition error. Reject patterns rather than losing these checks. -/
+def parsePlan (source : String) : Except String (List (UInt8 × Bytes.Contract) × Surface.Plan) := do
+  let (contracts, body, splits) ← parseProgram source
+  unless splits.isEmpty do throw "binary patterns require the pattern compiler"
+  return (contracts, body)
+
 end Parser
 
 /-- Scalar compilation must reject even an unused contract. Dropping
 it would allow a missing input to reach the decision. -/
 def parseCore (source : String) : Except String (Expr .flag) := do
-  let (contracts, body) ← Parser.parsePlan source
-  unless contracts.isEmpty do throw "byte contracts require the byte input format"
+  let (contracts, body, splits) ← Parser.parseProgram source
+  unless contracts.isEmpty && splits.isEmpty do throw "byte contracts require the byte input format"
   body.scalarPolicy
 
 /-- Dispatch once using a prefix after leading whitespace. The same

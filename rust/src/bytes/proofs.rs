@@ -17,7 +17,10 @@ fn byte_stack() {
     let depth = kani::any_where(|n| *n <= MAX_STACK_DEPTH);
     let mut stack = arbitrary_stack(depth);
     let op = kani::any_where(|n| (16..=18).contains(n));
-    let mut source = Source::Evaluate(&[&[]]);
+    let mut source = Source::Evaluate {
+        views: &[&[]],
+        locals: &[],
+    };
     let arg = kani::any();
     let result = source
         .step(&mut stack, op, arg)
@@ -69,6 +72,7 @@ fn byte_charge() {
     let mut source = Source::Validate {
         rows: &rows,
         pairs: &mut pairs,
+        locals: &[],
     };
     let mut stack = arbitrary_stack(0);
     stack.push(Value::Bytes(0)).unwrap();
@@ -97,7 +101,10 @@ fn byte_views() {
     let m = kani::any_where(|n| *n <= a.len());
     let n = kani::any_where(|n| *n <= b.len());
     let views = [&a[..m], &b[..n]];
-    let mut source = Source::Evaluate(&views);
+    let mut source = Source::Evaluate {
+        views: &views,
+        locals: &[],
+    };
     let mut stack = arbitrary_stack(0);
 
     // A length query consumes one reference. Push both references

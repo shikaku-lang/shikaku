@@ -1,5 +1,6 @@
 import Shikaku.Surface.Project
 import Shikaku.Surface.Infer
+import Shikaku.Surface.Binary
 
 /-!
 # Checking a generic policy before assigning slots
@@ -107,7 +108,7 @@ Each nonempty round must remove at least one name. Otherwise every
 remaining name points back into the remaining finite set: following
 those edges eventually revisits a declaration. This is about the
 definitions, not the number of occurrences in `Lease<Lease<JobId>>`. -/
-private def checkDeclarations (m : Module) : Result Unit := do
+private def checkDeclarations (m : Module) : Result WidthParams := do
   -- A scalar wrapper has no parameters. Restrict its representation
   -- to a concrete unsigned type or id; do not nest nominal wrappers.
   for (key, base) in m.scalars do
@@ -148,17 +149,38 @@ private def checkDeclarations (m : Module) : Result Unit := do
   -- Every inferred argument is matched at a position whose kind and
   -- width constraint have already been checked in both signatures.
   -- A forwarded variable remains rigid when checking the caller.
+  let mut widths : WidthParams := {}
   for (key, pred) in m.predicates do
     checkNames m pred.generics.keys
     if key == m.entry && !pred.generics.keys.isEmpty then throw "generic entry predicate"
+    let mut required := []
     for (param, ty) in pred.params do
       if pred.generics.keys.contains param then throw s!"parameter '{param}' shadows a generic parameter"
       let .app name args := ty | throw "expected a record or enum parameter"
       if (m.enums.lookup name).isSome then
         unless args.isEmpty do throw s!"enum '{name}' takes no type arguments"
       else
-        unless (m.records.lookup name).isSome do throw s!"expected a record or enum, got {name}"
-        discard <| constraints m known pred.generics ty
+        unless (m.records.lookup name).isSome || (key != m.entry && ty.isByteView) do
+          throw s!"expected a record, enum, or helper byte parameter, got {name}"
+        required := (← constraints m known pred.generics ty) ++ required
+
+    -- A width can also occur inside a pattern. Record its constraint
+    -- for calls to this helper even if the bound field is discarded.
+    for b in pred.bindings do
+      for piece in b.pieces do
+        match piece with
+        | .bind _ ty | .literal _ ty =>
+          required := (← constraints m known pred.generics ty) ++ required
+        | .rest _ => pure ()
+    widths := widths.insert key (pred.generics.constants.filter required.contains)
+
+    -- Existing user predicates on whole records retain their names.
+    -- Only the two signatures taken by byte operations are reserved.
+    if pred.params.all (fun p => p.2.isByteView) &&
+        ((key == "len" && pred.params.length == 1) ||
+         (key == "bytes_equal" && pred.params.length == 2)) then
+      throw s!"'{key}' on byte views is a built-in operation"
+  return widths
 
 /-- Keep counts across every predicate and entry parameter. Even an
 unused leaf needs its own slot. The four byte-sized index spaces are
@@ -191,14 +213,14 @@ private def instantiate (record : Record) (args : List TypeExpr) (field : TypeEx
 
 /-- Resolve a projection with the declaration's own variables still
 rigid. In `a: Lease<T>`, `a.until` is always a Timestamp; a field of
-type `T` is not known to be a scalar. A bare name can only refer to
-the payload bound in the current match arm. -/
-private def project (m : Module) (pred : Predicate) (payload : Option Named) (path : Path) :
+type `T` is not known to be a scalar. A bare name identifies an earlier
+pattern binding, a parameter, or a payload bound only in this arm. -/
+private def project (m : Module) (pred : Predicate) (locals : List Named) (path : Path) :
     Check TypeExpr := do
   if path.2.isEmpty then
-    if let some (key, ty) := payload then
-      if path.1 == key then return ty
-    throw s!"unknown payload binder '{path.1}'"
+    if let some ty := locals.lookup path.1 then return ty
+    if let some ty := pred.params.lookup path.1 then return ty
+    throw s!"unknown local or parameter '{path.1}'"
   let some start := pred.params.lookup path.1 | throw s!"unknown parameter '{path.1}'"
   let mut ty := start
   for part in path.2.splitOn "." do
@@ -234,11 +256,27 @@ types: `uint<N>` and `uint<M>` might coincide at this entry, but a bit test
 on the two would not work for every call. Whole-parameter calls are
 matched structurally. `infer_sound` lets us discard each substitution
 once all occurrences of every variable have agreed. -/
-private def checkCondition (m : Module) (pred : Predicate) (payload : Option Named)
+private def checkCondition (m : Module) (pred : Predicate) (locals : List Named)
+    (widths : List String) (requirements : WidthParams)
     (test : Condition) : Check Unit := do
   -- Classify before specialization. A generic T cannot acquire byte
   -- operations just because one particular caller supplies a byte array.
-  let projected := project m pred payload
+  -- Resolving a two-argument call may need both projections before
+  -- we know the operation. Keep them for the checks below so each
+  -- occurrence consumes its type expansion budget exactly once.
+  let cached : List (Path × TypeExpr) ← match test with
+    | .call _ [a, b] => do
+      let x ← project m pred locals a
+      let y ← project m pred locals b
+      pure [(a, x), (b, y)]
+    | _ => pure []
+  let projected := fun (p : Path) => do
+    if let some ty := cached.lookup p then return ty
+    project m pred locals p
+  let test ← test.resolve fun p => do
+    let ty ← projected p
+    if p.2.isEmpty && (pred.params.lookup p.1).isSome && !ty.isByteView then return "parameter"
+    liftM (tableFor m ty)
   let field : Path → Check TypeExpr := fun p => do
     let ty ← projected p
     if (← tableFor m ty) == "bytes" then throw "use len or bytes_equal on byte fields"
@@ -263,10 +301,15 @@ private def checkCondition (m : Module) (pred : Predicate) (payload : Option Nam
     unless target.params.length == args.length do throw "wrong number of predicate arguments"
     let mut actual := []
     for arg in args do
-      let some ty := pred.params.lookup arg | throw s!"unknown argument '{arg}'"
+      let ty ← projected arg
+      unless ty.isByteView || (arg.2.isEmpty && (pred.params.lookup arg.1).isSome) do
+        throw "arguments must be whole parameters or borrowed byte views"
       charge ty.weight
       actual := ty :: actual
-    discard <| infer target.generics.keys (target.params.map Prod.snd) actual.reverse
+    let subst ← infer target.generics.keys (target.params.map Prod.snd) actual.reverse
+    for param in requirements[key]?.getD [] do
+      let some arg := subst.lookup param | throw s!"unresolved width '{param}'"
+      checkWidthArgument widths arg
   | .flag a => discard <| field a
   | .compareLit _ _ a n => checkLiteral m (← field a) n
   | .compare _ a b => compareTypes (← field a) (← field b)
@@ -298,26 +341,44 @@ private def checkCondition (m : Module) (pred : Predicate) (payload : Option Nam
 /-- Check nominal equality and width constraints while the parameters
 are still rigid. Lowering checks the VM sorts and match coverage on
 the concrete layout. Pattern binders have fixed scalar types. -/
-private def checkBodies (m : Module) : Check Unit := do
+private def checkBodies (m : Module) (requirements : WidthParams) : Check Unit := do
   for (key, pred) in m.predicates do
+    let widths := requirements[key]?.getD []
+    let mut locals := []
+    for b in pred.bindings do
+      try
+        -- Resolve the source before introducing the group. Freshness
+        -- prevents accidental equality tests and repeated captures.
+        let src ← project m pred locals b.source
+        for (k, ty) in ← b.types widths src do
+          -- The two local banks contain 32 positions each. Bound
+          -- name lookup here, before expansion checks each bank
+          -- across all invocations of the predicate.
+          if locals.length ≥ 64 then throw "more than 64 pattern bindings"
+          charge ty.weight
+          if pred.generics.keys.contains k || (pred.params.lookup k).isSome ||
+              (locals.lookup k).isSome then throw s!"duplicate or shadowed pattern binder '{k}'"
+          locals := (k, ty) :: locals
+      catch msg =>
+        throw s!"byte {b.offset} in '{key}': {msg}"
     for clause in pred.body do
       try
         match clause.test with
-        | .test test => checkCondition m pred none test
+        | .test test => checkCondition m pred locals widths requirements test
         | .alternatives items =>
-          for (_, test) in items do checkCondition m pred none test
+          for (_, test) in items do checkCondition m pred locals widths requirements test
         | .cases param arms =>
           let some (.app name []) := pred.params.lookup param | throw "expected an enum parameter"
           let some variants := m.enums.lookup name | throw s!"expected an enum, got {name}"
           for arm in arms do
             if let some binder := arm.binder then
-              if pred.generics.keys.contains binder then
-                throw s!"payload binder '{binder}' shadows a type parameter"
+              if pred.generics.keys.contains binder || (locals.lookup binder).isSome then
+                throw s!"payload binder '{binder}' shadows a local or generic parameter"
             let payload := do
               let binder ← arm.binder
               let some ty ← variants.lookup arm.variant | none
               some (binder, ty)
-            checkCondition m pred payload arm.test
+            checkCondition m pred (payload.toList ++ locals) widths requirements arm.test
       catch msg =>
         throw s!"byte {clause.offset} in '{key}': {msg}"
 
@@ -355,9 +416,9 @@ private def flatten (m : Module) (root path : String) (ty : TypeExpr) (depth : N
 of all mandatory bindings, including payloads of inactive variants.
 Selectors have a separate representation chosen by the host. -/
 def check (m : Module) (entry : Predicate) : Result (List (Path × TypeExpr)) := do
-  checkDeclarations m
+  let requirements ← checkDeclarations m
   let run : Check Unit := do
-    checkBodies m
+    checkBodies m requirements
     for (root, ty) in entry.params do
       let .app name _ := ty | throw "unresolved entry type"
       if let some variants := m.enums.lookup name then

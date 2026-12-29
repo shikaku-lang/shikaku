@@ -1,10 +1,10 @@
-# RFC 0000: Destructuring binary data
+# RFC 0004: Destructuring binary data
 
 - Feature name: `binary_patterns`
 - Start date: 2026-12-28
-- Status: Proposed
+- Status: Accepted
 - RFC PR: [#49](https://github.com/shikaku-lang/shikaku/pull/49)
-- Tracking issue: Pending acceptance.
+- Tracking issue: [#50](https://github.com/shikaku-lang/shikaku/issues/50)
 
 ## Summary
 
@@ -31,7 +31,8 @@ The host supplies one complete frame, including both markers.
 ```
 
 Which bytes belong to the code? What does the first instruction do?
-Here is the proposed Shikaku syntax. The compiler does not accept it yet.
+Try the [runnable example](../examples/framed-add.shk) in either the
+[Lean VM or Rust VM](../docs/BINARY.md#run-the-examples).
 
 ```rust
 struct Frame {
@@ -193,7 +194,7 @@ and sufficient budgets.
 | `20 04 00` | Recognition fails | Missing fourth byte | No decision |
 
 A single bit changes `91` to `D1`. Should `!add_one(bits)` accept
-`SUB X0, X1, #1`? **This proposal says no.** A literal in `let`
+`SUB X0, X1, #1`? **No.** A literal in `let`
 states which format the caller must supply. A comparison in `require`
 states a policy about a recognized value. Only the latter can be
 negated. Supplying eleven bytes to `framed_add` fails admission
@@ -303,7 +304,7 @@ and variable-length instruction sets.
 
 ### One operation, two pattern forms
 
-Use this proposed addition to the [named grammar](../docs/GRAMMAR.md#named-policies).
+See the [named grammar](../docs/GRAMMAR.md#named-policies) for the full syntax.
 Insert zero or more `bindingStmt` items before the first requirement
 in a predicate. A helper may accept byte parameters. The entry keeps
 its record and enum parameters.
@@ -464,7 +465,8 @@ with a comparison moves a condition from step 3 to step 4.
 
 ### Core spelling
 
-Here is the proposed core expansion of `framed_add`. The outer split
+Here is the [core spelling](../examples/framed-add.core.shk) of
+`framed_add`. The outer split
 takes two markers from slot zero and binds the middle as `view:0`.
 The inner split takes the first instruction from that view and binds
 the suffix as `view:1`. The first six integer bindings are `rn_lo`,
@@ -506,10 +508,9 @@ fields. Each list is in memory order.
   obligations through every Boolean connective. Both surface forms
   must preserve binding order, requirement grouping, and charges.
 
-### What would the VM need?
+### What does the VM need?
 
-This is a source semantics proposal. It assigns no opcode or marker
-and changes no old program. The [current byte VM](../lean/Shikaku/ByteVM.lean)
+The [marker `02` VM](../lean/Shikaku/ByteVM.lean)
 can load a view, take its length, and compare whole views. With one
 slot, `20 04 00 91` and `24 04 00 91` have the same length and both
 compare equal to themselves. No sequence of those tests can implement
@@ -519,9 +520,10 @@ One possible lowering describes every view by its original slot
 and two checked endpoints. Each endpoint is relative to the start
 or end of that slot. Validate the split against the current endpoints
 before deriving any narrower view. Another design keeps derived views
-on the stack. Compare both before extending the wire format. For
-either design the validator must establish these bounds from the
-program alone.
+on the operand stack. The [implementation](../docs/DESIGN.md#binary-patterns)
+retains each borrowed view in a fixed local table so that later uses
+can share the bounds without consuming operand stack space. The
+validator must establish the following bounds from the program alone.
 
 - Reserve a length check for every split, including an empty one.
   For a field of width `W` starting `r` bits into an octet, reserve
@@ -554,8 +556,9 @@ the remaining bytes.
 
 ### How to check the design
 
-[CheckBinary.lean](../lean/CheckBinary.lean) is a semantic experiment
-using lists of bits and natural numbers. It runs without an ISA package.
+[CheckBinary.lean](../lean/CheckBinary.lean) exercises the [reference
+model](../lean/Shikaku/Binary.lean) using lists of bits and natural
+numbers. It runs without an ISA package.
 
 - `Splits` specifies a read by writing the fields at their widths and
   appending the suffix. `split` independently takes successive prefixes.
@@ -598,15 +601,14 @@ and suffix. The verifier checks one supplied byte string. Construction
 stays outside the VM. Fixing only a prefix leaves many possible
 suffixes, so uniqueness requires fixing them too.
 
-An implementation would still need to prove elaboration and recognition
-correct for the full language, including helper substitution, literal
-failure under negation, and nested exact and bounded views. Check named
-and core compilation against the same bindings and bytes. Compare
-the interpreter and any specialized Rust or Wasm backend on wrong
-tags, truncated input, trailing bytes, overlapping reads, inactive
-arms, an unused binding, and budgets exactly sufficient and one short.
-Prove termination, stack safety, and that each read stays within its
-own view. An unsupported backend must reject the program.
+The [implementation proofs](../docs/AUDIT.md#check-binary-patterns)
+relate extraction to the model, preserve the checked splits through
+assembly, and account for admission, recognition, and the decision.
+[Frontend tests](../lean/CheckNamedPatterns.lean) cover generic
+substitutions, inactive arms, and unused bindings. Compare the [compiled
+examples](../lean/CheckPatterns.lean) with the [Rust cases](../rust/tests/binary_patterns.rs).
+General proofs of elaboration, lowering the Boolean body, and Rust
+equivalence remain open.
 
 ## Drawbacks
 
@@ -699,13 +701,19 @@ instructions into an intermediate language for analysis. A split gives
 us fields. Proving a rewrite or analyzing an execution also requires a
 model for the instructions that use those fields.
 
-## Unresolved questions
+## Decision
 
-Should a literal mismatch in `let` prevent a decision as proposed,
-or should the first revision require named fields and explicit Boolean
-comparisons for every tag? The distinguishing case is negation on
-`20 04 00 D1` in the ADD example. A wire encoding, budget interface,
-and backend rollout need a separate decision before implementation.
+[Accepted in #49](https://github.com/shikaku-lang/shikaku/pull/49#issuecomment-8173300815).
+A mismatched literal prevents a decision. A caller who wants to
+negate the comparison can bind the field and compare it explicitly.
+For example, the ADD pattern fails to recognize `20 04 00 D1` even
+when the call is negated.
+
+[Marker `03`](../docs/GRAMMAR.md#split-encoding) records the splits
+ahead of the existing decision stream. The Lean and Rust VMs budget
+steps, byte pairs, and field reads separately. Scalar code generation
+and the C interface reject this format. Existing programs retain their
+markers and costs. Track release decisions in [#50](https://github.com/shikaku-lang/shikaku/issues/50).
 
 ## Future possibilities
 
@@ -819,7 +827,7 @@ five-bit count n encodes values 1 through 31 directly and 32 as zero.
 The three fixed bits 101 have decimal value 5.
 
 Give the checker two original ASRs in `before` and one proposed ASR
-in `after`. Here is the entire proposed source for that case.
+in `after`. Here is the [runnable policy](../examples/pi32v2-asr.shk).
 
 ```rust
 struct Rewrite {

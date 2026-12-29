@@ -56,6 +56,32 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Bytes.Validated.admission_iff
 #check Shikaku.Bytes.assemble_valid
 #check Shikaku.Bytes.Validated.accounting
+#check BinaryPatterns.cut_eq_some_iff
+#check BinaryPatterns.cut_length
+#check BinaryPatterns.sound
+#check BinaryPatterns.complete
+#check BinaryPatterns.unique
+#check BinaryPatterns.unique_input
+#check Shikaku.Pattern.span_iff
+#check Shikaku.Pattern.window_bounds
+#check Shikaku.Pattern.extract_spec
+#check Shikaku.Pattern.substitute_eval
+#check Shikaku.Pattern.roundtrip
+#check Shikaku.Pattern.assemble_valid
+#check Shikaku.Pattern.assemble_recognition
+#check Shikaku.Pattern.Validated.admission_iff
+#check Shikaku.Pattern.Validated.terminates
+#check Shikaku.Pattern.overlay_lookup
+#check Shikaku.Pattern.Validated.accounting
+#check Shikaku.Pattern.check_counts
+#check Shikaku.Pattern.assemble_outcome
+#check Shikaku.Pattern.assemble_mismatch_iff
+#check Shikaku.Pattern.Captures.total
+#check Shikaku.Pattern.assemble_decision
+#check Shikaku.Pattern.recognize_eq
+#check Shikaku.Pattern.compiled_patterns
+#check Shikaku.Pattern.compile_named
+#check Shikaku.Pattern.compile_core
 #check Shikaku.compileProgram_scalar
 #check Shikaku.Op.roundtrip
 #check Shikaku.decoded_size
@@ -140,6 +166,32 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Bytes.Validated.admission_iff
 #print axioms Shikaku.Bytes.assemble_valid
 #print axioms Shikaku.Bytes.Validated.accounting
+#print axioms BinaryPatterns.cut_eq_some_iff
+#print axioms BinaryPatterns.cut_length
+#print axioms BinaryPatterns.sound
+#print axioms BinaryPatterns.complete
+#print axioms BinaryPatterns.unique
+#print axioms BinaryPatterns.unique_input
+#print axioms Shikaku.Pattern.span_iff
+#print axioms Shikaku.Pattern.window_bounds
+#print axioms Shikaku.Pattern.extract_spec
+#print axioms Shikaku.Pattern.substitute_eval
+#print axioms Shikaku.Pattern.roundtrip
+#print axioms Shikaku.Pattern.assemble_valid
+#print axioms Shikaku.Pattern.assemble_recognition
+#print axioms Shikaku.Pattern.Validated.admission_iff
+#print axioms Shikaku.Pattern.Validated.terminates
+#print axioms Shikaku.Pattern.overlay_lookup
+#print axioms Shikaku.Pattern.Validated.accounting
+#print axioms Shikaku.Pattern.check_counts
+#print axioms Shikaku.Pattern.assemble_outcome
+#print axioms Shikaku.Pattern.assemble_mismatch_iff
+#print axioms Shikaku.Pattern.Captures.total
+#print axioms Shikaku.Pattern.assemble_decision
+#print axioms Shikaku.Pattern.recognize_eq
+#print axioms Shikaku.Pattern.compiled_patterns
+#print axioms Shikaku.Pattern.compile_named
+#print axioms Shikaku.Pattern.compile_core
 #print axioms Shikaku.compileProgram_scalar
 #print axioms Shikaku.Op.roundtrip
 #print axioms Shikaku.decoded_size

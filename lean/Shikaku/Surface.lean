@@ -1,6 +1,7 @@
 import Shikaku.Surface.Coverage
 import Shikaku.Surface.Plan
 import Shikaku.Surface.Schema
+import Shikaku.Pattern
 
 /-!
 # Checking a named policy before lowering it to the typed core
@@ -42,6 +43,7 @@ private def lookup {α : Type} (xs : List (String × α)) (key kind : String) : 
   | none => .error s!"unknown {kind} '{key}'"
 
 private structure Layout where
+  params : List Named := []
   fields : List (Path × Field) := []
   choices : List (String × Choice) := []
   checks : List (Expr .flag) := []
@@ -66,7 +68,7 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
 
   -- Check the explicit selector order against the original declaration.
   -- A new variant must be assigned a position before this can succeed.
-  let mut slots : Layout := {}
+  let mut slots : Layout := { params := entry.params }
   for (root, table, index, order) in m.selectors do
     let .app ty [] ← lookup entry.params root "entry parameter" | throw s!"expected an enum for '{root}'"
     let variants ← lookup m.enums ty "enum"
@@ -123,20 +125,15 @@ private def layout (m : Module) (entry : Predicate) : Result Layout := do
     if (slots.fields.lookup path).isNone then throw s!"unbound field {path.1}.{path.2}"
   return slots
 
-/-- Calls have already passed nominal matching. A scope now only
-renames roots: mapping a to x makes a.until read x.until. A fresh
-mapping for each invocation prevents sharing another call's slots. -/
-private abbrev Scope := List (String × String)
+/-- Passing a record renames its root. Passing a view gives the
+callee just that one field. Each invocation has private locals and
+concrete arguments for the widths in its own patterns. -/
+private structure Scope where
+  roots : List (String × String) := []
+  locals : List (String × Field) := []
+  subst : List Named := []
 
-private def bind (caller : Scope) (params : List Named) (args : List String) : Result Scope := do
-  unless args.length == params.length do throw "wrong number of predicate arguments"
-  let mut scope := []
-  for (formal, _) in params, arg in args do
-    scope := (formal, ← lookup caller arg "argument") :: scope
-  return scope
-
-/-- A bare scalar can only be the payload bound in this particular
-arm. Entry paths like c.ExpiresAt are never valid scalar expressions:
+/-- Entry paths like c.ExpiresAt are never valid scalar expressions:
 otherwise a rule could read a different variant's padding. -/
 private abbrev LocalPayload := Option (String × Field)
 
@@ -145,11 +142,35 @@ private def resolve (slots : Layout) (scope : Scope) (payload : LocalPayload)
   if p.2.isEmpty then
     if let some (key, field) := payload then
       if key == p.1 then return field
-    throw s!"unknown payload binder '{p.1}'"
-  let root ← lookup scope p.1 "parameter"
+    return ← lookup scope.locals p.1 "local"
+  let root ← lookup scope.roots p.1 "parameter"
   if (slots.choices.lookup root).isSome then throw s!"match enum parameter '{p.1}' first"
   let some field := slots.fields.lookup (root, p.2) | throw s!"unknown field {p.1}.{p.2}"
   return field
+
+/-- The schema pass already checked each call symbolically. To resolve
+a pattern's type arguments, infer them again from the concrete roots
+and views. Forwarding an argument never requires reconstructing a
+record type from its flattened fields. -/
+private def bind (slots : Layout) (caller : Scope) (pred : Predicate) (args : List Path) :
+    Result Scope := do
+  unless args.length == pred.params.length do throw "wrong number of predicate arguments"
+  let mut scope : Scope := {}
+  let mut actual := []
+  for (formal, ty) in pred.params, arg in args do
+    if ty.isByteView then
+      let f ← resolve slots caller none arg
+      unless f.table == "bytes" do throw "expected a byte view"
+      scope := { scope with locals := (formal, f) :: scope.locals }
+      actual := f.ty :: actual
+    else
+      unless arg.2.isEmpty do throw "expected a whole record or enum parameter"
+      let root ← lookup caller.roots arg.1 "argument"
+      scope := { scope with roots := (formal, root) :: scope.roots }
+      actual := (← lookup slots.params root "entry parameter") :: actual
+  if pred.generics.keys.isEmpty || pred.bindings.isEmpty then return scope
+  let subst ← infer pred.generics.keys (pred.params.map Prod.snd) actual.reverse
+  return { scope with subst }
 
 private def word (f : Field) : Result (Expr .word) := do
   unless f.table == "word" do throw "expected a word"
@@ -276,6 +297,9 @@ private structure Expansion where
   remaining : Nat := 1024
   callBudget : Nat := 65536
   visited : List String := []
+  words : List UInt8 := []
+  views : List UInt8 := []
+  patterns : List Pattern.Split := []
 
 private abbrev Build := StateT Expansion Result
 
@@ -289,6 +313,76 @@ private def reserve (n : Nat) : Build Unit := do
   if n > s.remaining then throw "expanded policy exceeds 1024 instructions"
   set { s with remaining := s.remaining - n }
 
+/-- The same local name in two calls must have distinct addresses.
+The expression compiler can then use ordinary slot loads while the
+recognizer supplies their values before any Boolean operation. -/
+private def allocate (view : Bool) : Build UInt8 := do
+  let s ← get
+  let i ← Pattern.fresh (if view then s.views else s.words)
+  if view then set { s with views := i :: s.views }
+  else set { s with words := i :: s.words }
+  return i
+
+/-- Lower a pattern in source order. For a fixed field its type
+determines both the storage table and the consumed width. Defer the
+middle's type until we know the total size of the fixed suffix. -/
+private def splitView (slots : Layout) (scope : Scope) (b : Binding) : Build Scope := do
+  let src ← resolve slots scope none b.source
+  let .app kind [.num n] := src.ty | throw "unresolved pattern input"
+  unless src.table == "bytes" && n < 2^64 do throw "invalid pattern input"
+  let contract := if kind == "[u8;]" then Bytes.Contract.exact n.toUInt64
+    else Bytes.Contract.bounded n.toUInt64
+
+  let mut locals := scope.locals
+  let mut front := []
+  let mut side := []
+  let mut rest := Pattern.Rest.exact
+  let mut middle := none
+  reserve 1
+  for piece in b.pieces do
+    match piece with
+    | .rest key =>
+      unless rest == .exact do throw "more than one rest"
+      front := side.reverse
+      side := []
+      if key == "_" then rest := .discard
+      else
+        let i ← allocate true
+        rest := .bind i
+        middle := some (key, i)
+    | .literal _ field | .bind _ field =>
+      reserve 1
+      let ty := field.subst fun k => (scope.subst.lookup k).getD (.var k)
+      match piece, ty with
+      | .literal value _, .app "uint" [.num width] =>
+        side := Pattern.Field.literal width value :: side
+      | .bind key _, .app "uint" [.num width] =>
+        if key == "_" then side := .skip width :: side
+        else
+          let i ← allocate false
+          side := .bind width i :: side
+          locals := (key, ⟨ty, ty, "word", i⟩) :: locals
+      | .bind key _, .app "[u8;]" [.num count] =>
+        unless count < 2^64 do throw "byte span exceeds u64"
+        if key == "_" then side := .discard count.toUInt64 :: side
+        else
+          let i ← allocate true
+          side := .take i count.toUInt64 :: side
+          locals := (key, ⟨ty, ty, "bytes", i⟩) :: locals
+      | _, _ => throw "unresolved binary field"
+
+  -- With no rest, all fields precede the end of the input. The
+  -- independent layout check also covers discarded values and lengths.
+  let split : Pattern.Split := if rest == .exact then ⟨src.index, side.reverse, .exact, []⟩
+    else ⟨src.index, front, rest, side.reverse⟩
+  let layout ← split.check contract
+  if let some (key, i) := middle then
+    let some c := layout.views.lookup i | throw "missing middle view"
+    let ty := TypeExpr.app kind [.num c.limit.toNat]
+    locals := (key, ⟨ty, ty, "bytes", i⟩) :: locals
+  modify fun s => { s with patterns := split :: s.patterns }
+  return { scope with locals }
+
 /-- Bind a payload only after the pattern agrees with the variant.
 Resolve the entry root through the current call, so a renamed parameter
 still reads the same payload. No binding escapes into sibling arms. -/
@@ -300,7 +394,8 @@ private def bindPayload (m : Module) (slots : Layout) (scope : Scope)
   | none, some _ => throw s!"{arm.variant} takes no payload"
   | some _, none => throw s!"{arm.variant} requires a payload binder"
   | some value, some key =>
-    if (scope.lookup key).isSome || (m.predicates.lookup key).isSome ||
+    if (scope.roots.lookup key).isSome || (scope.locals.lookup key).isSome ||
+        (m.predicates.lookup key).isSome ||
         (m.scalars.lookup key).isSome || (m.records.lookup key).isSome ||
         (m.enums.lookup key).isSome || builtin key then
       throw s!"payload binder '{key}' shadows an existing name"
@@ -312,7 +407,7 @@ The entry order then fixes both selector values and instruction order. -/
 private def lowerCases (m : Module) (slots : Layout) (scope : Scope)
     (param : String) (arms : List Arm)
     (lower : LocalPayload → Condition → Build Plan) : Build Plan := do
-  let root ← lookup scope param "parameter"
+  let root ← lookup scope.roots param "parameter"
   let choice ← lookup slots.choices root "enum parameter"
   for arm in arms do
     unless arm.owner == choice.owner do
@@ -347,10 +442,21 @@ private def expand (m : Module) (slots : Layout) (active : List String)
     unless (← get).visited.contains key do
       modify fun s => { s with visited := key :: s.visited }
 
+    -- Collect recognition obligations before the body, even when the
+    -- caller will negate this helper or ignore the result of its arm.
+    let mut scope := scope
+    for b in pred.bindings do
+      try
+        scope ← splitView slots scope b
+      catch msg =>
+        throw s!"byte {b.offset} in '{key}': {msg}"
+
     -- A call in an arm obeys the same depth, reachability, and size
-    -- limits as any other call. Pass whole parameters only: a scalar
-    -- binder is visible to the arm's test, never to the callee.
+    -- limits as any other call. A payload is local to its own arm.
     let lower := fun (payload : LocalPayload) (test : Condition) => do
+      let test ← test.resolve fun p => do
+        if p.2.isEmpty && (scope.roots.lookup p.1).isSome then return "parameter"
+        return (← resolve slots scope payload p).table
       match test with
       | .call callee args =>
         let target ← lookup m.predicates callee "predicate"
@@ -364,7 +470,7 @@ private def expand (m : Module) (slots : Layout) (active : List String)
         let s ← get
         if cost > s.callBudget then throw "call expansion budget exceeded"
         set { s with callBudget := s.callBudget - cost }
-        let nested ← bind scope target.params args
+        let nested ← bind slots scope target args
         expand m slots (key :: active) callee nested depth
       | _ =>
         -- A plain word costs one instruction. A length needs at
@@ -419,7 +525,7 @@ def checkModule (m : Module) : Except String Checked := do
 
   -- At the entry, every name stands for itself. Subsequent scopes
   -- rename only those roots, leaving the slot assignments fixed.
-  let scope := entry.params.map fun (root, _) => (root, root)
+  let scope : Scope := { roots := entry.params.map fun (root, _) => (root, root) }
   -- Each generated width check adds two loads, LE, and AND. Reserve
   -- the work before expanding the body; assemble still checks the
   -- entire emitted program independently of this early lower bound.
@@ -427,7 +533,8 @@ def checkModule (m : Module) : Except String Checked := do
   let build : Build Plan := do
     reserve (4 * checks.length)
     expand m slots [] m.entry scope m.predicates.length
-  let (policy, state) ← build.run {}
+  let words := slots.fields.filterMap fun (_, f) => if f.table == "word" then some f.index else none
+  let (policy, state) ← build.run { words, views := slots.contracts.map Prod.fst }
 
   for (key, _) in m.predicates do
     unless state.visited.contains key do throw s!"unreachable predicate '{key}'"
@@ -441,7 +548,9 @@ def checkModule (m : Module) : Except String Checked := do
     if a.2.table == b.2.table then a.2.index <= b.2.index else a.2.table < b.2.table
   let choices := slots.choices.mergeSort fun a b => a.1 < b.1
   let host := Interface.mk m.entry entry.params fields choices
-  return ⟨host, contracts, checks, slots.checks, policy⟩
+  let patterns := state.patterns.reverse
+  unless patterns.isEmpty do discard <| Pattern.check contracts patterns
+  return ⟨host, contracts, checks, slots.checks, policy, patterns⟩
 
 /-- Parse and check the same module used to resolve nominal types. -/
 def checkNamed (source : String) : Except String Checked := do
@@ -452,7 +561,9 @@ Check the entire layout before resolving the plan, even when all byte
 fields are unused. No byte input can become a constant in bytecode. -/
 def Checked.scalarPolicy (entry : Checked) : Except String (Expr .flag) := do
   unless entry.contracts.isEmpty do
-    throw "byte inputs require the marker 02 compiler and a byte-aware backend"
+    throw (if entry.patterns.isEmpty then
+      "byte inputs require the marker 02 compiler and a byte-aware backend"
+    else "binary patterns require a backend that supports marker 03")
   match entry.specializeBytes [] with
   | .ok policy => return policy
   | .error _ => throw "undeclared byte input"

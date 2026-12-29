@@ -1,0 +1,42 @@
+// Does the frame begin with ADD X0, X1, #1 in AArch64 code?
+// Try 01 20 04 00 91 FF. Changing 20 to 24 writes X4 instead.
+// Changing 91 to D1 selects SUB and fails recognition.
+struct Frame {
+    wire: [u8; 0..=10],
+}
+
+predicate framed_add(f: Frame) {
+    // Check both markers before looking at the instruction. Removing
+    // the last code byte must never expose the trailer as code.
+    let [1, code @ .., 255] = f.wire;
+    require add_one(code);
+}
+
+predicate add_one(bits: [u8; 0..=8]) {
+    // The A64 word 0x91000420 is stored as 20 04 00 91. Each row
+    // below consumes one byte, most significant bit first. The source
+    // number straddles the first two bytes and the immediate straddles
+    // the next two. Bit 23 and the high byte identify the ADD format.
+    let bits [
+        rn_lo: uint<3>, rd: uint<5>,
+        imm_lo: uint<6>, rn_hi: uint<2>,
+        0: uint<1>, sh: uint<1>, imm_hi: uint<6>,
+        145: u8,
+        // We check only the first instruction.
+        next @ ..,
+    ] = bits;
+
+    // ADD X0, X1, #1 writes register 0. Register 1 has zero high
+    // bits and low bits 001. The unshifted immediate 1 has zero
+    // high bits and low bits 000001. Check both halves of each.
+    require rd == 0;
+    require rn_hi == 0;
+    require rn_lo == 1;
+    require sh == 0;
+    require imm_hi == 0;
+    require imm_lo == 1;
+}
+
+entry framed_add {
+    f.wire = bytes:0;
+}

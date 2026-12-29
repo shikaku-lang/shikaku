@@ -1,3 +1,4 @@
+import Shikaku.PatternVM
 import Shikaku.ByteCompile
 import Shikaku.ByteVM
 import Shikaku.Frontend
@@ -7,8 +8,10 @@ import Shikaku.Frontend
 
 An unread field in [the entry](Surface.lean) can still impose a length
 check. Select the format using the checked declarations, before lowering
-the predicate. For marker 02 we run the [independent verifier](ByteVM.lean)
+the predicate. For marker 02 we run the [byte verifier](ByteVM.lean)
 over the serialized bytes, including the complete contract table.
+[Marker 03](PatternVM.lean) additionally validates every split and
+derives the contracts of local views before checking the same body.
 -/
 
 set_option autoImplicit false
@@ -53,11 +56,13 @@ def compileProgram (source : String) : Except String (List UInt8) := do
   if Parser.isNamed source then
     let entry ← Surface.checkNamed source
     if entry.contracts.isEmpty then scalar (← entry.scalarPolicy)
-    else Bytes.assemble (Bytes.lower entry)
+    else if entry.patterns.isEmpty then Bytes.assemble (Bytes.lower entry)
+    else Pattern.assemble (Bytes.lower entry) entry.patterns
   else
-    let (contracts, body) ← Parser.parsePlan source
-    if contracts.isEmpty then scalar (← body.scalarPolicy)
-    else Bytes.assemble (Bytes.lowerCore contracts body)
+    let (contracts, body, splits) ← Parser.parseProgram source
+    if contracts.isEmpty && splits.isEmpty then scalar (← body.scalarPolicy)
+    else if splits.isEmpty then Bytes.assemble (Bytes.lowerCore contracts body)
+    else Pattern.assemble (Bytes.lowerCore contracts body) splits
 
 /-- Automatic format selection preserves every successful scalar
 compilation byte for byte, including the original marker. -/
@@ -86,11 +91,11 @@ theorem compileProgram_scalar (source : String) (bytes : List UInt8)
           h, Bind.bind, Except.bind] at parsed
       simp [parse, size, named, Surface.parse, hc, Bind.bind, Except.bind] at parsed
       simp [compileProgram, size, named, hc, empty, parsed, assembled, Bind.bind, Except.bind]
-  · cases hc : Parser.parsePlan source with
+  · cases hc : Parser.parseProgram source with
     | error msg => simp [parse, size, named, parseCore, hc, Bind.bind, Except.bind] at parsed
     | ok plan =>
-      obtain ⟨cs, body⟩ := plan
-      by_cases empty : cs.isEmpty = true
+      obtain ⟨cs, body, splits⟩ := plan
+      by_cases empty : (cs.isEmpty && splits.isEmpty) = true
       · simp [parse, size, named, parseCore, hc, empty, Bind.bind, Except.bind] at parsed
         simp [compileProgram, size, named, hc, empty, parsed, assembled, Bind.bind, Except.bind]
       · simp [parse, size, named, parseCore, hc, empty, Bind.bind, Except.bind] at parsed

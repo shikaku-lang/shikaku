@@ -45,8 +45,9 @@ The [named frontend](../lean/Shikaku/Surface.lean) builds a [checked
 entry](../lean/Shikaku/Surface/Plan.lean) with the slot assignments,
 mandatory byte contracts, and decision. The [core parser](../lean/Shikaku/Parser.lean)
 takes explicit slots. For either syntax, [`compileProgram`](../lean/Shikaku/ByteFrontend.lean)
-selects [marker `02`](#borrowed-byte-views) whenever there is a byte
-contract, even if no instruction loads that slot.
+selects [marker `03`](#binary-patterns) for binary patterns. Other
+programs with byte contracts use [marker `02`](#borrowed-byte-views),
+even if no instruction loads a declared slot.
 
 ### Scalar programs
 
@@ -152,6 +153,33 @@ For a candidate of 65 bytes there is no decision, even under negation.
 For 33 bytes the comparison returns false. The admission proof applies
 to the Lean evaluator. Equivalence with Rust and preservation of the
 checked decision by the byte compiler remain open.
+
+### Binary patterns
+
+In the [frame](../examples/frame.shk), a count straddles two bytes.
+Length and whole-view equality alone cannot distinguish two records
+of the same length using just that input. The [named frontend](../lean/Shikaku/Surface.lean)
+collects a split for each binding in every expanded helper. The
+[core frontend](../lean/Shikaku/CorePattern.lean) gives each split a
+lexical scope. Both retain every split outside the Boolean decision,
+so negating the result can never negate a failed literal check.
+
+A direct offset from the host slot suffices for a single prefix.
+Nesting also requires the end of the enclosing view. In `01 20 FF`,
+a second byte is available in the host slot but lies outside the
+record. Keeping the record on the operand stack would preserve its
+bounds, but the same view can be read in several later requirements.
+That would need extra stack operations or repeated extraction.
+
+Instead, [marker `03`](GRAMMAR.md#split-encoding) keeps the current
+view in a local table and reuses the existing decision instructions.
+The two fixed tables hold up to 32 words and 32 views. They share
+the corresponding eight-bit address spaces with host inputs. A full
+address space therefore precludes a new local of that kind. The
+32-entry operand stack is available in full to the decision. The
+[Rust interpreter](../rust/src/patterns.rs) retains only descriptors
+and extracted words. The [Lean evaluator](../lean/Shikaku/PatternVM.lean)
+models their contents with lists. See the [cost comparison](BINARY.md#run-the-examples).
 
 ## Named requirements
 
@@ -378,6 +406,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | Successful marker `02` assembly passes independent validation | [`Bytes.assemble_valid`](../lean/Shikaku/ByteFrontend.lean) in Lean |
 | Validated marker `02` programs have a fixed peak and return a decision exactly when budgets, coverage, and lengths suffice | [`Validated.terminates` and `Validated.admission_iff`](../lean/Shikaku/ByteVM.lean) in Lean |
 | Every decision obeys the decoded instruction count and logical byte pair reservation | [`Validated.accounting`](../lean/Shikaku/ByteVM.lean) in Lean |
+| Successful marker `03` compilation preserves checked splits, field values, and the separately validated decision stream | [`Pattern.compile_named` and `Pattern.compile_core`](../lean/Shikaku/PatternProof.lean) in Lean |
+| A mismatch after admission prevents a decision, and every decision obeys all three budgets | [`Pattern.assemble_mismatch_iff` and `Pattern.Validated.accounting`](../lean/Shikaku/PatternVM.lean) in Lean |
 | Automatic format selection reproduces every successful scalar compilation byte for byte | [`compileProgram_scalar`](../lean/Shikaku/ByteFrontend.lean) in Lean |
 | Fingerprint and upload window have the expected bytes, costs, and boundary decisions | [Lean cases](../lean/CheckBytes.lean) and [Rust cases](../rust/tests/byte_inputs.rs) |
 | Changing an unread lease ID type or swapping the status clocks changes the interface descriptor | [Encoding examples and vector](../lean/CheckInterface.lean) |

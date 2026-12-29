@@ -6,6 +6,7 @@ import Shikaku.Frontend
 import Shikaku.Grant
 import Shikaku.Interface
 import Shikaku.Lease
+import Shikaku.PatternProof
 import Shikaku.Preparation
 import Shikaku.Quota
 import Shikaku.Rust
@@ -48,7 +49,10 @@ The names below give several ways to explore the language.
   [ByteCompile](Shikaku/ByteCompile.lean) lowers a checked
   [plan](Shikaku/Surface/Plan.lean) to marker 02. [ByteVM](Shikaku/ByteVM.lean)
   checks the file before admitting any inputs. [Interface](Shikaku/Interface.lean)
-  encodes the nominal identities absent from both bytecode formats.
+  encodes the nominal identities absent from the bytecode formats.
+  [PatternVM](Shikaku/PatternVM.lean) adds recognition before the
+  decision. [PatternProof](Shikaku/PatternProof.lean) relates field
+  extraction to the original bit-level model.
 * Start with a missing output. [Compiler](Shikaku/Compiler.lean)
   constructs instructions from rules for each typed expression. Check
   the stack effect and uniqueness first. [ScalarReference](Shikaku/ScalarReference.lean)
