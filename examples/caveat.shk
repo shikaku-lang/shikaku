@@ -1,15 +1,40 @@
+// May a write at tick 99 pass a read-only restriction? What if the
+// credential carries a deadline of 100 instead?
+//
+// A caveat is a condition that must hold before the host can honor a
+// credential. Here we check one restriction from a macaroon. The host
+// has already verified the credential and recognized the restriction.
+// It supplies the actual operation and a fresh time sample. It must
+// reject unrecognized restrictions before choosing a case below.
+//
+// Timestamp gives the two readings a common type. The host chooses one
+// clock and one unit for both. We'll count in ticks.
 struct Timestamp(u64);
 
+// Like an enum in Rust, a Caveat is one of two alternatives. ReadOnly
+// carries no value. ExpiresAt carries a Timestamp called its payload.
+// Only the second variant has a deadline.
 enum Caveat {
     ReadOnly,
     ExpiresAt(Timestamp),
 }
 
+// A Request contains both fields together. The host knows what it is
+// about to do, so it sets is_read to false for a write.
 struct Request {
     is_read: bool,
     now: Timestamp,
 }
 
+// Read "require" as "this condition must hold". The match covers each
+// variant exactly once. In the second arm the pattern binds the payload
+// to deadline, a local name that makes sense only in that arm.
+//
+// For the write at 99, the ReadOnly arm gives false. The ExpiresAt arm
+// with deadline 100 gives true because 99 < 100. At tick 100 that arm
+// fails even for a read. If a credential requires both restrictions,
+// the host checks each caveat separately and requires every answer to
+// be true. Passing just the deadline never excuses a failed ReadOnly.
 predicate satisfied(c: Caveat, r: Request) {
     require match c {
         Caveat::ReadOnly => r.is_read,
@@ -17,9 +42,42 @@ predicate satisfied(c: Caveat, r: Request) {
     };
 }
 
+// How does a machine with no enum instruction pick the right result?
+// The entry maps the case to a selector bit s in the first flag slot.
+// The first name in the bracketed list gets true, the second false.
+// It is this list that matters, even if the host declares its own enum
+// in a different order.
+//
+// In Rust notation, the combined condition is
+//
+//   (s && is_read) || (!s && now < deadline)
+//
+// The two halves have opposite guards. Only the selected arm can make
+// the result true. The VM still computes both arms. Provide both
+// flags and both words even when a value cannot affect the answer.
+// For ReadOnly the deadline slot can contain zero. Omitting it gives
+// MissingInput, which means the host got no decision.
 entry satisfied {
     c = flag:0 [ReadOnly, ExpiresAt];
     c.ExpiresAt = word:1;
     r.is_read = flag:1;
     r.now = word:0;
 }
+
+// From the repository root, try the second row with the scalar evaluator.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/caveat.shk ../caveat.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- caveat.shkc --flags false,false --words 99,100 --budget 10
+//
+// The budget covers three instructions for the first arm, six for the
+// second, and one to combine them. Change just the selector to reproduce
+// the first row or advance the clock one tick to reproduce the third.
+//
+//   flags          words     restriction     result
+//   true,false     99,100    ReadOnly        deny
+//   false,false    99,100    ExpiresAt       allow
+//   false,false   100,100    ExpiresAt       deny
+//
+// See ../rust/tests/caveat.rs for the conversion from wire tags to slots.
+// CaveatExample.checked in ../lean/Shikaku/Caveat.lean proves that any
+// values in the inactive slots give the same answer on complete inputs.

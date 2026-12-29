@@ -1,12 +1,61 @@
-; ShellGuard restricted status reader. Check at admission and every delivery.
+; Can a restricted reader still receive a cached job status?
+;
+; This file is the low-level companion to status.shk. The host checks
+; once before recording a reply and again before each delivery. A retry
+; uses the original grant and request with fresh clock and revocation
+; samples. If either check fails, the host withholds the summary.
+;
+; Read each parenthesized group as an operation followed by its inputs.
+; For example, (eq.word word:2 word:0) asks whether the unsigned integers
+; at indices 2 and 0 are equal. A flag holds a Boolean. An ID holds
+; 16 bytes. Each kind of input has its own table, numbered from zero.
+;
+; The outer "and" asks for eligibility AND (matching AND validity).
+; Grouping matters to the stack even though all three answers must be
+; true. The machine evaluates both children before combining them.
+; Follow the instruction numbers with this trace from the repository root.
+;
+;   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/status.core.shk ../status.shkc)
+;   (cd lean && lake env lean --run Main.lean inspect ../status.shkc)
+;
+; The first instruction is number 0. A trace row such as "3  2 -> 1  and"
+; means that two flags have been combined into one.
 (and
-  ; An authenticated, unrevoked exchange and a distinct reader.
+  ; Instructions 0 through 8. Start with flags [true, false]. Negating
+  ; false and combining it with true gives a live exchange. Reader 2
+  ; (word 0) differs from owner 1 (word 1). Change just flag 1 to true
+  ; and revocation makes this whole group false.
   (and (and flag:0 (not flag:1))
        (not (eq.word word:0 word:1)))
+
   (and
-    ; The subject, job, and window must match the grant.
+    ; Instructions 9 through 19. The subject (word 2) must be reader 2.
+    ; Match the requested job to the granted job (IDs 0 and 1), then the
+    ; current window to the granted window (IDs 2 and 3). Equal widths
+    ; alone would allow a mistaken comparison between a job and a window.
+    ; Here the numbers are our only guide. The named source checks types.
     (and (eq.word word:2 word:0)
          (and (eq.id id:0 id:1) (eq.id id:2 id:3)))
-    ; Certificate seconds and grant ticks use different clocks.
+
+    ; The certificate uses Unix seconds. The grant uses monotonic ticks.
+    ; Instructions 20 through 26 implement start <= now AND now < end.
+    ; With words 3, 4, and 5 set to 100, 250, and 500, both comparisons
+    ; pass. Changing word 4 to 500 fails the strict upper bound.
     (and (and (le word:3 word:4) (lt word:4 word:5))
+
+         ; Instructions 27 through 30 repeat the test from grant.shk.
+         ; Set words 6, 7, and 8 to 10, 30, and 39. The age is 29 ticks,
+         ; so the grant passes. Tick 40 is outside [10, 40).
          (within word:6 word:7 word:8))))
+
+; Why does the stack peak at six? When the third tick operand arrives,
+; the eligibility, matching, and certificate results are still waiting
+; under the three words. "within" consumes three words and leaves one
+; flag. Instructions 31, 32, and 33 reduce the four flags to one.
+;
+; A four-byte header and 34 two-byte instructions give 72 bytes.
+; ../lean/Check.lean compares both spellings with Status.program in
+; ../lean/Shikaku/Status.lean. Run the compiled core file with the
+; same typed host as the named policy. Its byte check should pass.
+;
+;   cargo run -q --manifest-path rust/Cargo.toml --example status -- status.shkc

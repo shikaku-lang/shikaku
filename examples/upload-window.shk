@@ -1,16 +1,54 @@
-// Compare the endpoint with the actual payload length.
+// Does this byte range fit in the payload we actually received?
+//
+// Suppose the client asks for two bytes starting at offset 10 in a
+// 12-byte payload. Numbering from zero, those are the last two bytes,
+// 10 and 11. Ask for a third and the range extends past the end.
+//
+// Two different lengths matter. The type parameter N is a fixed maximum
+// in bytes. Upload<4096> accepts a payload of any length from 0 through
+// 4096. The host supplies that entire view. A 4097-byte payload violates
+// the input contract before the VM even considers the requested range.
+// For an admitted payload, len reads the length of the view itself.
 struct Upload<const N: nat> {
     payload: [u8; 0..=N],
     offset: u64,
     count: u64,
 }
 
+// The requested range is [offset, offset + count). The right endpoint
+// is the first position after the range, so it may equal the payload length.
+// For 12 bytes, even an empty range at offset 12 fits. An empty range
+// at 13 fails. The predicate returns a Boolean. The host decides whether
+// to use the range and must use the same payload it supplied for the check.
+//
+// The plus sign denotes mathematical addition. At offset u64::MAX a
+// request for one byte would give zero with Rust's wrapping_add.
+// Here the true endpoint is 2^64, so the test fails. Compare the argument
+// in [the core example](upload-window.core.shk) with the proof fits_iff
+// in [Bytes.lean](../lean/Shikaku/Bytes.lean).
 predicate fits(upl: Upload<4096>) {
     require upl.offset + upl.count <= len(upl.payload);
 }
 
+// The host supplies two tables. In Rust, pass &[payload] as the byte
+// views and &[10, 2] as the words for the first request above. Slot zero
+// in one table is independent of slot zero in the other. A missing slot
+// is an error. An empty payload is present and permits only (0, 0).
+//
+// The VM loads two words and a view, reads its length, and compares the
+// sum. Budget five instructions and zero byte pairs. Reading a slice's
+// length never examines its contents. The [Rust tests](../rust/tests/byte_inputs.rs)
+// compare this result with a sum in u128, wide enough for both words.
 entry fits {
     upl.payload = bytes:0;
     upl.offset = word:0;
     upl.count = word:1;
 }
+
+// Try the Rust test from the repository root. It checks the compiled
+// file against a fixed program, then runs that program on slices of 0,
+// 11, 12, and 4096 bytes. With offset 10 and count 2 the first two
+// lengths fail the test for fit and the last two pass.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/upload-window.shk ../upload-window.shkc)
+//   (cd rust && SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo test --test byte_inputs upload_uses_the_actual_length_and_exact_sum)

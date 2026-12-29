@@ -1,23 +1,71 @@
+// Can a proposed job lease end no later than an existing one?
+//
+// Give the proposed lease the name x and the existing one y. If y ends
+// at time 42, x may end at 41 or 42. Moving x to 43 violates the rule.
+// We are comparing deadlines. Nothing here asks whether either lease is
+// still usable today, or whether one may be issued.
+//
+// A job and a window can each have a 16-byte identifier. Like separate
+// Rust newtypes around [u8; 16], these declarations give them distinct
+// types. Supply both timestamps in the same unit and relative to the
+// same origin. For this example we can use seconds.
 struct JobId(id);
 struct WindowId(id);
 struct Timestamp(u64);
 
+// T stands for the type of resource being leased. Substituting JobId
+// for T gives a record with a job ID and a deadline. Substituting
+// WindowId changes only the resource field. In both cases we can
+// compare deadlines without knowing how to compare resources.
 struct Lease<T> {
     resource: T,
     until: Timestamp,
 }
 
+// The two uses of T mean that a and b must lease the same kind of
+// resource. Whatever T turns out to be, both until fields have type
+// Timestamp. That is enough to ask our yes/no question. The inclusive
+// comparison lets the proposed lease keep the exact same deadline.
 predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
     require a.until <= b.until;
 }
 
+// At this call, matching Lease<T> against the first argument determines
+// T = JobId. The second argument must agree. Changing only y's type to
+// Lease<WindowId> is an intentional compile error, even though the
+// underlying bytes would fit in the same slots.
+//
+// Two different jobs still have the same type. If this were part of a
+// renewal check for one particular job, also require equality of its
+// two IDs here, where their concrete type is known.
 predicate check(x: Lease<JobId>, y: Lease<JobId>) {
     require expires_no_later(x, y);
 }
 
+// Each field must have a binding. The ID table and word table are
+// independent. The compiler records even the unused resource bindings
+// in the interface descriptor (.shki), which describes the host's layout.
+//
+// Now follow just the data the question needs. The compiled program
+// (.shkc) loads x.until from word 0 and y.until from word 1, then
+// compares them. Those three instructions read no IDs. A caller of the
+// raw VM can therefore run this program with just the two time values.
 entry check {
     x.resource = id:3;
     x.until = word:0;
     y.resource = id:4;
     y.until = word:1;
 }
+
+// Try this from the repository root. Notice the absence of --ids.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/lease.shk ../lease.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- lease.shkc --words 42,42 --budget 3
+//
+// Expect "allow". Try 43,42 for "deny". Both runs have complete inputs.
+// Supplying just 42 gives MissingInput.
+//
+// See ../rust/tests/lease.rs for the Rust calls and Lease.checked in
+// ../lean/Shikaku/Lease.lean for why only the two deadlines matter.
+// Compare ../lean/CheckInterface.lean, which changes the resource type
+// and checks that the interface changes even though the rule ignores it.

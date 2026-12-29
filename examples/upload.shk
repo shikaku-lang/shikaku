@@ -1,11 +1,38 @@
-// The host supplies the grant and maps each supported operation to a bit.
-// Bits 2 and 3 (mask 12) are never available on this upload endpoint.
+// Can this endpoint perform every operation in one upload request?
+//
+// Imagine the caller holds permissions 0, 1, and 2 and asks to use 0
+// and 1. Pack a set into one word. Bit 0 contributes 1, bit 1 adds 2,
+// and each higher bit doubles the previous weight. The grant is
+// 1 + 2 + 4 = 7. The request is 1 + 2 = 3. Both sides must agree
+// on what each bit means.
+//
+// The host supplies the trusted grant, the operations it would perform,
+// and the actual byte count. There is no payload in this policy. For
+// a rule that measures a borrowed slice, see [upload-window.shk](upload-window.shk).
 struct Upload {
     granted: u64,
     requested: u64,
     bytes: u64,
 }
 
+// All four requirements must hold together. Use a 4096-byte upload
+// with grant 7 and request 3 as the passing case. For each requirement,
+// change just one input and ask why the decision changes.
+//
+// 1. Request 0 asks for no operation. Every set contains the empty set,
+//    and the empty set hits no forbidden bit. Reject it explicitly.
+//
+// 2. Bitwise AND keeps only bits common to two masks. Containment means
+//    (granted & requested) == requested. With grant 1 we get 1 & 3 = 1.
+//    One permission overlaps, but the other is missing.
+//
+// 3. This endpoint reserves bits 2 and 3 even when the grant includes
+//    them. Their mask is 4 + 8 = 12. Change the request to 5. The grant
+//    still contains it, but 5 & 12 = 4, so intersects_bits is true and
+//    the Boolean negation (!) vetoes the whole request.
+//
+// 4. The endpoint sets the ceiling. Exactly 4096 bytes fit. Sending one
+//    more byte fails with the same permissions.
 predicate upload(r: Upload) {
     require r.requested != 0;
     require contains_bits(r.granted, r.requested);
@@ -13,6 +40,20 @@ predicate upload(r: Upload) {
     require r.bytes <= 4096;
 }
 
+// The entry binds those fields to consecutive slots in the host's word
+// table. Only a true decision lets the host proceed, and only for the
+// operations and byte count it checked. From the repository root, try
+// the passing case with [eval](../rust/examples/eval.rs).
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/upload.shk ../upload.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- upload.shkc --words 7,3,4096 --budget 17
+//
+// Why 17? Each test loads two operands and compares them. The first
+// and third each need one extra negation. Three ANDs combine the four
+// results, giving 4 * 3 + 2 + 3 = 17 instructions. A budget of 16 is
+// an error even if the first test would deny. See checkWords in
+// [Check.lean](../lean/Check.lean) for these cases and opcode 15 in
+// [the Rust VM](../rust/src/lib.rs) for the two bit tests.
 entry upload {
     r.granted = word:0;
     r.requested = word:1;

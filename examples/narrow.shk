@@ -1,18 +1,61 @@
-// The device reports used and requested bytes in four bits (0 through 15)
-// and a limit in five bits (0 through 31). Supply the original words.
-// With 15 bytes used, one more fits a limit of 16 but not 15.
+// Can two four-bit counters tell us whether a write fits?
+//
+// A device reports how many bytes it has used and how many more it
+// wants. Each count has four bits, so its largest value is 2^4 - 1 = 15.
+// Two valid counts can add up to 30. The limit needs a fifth bit to
+// express that total, giving it the range 0 through 31.
+//
+// As in quota.shk, measure all three quantities in bytes. The numbers
+// inside uint<...> specify how many bits a value may need. They do
+// not change the unit or ask the host to pack bits into a buffer.
 struct Quota {
     used: uint<4>,
     request: uint<4>,
     limit: uint<5>,
 }
 
+// The written requirement asks whether the mathematical sum fits.
+// There is no four-bit addition here. With 15 bytes used and one more
+// requested, the sum is 16. A limit of 16 passes. A limit of 15 fails.
+//
+// Now try a trickier pair. Both rows have the same sum and the same
+// limit. Why should the answers differ?
+//
+//   used    request    limit    sum <= limit    all fields fit    result
+//     15          1       16        true              true        allow
+//     16          0       16        true              false       deny
+//
+// The type declarations contribute requirements of their own. The
+// compiler combines the result below with used <= 15, request <= 15,
+// and limit <= 31. No unused high bit may be set, even in the limit.
+// Raising a valid limit of 31 to 32 therefore causes denial.
 predicate fits(q: Quota) {
     require q.used + q.request <= q.limit;
 }
 
+// Supply the original unsigned 64-bit words in this order. Masking the
+// low four bits of 16 would silently replace the invalid count with 0.
+// With all three words present the VM returns false for this bad value.
+// Omit a word entirely and evaluation fails with MissingInput instead.
+//
+// Compare the instruction trace with quota.shk. Three loads and sum.le
+// still cost four instructions. For each of three fields, load it again,
+// push its maximum, compare, and combine with the answer so far. The
+// total is 4 + 3 * 4 = 16 instructions, with three stack slots at peak.
 entry fits {
     q.used = word:0;
     q.request = word:1;
     q.limit = word:2;
 }
+
+// Run the first row from the repository root, then change the words to
+// 16,0,16 for the second. The instruction budget covers both cases.
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/narrow.shk ../narrow.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- narrow.shkc --words 15,1,16 --budget 16
+//
+// See Widths.quota_decision in ../lean/Shikaku/Widths.lean for the
+// combined condition. ../rust/tests/fixtures/narrow_cases.rs checks
+// the 16 * 16 * 32 = 8192 in-range triples and adds the first invalid
+// value and u64::MAX in each position. Try counter.shk to see how the
+// same range checks work when the bit count is a parameter.

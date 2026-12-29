@@ -1,3 +1,36 @@
-; Compare the endpoint with the supplied payload's actual length.
+; What happens to offset + count <= len(payload) on a stack machine?
+;
+; The host supplies two unsigned words counting bytes and one borrowed
+; slice. This declaration gives the slice in slot 0 an upper limit of
+; 4096 bytes. A longer payload is an input error. A shorter one keeps
+; its actual length. The declaration is part of the file header and
+; costs no instruction.
 (bounded bytes:0 const:4096)
+
+; Read the expression from the inside out. For offset 10, count 2, and
+; a 12-byte payload, here is the stack after each instruction, top last.
+;
+;   Load word 0         [10]
+;   Load word 1         [10, 2]
+;   Load byte slot 0    [10, 2, view]
+;   Take its length     [10, 2, 12]
+;   Compare the sum     [true]
+;
+; The last test allows equality because the range stops just before
+; byte 12. Change the count to 3 and the result is false. The peak
+; depth is three. These five steps need no byte comparisons, since
+; taking the length consumes the reference without scanning the slice.
+;
+; Why make sum.le one operation? The two words can add up to a 65-bit
+; endpoint. The Rust VM checks offset <= length first. Only then can
+; it subtract offset on both sides to test count <= length - offset.
+; The difference fits and no intermediate sum can wrap. See opcode 13
+; in [the interpreter](../rust/src/lib.rs). [CheckBytes.lean](../lean/CheckBytes.lean)
+; compares this file with [the named policy](upload-window.shk), including
+; the case where the mathematical sum is one past u64::MAX.
 (sum.le word:0 word:1 (len bytes:0))
+
+; To see the five instructions from the repository root, run
+;
+;   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/upload-window.core.shk ../upload-window.core.shkc)
+;   (cd lean && lake env lean --run Main.lean inspect ../upload-window.core.shkc)

@@ -1,15 +1,61 @@
+// Will writing ten more bytes fit a 100-byte quota?
+//
+// Suppose the account has used 90 bytes. The proposed total is 100, so
+// the answer is yes. Request 11 instead and the answer becomes no. This
+// is a predicate. It tests a proposed change without reserving any space.
+//
+// The host supplies a snapshot of the current usage and limit, plus the
+// size of the proposed write, all in bytes. Two writers could each fit
+// the same remaining space. The host must coordinate the check and the
+// actual reservation if both writers can run at once.
 struct Quota {
     used: u64,
     request: u64,
     limit: u64,
 }
 
+// The comparison includes equality. Think of "+" here as mathematical
+// addition. Two u64 values can sum to 2 * (2^64 - 1), which needs 65
+// bits. Storing that sum in a wrapping u64 would make a full account
+// requesting one more byte appear to have used zero.
+//
+// The Rust VM can answer the question entirely with u64 values.
+//
+//   1. If used > limit, even a request for zero bytes is too large.
+//   2. Otherwise limit - used fits in a word. Subtract used from both
+//      sides of the inequality to obtain request <= limit - used.
+//
+// For 90, 10, 100 this asks whether 10 <= 10. The comparison produces
+// a Boolean directly. There is no intermediate total for the policy
+// to save, and exceeding the limit is a normal false result.
 predicate fits(q: Quota) {
     require q.used + q.request <= q.limit;
 }
 
+// The entry assigns each field a slot in the host's word table. In
+// order, the VM loads used, request, and limit. The fourth instruction,
+// sum.le, consumes the three values and pushes their comparison result.
+//
+// Try the same compiled rule with a different request from the repository
+// root. With Lean and Rust installed, run
+//
+//   (cd lean && lake build && lake env lean --run Main.lean compile ../examples/quota.shk ../quota.shkc)
+//   cargo run -q --manifest-path rust/Cargo.toml --example eval -- quota.shkc --words 90,10,100 --budget 4
+//
+// Expect "allow". Change the middle word to 11 for "deny". Remove the
+// third word for a missing-input error. A missing limit has no default.
 entry fits {
     q.used = word:0;
     q.request = word:1;
     q.limit = word:2;
 }
+
+// There is another way to compute the same answer. The generated Rust
+// in ../rust/tests/fixtures/quota.rs widens both addends to u128 before
+// adding. See ../rust/tests/quota.rs for comparisons at the boundaries.
+//
+// Quota.finite_decision in ../lean/Shikaku/Quota.lean relates the fixed
+// program to addition on unbounded natural numbers. QuotaProof.agrees
+// in ../tests/aeneas/QuotaProof.lean uses that theorem to compare the
+// translation of this generated Rust function with the Lean VM. The
+// proof concerns this function and these slots, not arbitrary hosts.

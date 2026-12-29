@@ -1,13 +1,52 @@
-// TUF 1.0.37, sections 5.1-5.7. See docs/TUF.md for the host contract.
-// The host chooses the question. Only AcceptTarget can authorize a file.
+// Which copy of an update may we use?
+//
+// Two teams publish a file under the same path. Both have signed metadata
+// listing the file, but their listings can describe different bytes. If
+// the first team's download fails verification, may we try the other one?
+//
+// Follow one lookup in The Update Framework (TUF). A role is a set of
+// signing responsibilities. A delegation lets a parent entrust a child
+// role with some paths. Here the top-level targets role delegates to A,
+// then B. A delegates to C. Suppose all the delegations apply to this
+// path, all metadata is valid, and only C and B list the file. We look
+// in A, then its child C. C wins before B gets a turn. A failed download
+// leaves that order intact, so B cannot supply a replacement.
+//
+// This policy checks a proposed answer for that fixed tree. The host
+// supplies facts for one repository, update, path, and candidate. It
+// parses metadata, verifies signatures and hashes, limits downloads,
+// and handles other tree shapes, cycles, and traversal limits. Shikaku
+// returns one Boolean. It never downloads a file or updates a cache.
+//
+// Section numbers refer to [TUF 1.0.37](https://theupdateframework.github.io/specification/v1.0.37/).
+// We'll use the values in [the walkthrough](../docs/TUF.md) throughout.
+// Try them from the repository root with Elan and Rust installed.
+//
+// (cd lean && lake build && lake env lean --run Main.lean compile ../examples/tuf.shk ../tuf.shkc)
+// cargo run -q --manifest-path rust/Cargo.toml --example eval -- tuf.shkc \
+//   --flags true,true,false,true,false,true,true,true,true,false,true,false,true,true,true,true \
+//   --words 4,1,100,150,110,120,130,7,8,10,10,1,1,3,3,140,2,2,4,4,141,3,2,5,5,142,1,2
+//
+// Expect "allow" for C. Change just the second word from 1 to 2 to
+// ask about B and expect "deny". We'll see where each input goes.
+
+// The host chooses a question and, where needed, proposes a role.
+// "Did C win?" has a Boolean answer even though C is a name.
+// The order in the entry block below maps each choice to a number.
 enum Query { ReplaceTimestamp, Fresh, Reuse, Select, AcceptTarget, Provision }
 enum Role { A, C, B }
 
+// As with Rust newtypes, these names catch comparisons between unlike
+// quantities. The host still has to put the right u64 in each slot.
 struct Time(u64);
 struct Version(u64);
 struct KeyCount(u64);
 struct AccountCount(u64);
 
+// The root identifies trusted keys. A timestamp identifies a snapshot.
+// The snapshot pins versions of targets metadata, which in turn lists
+// the files clients may fetch. Each link can expire independently.
+// Use one clock reading for the whole update, in UTC Unix seconds.
 struct Update {
     start: Time,
     root_expires: Time,
@@ -16,6 +55,9 @@ struct Update {
     targets_expires: Time,
 }
 
+// Yesterday's timestamp 7 and today's timestamp 8 can both point to
+// snapshot 10. Keep the timestamp's own version separate from the
+// snapshot version it names. We will compare them differently.
 struct Timestamp {
     has_previous: bool,
     keys_rotated: bool,
@@ -25,8 +67,10 @@ struct Timestamp {
     candidate_snapshot: Version,
 }
 
-// A and B are children of targets, in that order. C is A's only child.
-// B is last, so its terminating bit cannot affect the answer.
+// A direct listing in top-level targets settles the search before any
+// delegation. Otherwise a matching "terminating" edge says to stop after
+// its subtree. B is last, so its termination bit could change nothing.
+// file_verified records a check against the proposed role's own listing.
 struct Search {
     top_level_verified: bool,
     top_level_hit: bool,
@@ -35,6 +79,10 @@ struct Search {
     file_verified: bool,
 }
 
+// Distinguish permission to speak about a path (matches) from actually
+// saying something about it (lists). The parent supplies the path rules
+// and key threshold. The child supplies a signed list of files. Between
+// those two questions we must decide whether to trust this child's list.
 struct Delegation {
     matches: bool,
     lists: bool,
@@ -46,11 +94,20 @@ struct Delegation {
     expires: Time,
 }
 
+// A local operator might also care who controls the signing keys.
+// Two keys can belong to one account, so count accounts separately.
 struct Provisioning {
     accounts: AccountCount,
     minimum: AccountCount,
 }
 
+// A predicate answers a yes/no question. Every require in its body
+// must hold. Here match selects which answer counts. Only AcceptTarget
+// can authorize use of a delegated file. For example, Fresh can be true
+// while the file itself is wrong.
+//
+// To follow the opening question, take q = AcceptTarget and role = C.
+// Start at accept_target below, then follow fresh and selected.
 predicate tuf(q: Query, role: Role, u: Update, ts: Timestamp, s: Search,
               a: Delegation, c: Delegation, b: Delegation, p: Provisioning) {
     require match q {
@@ -63,24 +120,39 @@ predicate tuf(q: Query, role: Role, u: Update, ts: Timestamp, s: Search,
     };
 }
 
-// Sections 5.3.10-11 and 5.4. A verified timestamp or snapshot key
-// rotation clears both trusted files, just as at first use.
+// May we replace the timestamp? (Sections 5.3.10-11 and 5.4.)
+//
+// First the host verifies the root updates and the candidate timestamp's
+// signature threshold under the final root. Those are preconditions for
+// asking this question. The policy then checks that the root and candidate
+// are live and that both advertised version numbers are positive.
 predicate replace_timestamp(u: Update, ts: Timestamp) {
     require u.start < u.root_expires;
     require u.start < u.timestamp_expires;
     require 0 < ts.candidate;
     require 0 < ts.candidate_snapshot;
+
+    // Read || as "or". On first use there is no old version to beat.
+    // After verified timestamp or snapshot key rotation, the host must
+    // discard both cached files. Otherwise, compare versions below.
     require !ts.has_previous || ts.keys_rotated || advances(ts);
 }
 
-// Equal timestamps stop the refresh. A newer timestamp may name the same
-// snapshot, but cannot point back to an older one.
+// Moving from (7, 10) to (8, 10) advances the timestamp and keeps the
+// snapshot. Moving to (8, 9) would roll back the snapshot. A repeated
+// timestamp 7 also gives false, but the host treats equality as a normal
+// stop and a lower version as a rollback. A Boolean cannot say which.
 predicate advances(ts: Timestamp) {
     require ts.previous < ts.candidate;
     require ts.previous_snapshot <= ts.candidate_snapshot;
 }
 
-// Sections 5.1-5.6. Use the final root and a single instant throughout.
+// Is the whole top-level chain fresh? (Sections 5.1-5.6.)
+//
+// All four comparisons must hold, so the earliest expiry sets the
+// boundary. For expiries 150, 110, 120, and 130 the start must be below
+// 110. Start 100 passes. Changing just the timestamp expiry to 100
+// makes the update fail even though the other three are still live.
 predicate fresh(u: Update) {
     require u.start < u.root_expires;
     require u.start < u.timestamp_expires;
@@ -88,8 +160,17 @@ predicate fresh(u: Update) {
     require u.start < u.targets_expires;
 }
 
-// Section 5.6. Count distinct verified key IDs authorized by this parent.
-// A cache hit does not retain the previous parent's authorization.
+// May we trust a cached delegate under its current parent? (Section 5.6.)
+//
+// Count each distinct key ID at most once, and only if its signature
+// verifies and the parent still authorizes it. C needs two keys from A.
+// If A removes one, yesterday's two signatures may give us only one
+// countable key today. Reject a zero threshold even though 0 <= 0.
+//
+// snapshot_bound means the trusted snapshot lists this metadata file
+// and the host has checked its bytes against any stated length and hashes.
+// The signed version must also match the snapshot entry. For C that
+// means version 4, with start 100 strictly below expiry 141.
 predicate current(u: Update, d: Delegation) {
     require 0 < d.threshold;
     require d.threshold <= d.verified_keys;
@@ -99,6 +180,8 @@ predicate current(u: Update, d: Delegation) {
     require u.start < d.expires;
 }
 
+// This checks one parent-child relationship given a trusted parent.
+// In our example B passes Reuse even though C wins the lookup.
 predicate reusable(role: Role, u: Update, a: Delegation, c: Delegation, b: Delegation) {
     require match role {
         Role::A => current(u, a),
@@ -107,42 +190,63 @@ predicate reusable(role: Role, u: Update, a: Delegation, c: Delegation, b: Deleg
     };
 }
 
-// Section 5.6.7. A role must validate even to establish a miss.
-// Missing or invalid metadata cannot give a later role its turn.
+// Which delegate wins? (Section 5.6.7.)
+//
+// Three situations matter. A path outside the parent's delegation skips
+// that subtree. On a matching path, trusted metadata can give a hit or
+// a miss. Missing or invalid metadata proves neither. Stop the search
+// or mark snapshot_bound false. Clearing matches would incorrectly let
+// the search skip a role it was required to visit.
 predicate hit(u: Update, d: Delegation) {
     require d.matches;
     require current(u, d);
     require d.lists;
 }
 
+// A caller considering a miss already knows the edge matches. Require
+// the same verification as for a hit before trusting an absent listing.
+// A failed hit test alone could mean too few verified signatures.
 predicate miss(u: Update, d: Delegation) {
     require current(u, d);
     require !d.lists;
 }
 
-// Termination cuts off later siblings, never the matching role's children.
+// A matches our path and has a verified list without the file. That
+// gives its child C a turn. C matches, validates, and lists the file.
+// Even though A terminates, C is inside A's subtree, so C can win.
 predicate choose_c(u: Update, a: Delegation, c: Delegation) {
     require a.matches;
     require miss(u, a);
     require hit(u, c);
 }
 
+// Work backwards from the alternative answer B. If we reached C, we
+// can leave it for a later role only after a nonterminating, valid miss.
 predicate pass_c(u: Update, s: Search, c: Delegation) {
     require !s.c_terminates;
     require miss(u, c);
 }
 
+// Likewise for A, but now account for its child. Either the path skips
+// C or C must let us continue. Try removing C's listing. B still loses
+// because A terminates. Clear A's terminating bit too and B gets a turn,
+// since C's edge in the example is nonterminating.
 predicate pass_a(u: Update, s: Search, a: Delegation, c: Delegation) {
     require !s.a_terminates;
     require miss(u, a);
     require !c.matches || pass_c(u, s, c);
 }
 
+// If A's edge never matched, skip both A and C regardless of their
+// termination bits. Either way, B still needs its own verified hit.
 predicate choose_b(u: Update, s: Search, a: Delegation, c: Delegation, b: Delegation) {
     require !a.matches || pass_a(u, s, a, c);
     require hit(u, b);
 }
 
+// Each arm describes what must be true for its proposed winner. A
+// top-level hit rules out all three. The host handles that case directly.
+// The VM needs no recursive walk because we fixed the tree in advance.
 predicate selected(role: Role, u: Update, s: Search,
                    a: Delegation, c: Delegation, b: Delegation) {
     require !s.top_level_hit;
@@ -153,8 +257,17 @@ predicate selected(role: Role, u: Update, s: Search,
     };
 }
 
-// Section 5.7. Check the bytes against the listing from the winning role.
-// A bad file cannot turn a hit into a miss and restart the search.
+// Can we use these bytes? (Section 5.7.)
+//
+// The host verifies the top-level chain, including signatures, version
+// checks, and file bindings. The policy checks freshness and the winning
+// role. Finally the host's file_verified must describe the exact download
+// checked against that role's length and hashes for the requested path.
+//
+// With our inputs, C passes. Flip only file_verified to false. Select
+// still picks C, but AcceptTarget now denies every delegate. Keep the
+// checked bytes and trust state together through use so another download
+// cannot take the place of the one we just checked.
 predicate accept_target(role: Role, u: Update, s: Search,
                         a: Delegation, c: Delegation, b: Delegation) {
     require s.top_level_verified;
@@ -163,22 +276,46 @@ predicate accept_target(role: Role, u: Update, s: Search,
     require s.file_verified;
 }
 
-// Optional local restriction, not a TUF signature threshold.
+// Do we also have enough independent accounts? This is local policy.
+// The host maps the verified signing keys to accounts using a trusted,
+// complete map. C has two keys under one account. It meets the signature
+// threshold but fails a two-account minimum. To enforce that extra rule,
+// require both answers for the same file and signer set. This predicate
+// alone checks neither the proposed role nor the validity of the file.
 predicate provisioned(p: Provisioning) {
     require 0 < p.minimum;
     require p.minimum <= p.accounts;
 }
 
+// How does the host ask? Each assignment connects one field to a slot
+// in a typed input table. word:0 and flag:0 belong to different tables.
+// The bracketed lists give zero-based selector positions. Set the first
+// two words to (4, 1) to ask AcceptTarget for C. With the same facts,
+// (4, 2) asks about B and returns false. (5, 1) tests the local minimum.
+//
+// A match selects a result, but the VM evaluates every arm. Supply all
+// 28 words and 16 flags even for Fresh. Pad irrelevant slots with zero
+// or false. A skipped role needs no download just to populate a table.
+// On complete inputs a query index of 6 or role index of 3 gives false.
+// An absent slot is an evaluation error. Neither outcome permits use.
+//
+// Because all arms run, a successful evaluation always costs the same
+// 546 instructions with a peak of 21 live stack values. A budget of
+// 545 fails before the first lookup, even for a simple freshness check.
+// See [enum bindings](../docs/GRAMMAR.md#enum-bindings) for the rules.
 entry tuf {
     q = word:0 [ReplaceTimestamp, Fresh, Reuse, Select, AcceptTarget, Provision];
     role = word:1 [A, C, B];
 
+    // One instant and four independent deadlines, all in Unix seconds.
     u.start = word:2;
     u.root_expires = word:3;
     u.timestamp_expires = word:4;
     u.snapshot_expires = word:5;
     u.targets_expires = word:6;
 
+    // Record whether a timestamp existed before the root update, then
+    // whether a verified rotation invalidated the previous comparison.
     ts.has_previous = flag:8;
     ts.keys_rotated = flag:9;
     ts.previous = word:7;
@@ -186,6 +323,8 @@ entry tuf {
     ts.previous_snapshot = word:9;
     ts.candidate_snapshot = word:10;
 
+    // The lookup flags follow visit order. Each matches bit describes
+    // the parent's path rule. Each lists bit describes the child's file.
     a.matches = flag:0;
     s.a_terminates = flag:1;
     a.lists = flag:2;
@@ -195,10 +334,15 @@ entry tuf {
     b.matches = flag:6;
     b.lists = flag:7;
 
+    // Keep the chain, direct listing, and target checks separate so
+    // the same input can explain why Select and AcceptTarget differ.
     s.top_level_verified = flag:10;
     s.top_level_hit = flag:11;
     s.file_verified = flag:12;
 
+    // Each role needs one binding flag and five consecutive words.
+    // For example, C uses flag 14 and words 16 through 20. Changing
+    // word 16 from two verified keys to one makes C fail current.
     a.snapshot_bound = flag:13;
     a.verified_keys = word:11;
     a.threshold = word:12;
@@ -220,6 +364,15 @@ entry tuf {
     b.snapshot_version = word:24;
     b.expires = word:25;
 
+    // These last two words affect only Provision. Even so, omitting
+    // word 27 makes AcceptTarget fail with MissingInput.
     p.accounts = word:26;
     p.minimum = word:27;
 }
+
+// Compare this with [Update::walk](../rust/tests/tuf.rs).
+// It visits the tree directly. The delegation_order test varies eight
+// lookup flags and three snapshot bindings, giving 2^(8 + 3) = 2,048
+// cases with the other facts fixed. It tries every proposed winner in
+// each case. That tests the ordering argument for this tree. A client
+// still has to establish the facts and enforce the decision.
