@@ -1,4 +1,25 @@
-# Releasing the Rust interpreter
+# Releasing the Rust crates
+
+The workspace in `rust/` has two independent packages. The interpreter
+is the default member. Its release workflow selects only `shikaku`.
+
+## SAT solver
+
+The [solver](../rust/shikaku-sat/) has its own version and
+[changelog](../rust/shikaku-sat/CHANGELOG.md). Its version has no
+effect on the policy language or bytecode. For its first manual release,
+review the contents and dry run from `rust/` on a clean checkout.
+
+```sh
+cargo package --locked -p shikaku-sat --list
+cargo publish --locked -p shikaku-sat --dry-run --registry crates-io
+```
+
+Check both licenses and the upstream attribution in the packaged README.
+Run the [proof replay](../lean/lrat/README.md#replay-and-regenerate).
+The interpreter's tag does not publish this package.
+
+## Interpreter
 
 Each new `rust/shikaku/v<VERSION>` tag publishes the `shikaku` crate from
 [`rust/`](../rust/). Use the full Cargo version for the tag. The

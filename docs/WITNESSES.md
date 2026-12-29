@@ -686,6 +686,14 @@ returns true. Even with the correct order, the theorem leaves the
 budget out. With no surrounding code and a budget of three, only
 the shorter program fits.
 
+Could we let a Rust SAT solver supply part of that proof? In the
+[comparison experiment](../lean/lrat/README.md), Lean checks a six-line
+certificate for one comparison step. Induction lifts that step to
+every word width. We then prove that the serialized programs agree
+even on short input tables when the original fits both instruction limits.
+See [why we forked SMT-Rex](SAT.md) for the solver comparison, the
+limits of a decision budget, and how the same search could help an issuer.
+
 The search can be expensive, incomplete, or even buggy. If we cannot
 prove a proposed rule, leave it out. For a rule we keep, use its theorem
 to prove that the compiler pass applies it correctly. Ordinary compilation
@@ -850,8 +858,9 @@ There are two places where a hard search might arise.
   constraints, or prove that a direct formula works for every request.
   The formula can use facts that will only arrive at runtime.
 - **After a request arrives.** Some choices depend on the actual data
-  and still need search. Keep that work in Lean too. Give the Rust VM
-  the finished candidate and the ordinary checking program.
+  and still need search. Lean could call the [Rust SAT library](SAT.md)
+  to propose a candidate. Give the Rust VM the finished candidate and
+  the ordinary checking program.
 
 If Lean can derive a cheap construction, could it also emit bytecode
 for it? Consider two possible experiments.

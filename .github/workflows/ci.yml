@@ -51,6 +51,18 @@ jobs:
             grep -v '^```' > .lake/ReverseComparison.lean
           grep -F 'theorem reverseComparison ' .lake/ReverseComparison.lean
           lake env lean -DwarningAsError=true .lake/ReverseComparison.lean
+      - name: Check the SAT certificates and reproduce them from Lean's clauses
+        run: |
+          lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckLRAT.olean --run CheckLRAT.lean
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport CheckLRAT -- \
+            Comparison.checked Comparison.checkedUnits Comparison.checkedEmpty \
+            Comparison.verified Comparison.reverseFinite Comparison.wordOfCheck > .lake/proofs.ndjson
+          nanoda_bin tools/nanoda.json
+          cargo +stable build --locked --manifest-path ../rust/Cargo.toml -p shikaku-sat --example refute
+          for name in step word64 units empty; do
+            ../rust/target/debug/examples/refute ".lake/$name.cnf" > ".lake/$name.lrat"
+            cmp "lrat/$name.lrat" ".lake/$name.lrat"
+          done
       - name: Check preferred witness selection
         run: lake env lean -DwarningAsError=true CheckPreferred.lean
       - name: Check the binary pattern model
@@ -253,14 +265,14 @@ jobs:
       - name: Check the minimum supported Rust version
         run: |
           rustup toolchain install 1.85.0 --profile minimal
-          cargo +1.85.0 check --locked --all-targets
-          cargo +1.85.0 check --locked --all-targets --all-features
+          cargo +1.85.0 check --locked --workspace --all-targets
+          cargo +1.85.0 check --locked --workspace --all-targets --all-features
       - name: Check formatting and lints
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           cargo +stable fmt --all --check
-          cargo +stable clippy --locked --all-targets -- -D warnings
-          cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+          cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+          cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Check the isolated Wasm test driver
         working-directory: tests/wasm
         run: |
@@ -277,10 +289,16 @@ jobs:
           cargo +stable test --locked --all-targets
           cargo +stable test --locked --doc
           cargo +stable test --locked --features ffi --all-targets
-      - name: Check the C interface without a standard library
+      - name: Test SAT search and proof serialization with and without std
+        run: |
+          cargo +stable test --locked -p shikaku-sat
+          cargo +stable test --locked -p shikaku-sat --features std
+          cargo +stable package --locked -p shikaku-sat
+      - name: Check the C interface and SAT library without a standard library
         run: |
           rustup target add --toolchain stable thumbv6m-none-eabi
           cargo +stable build --locked --lib --features ffi --target thumbv6m-none-eabi
+          cargo +stable build --locked --lib -p shikaku-sat --target thumbv6m-none-eabi
       - name: Verify the header and run the C callers
         run: |
           cargo +stable install cbindgen --version 0.29.4 --locked
@@ -296,4 +314,4 @@ jobs:
       - name: Check the public API docs
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo +stable doc --locked --no-deps --all-features
+        run: cargo +stable doc --locked --workspace --no-deps --all-features

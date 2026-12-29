@@ -37,8 +37,11 @@ The host owns trust decisions and effects.
   state which behavior must be preserved and which costs may change.
   Try [changing only the comparison](docs/WITNESSES.md#can-the-ordering-be-a-predicate).
   Distinguish a tie, incomparable alternatives, and an empty viable set.
-- **Smart compiler, deliberately simple VM.** Keep synthesis and search
-  in Lean. Emit only direct, statically bounded work for the Rust VM.
+- **Smart compiler, deliberately simple VM.** Lean can delegate search to
+  an [offline Rust solver](docs/SAT.md). Check a model against the original
+  predicate or check a refutation against clauses derived from it in Lean.
+  An interrupted search leaves the question open. Emit only direct,
+  statically bounded work for the Rust VM.
   Show the cost of the whole generated program as inputs grow. Hiding
   a quadratic search in one instruction or unrolling it into straight-line
   code defeats the goal. See the [possible VM boundary](docs/WITNESSES.md#could-the-vm-return-a-witness).
@@ -95,6 +98,12 @@ The host owns trust decisions and effects.
   Forbid unsafe code without `ffi`. With it, deny unsafe code except in
   [the C interface](rust/src/ffi.rs). Keep `std` independent of `ffi`.
   Keep file handling and argument parsing in the host examples.
+- Keep [shikaku-sat](rust/shikaku-sat/) a separately publishable
+  workspace member. It may use `alloc`. Keep the interpreter independent
+  of the solver. Check the serialized proof against the original input
+  order, including inputs added after a derivation. Follow the
+  [replay instructions](lean/lrat/README.md#replay-and-regenerate)
+  after changing search or proof output.
 - Review changes to source typing, opcodes, wire bytes, costs, and stack
   limits together. Version incompatible changes. Check both interpreters,
   examples, and fixtures. Explain the invariant above each nontrivial
@@ -273,9 +282,11 @@ engine dependencies confined to the test driver.
 Keep the CI release checksum aligned with `lean/lean-toolchain`. From `rust/`:
 
 ```sh
-cargo +1.85.0 check --locked --all-targets
+cargo +1.85.0 check --locked --workspace --all-targets
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked -p shikaku-sat
+cargo test --locked -p shikaku-sat --features std
 cargo test --locked --all-targets
 cargo test --locked --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
@@ -323,5 +334,5 @@ group entries by Added, Changed, Deprecated, Removed, Fixed, or Security.
 Describe the impact on callers and any migration steps. Omit empty
 categories, routine internal edits, and compiler-only changes.
 
-See [Releasing the Rust interpreter](docs/RELEASING.md) for the package
+See [Releasing the Rust crates](docs/RELEASING.md) for the package
 checks, tag format, and Trusted Publishing configuration.

@@ -1,0 +1,19 @@
+[package]
+name = "shikaku-sat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A dependency-free CDCL SAT solver with optional LRAT proofs for no_std + alloc"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shikaku-lang/shikaku"
+categories = ["no-std", "algorithms"]
+keywords = ["sat", "cdcl", "lrat", "dimacs", "solver"]
+
+[features]
+std = []
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints.rust]
+unsafe_code = "forbid"

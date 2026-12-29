@@ -1,0 +1,8 @@
+[package]
+name = "check-smtlite"
+publish = false
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+smtlite = { version = "=0.2.0", default-features = false }

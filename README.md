@@ -70,6 +70,11 @@ bytes. Under the same conditions, the verifier must recover exactly
 those restrictions from the bytes. The bytes are the witness.
 See [future work on non-Boolean outputs](docs/WITNESSES.md).
 
+One [experiment](docs/SAT.md) asks a Rust SAT solver to find two words
+that distinguish a proposed optimization from the original comparison.
+When no such pair exists, a proof can tell us why. Lean checks it.
+The separate [`shikaku-sat` crate](rust/shikaku-sat/) runs offline.
+
 If the issuer can choose the role, [which permissions are unavoidable?](docs/LEAST_AUTHORITY.md)
 
 **The witness can itself be a program.** We can ask for one credential

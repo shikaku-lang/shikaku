@@ -2,6 +2,7 @@
 /rust/target/
 /tests/wasm/target/
 /tests/proofbuf/target/
+/tests/solvers/*/target/
 *.shkc
 *.shki
 *.wasm
