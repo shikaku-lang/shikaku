@@ -4,6 +4,9 @@
 
 ### Added
 
+- Optimize `i32::saturating_add` and a widened `i32` times `u8` gain
+  followed by a seven-bit shift and saturation to `i32`. Both operations
+  accept `constant_time` with either or both inputs marked `#[public]`.
 - Optimize `i32::saturating_neg()` for size or static instruction count
   with a constant-time trace model on each of the seven target profiles.
 

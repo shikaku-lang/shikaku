@@ -3,6 +3,7 @@ starting from <probe>
 with concrete stack pointer
 x30 := 0x00000000ffff0000
 w0 := secret
+w1 := secret
 reach 0x00000000ffff0000
 halt at 0x00000000ffff0000
 explore all

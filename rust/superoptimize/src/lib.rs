@@ -7,6 +7,7 @@ use syn::{
     BinOp, Error, Expr, FnArg, Ident, ItemFn, Lit, Pat, ReturnType, Stmt, Type, parse_quote,
 };
 
+mod binary;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "Only tests inspect the embedded Shikaku bytecode")
@@ -25,9 +26,9 @@ mod search;
 
 use search::{Operation, Recipe};
 
-/// Search a finite family of equivalent expressions for one primitive
-/// `i32` argument. Accept `x.saturating_abs()`, `x.saturating_neg()`,
-/// or `(x >> A) >> B` with unsuffixed integer literals in 1..=31.
+/// Search a finite family of equivalent integer expressions. Accept
+/// saturating magnitude, negation, addition, two signed shifts, and
+/// the fixed-point scaling expression in the crate documentation.
 /// Minimize modeled bytes with `size` or static instructions with
 /// `speed`. Use `none` as a control.
 ///
@@ -75,6 +76,50 @@ use search::{Operation, Recipe};
 /// use superoptimize::superoptimize;
 /// #[superoptimize(size)]
 /// fn offset(x: i32) -> i32 { (x + 1).saturating_neg() }
+/// ```
+///
+/// A repeated operand, a different shift, or a narrower output range
+/// changes the computation.
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn duplicate(x: i32, y: i32) -> i32 { x.saturating_add(x) }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(speed, constant_time)]
+/// fn duplicate(x: i32, #[public] #[public] y: i32) -> i32 { x.saturating_add(y) }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn wrong_scale(x: i32, y: u8) -> i32 {
+///     let q = (i64::from(x) * i64::from(y)) >> 6;
+///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn rectified(x: i32, y: u8) -> i32 {
+///     let q = (i64::from(x) * i64::from(y)) >> 7;
+///     i32::try_from(q.clamp(0, i64::from(i32::MAX))).expect("fits")
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[allow(non_camel_case_types)]
+/// type u8 = u16;
+/// #[superoptimize(size)]
+/// fn wider(x: i32, y: u8) -> i32 {
+///     let q = (i64::from(x) * i64::from(y)) >> 7;
+///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+/// }
 /// ```
 ///
 /// A name can shadow a primitive type, even in a path through `core`.
@@ -231,9 +276,8 @@ fn operation(body: &Expr) -> syn::Result<(&Expr, Operation)> {
 
 /// Emit only the arithmetic chosen by the search. Reuse the parameter
 /// as a local binding so the expansion introduces no new identifiers.
-fn expression(recipe: Recipe, op: Operation, param: &Ident, body: &Expr) -> impl ToTokens {
+fn expression(recipe: Recipe, op: Operation, param: &Ident) -> impl ToTokens {
     match recipe {
-        Recipe::Original => quote!(#body),
         Recipe::Shift(count) => quote!(#param >> #count),
         Recipe::Xor | Recipe::Add => {
             // Complementing MIN or adding -1 modulo 2^32 gives MAX.
@@ -252,7 +296,7 @@ fn expression(recipe: Recipe, op: Operation, param: &Ident, body: &Expr) -> impl
                     quote!(#param.1),
                     quote!((#param.0 & #param.1) >> 31),
                 ),
-                Operation::Shift(_) => unreachable!("shift has no saturation correction"),
+                _ => unreachable!("expected a unary saturation correction"),
             };
             let correction = if recipe == Recipe::Xor {
                 quote!(#value ^ (#mask))
@@ -261,31 +305,22 @@ fn expression(recipe: Recipe, op: Operation, param: &Ident, body: &Expr) -> impl
             };
             quote!(#setup #correction)
         }
+        _ => unreachable!("expected a unary recipe"),
     }
 }
 
-/// A closed source shape rules out intermediate observers, side effects,
-/// and accidental rewrites of a division that truncates toward zero.
-fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
-    let sig = &f.sig;
-    let bad_sig = || Error::new_spanned(sig, "expected a function with signature fn(i32) -> i32");
-    let Some(FnArg::Typed(arg)) = sig.inputs.first() else {
-        return Err(bad_sig());
+/// Parse each parameter independently. A private first operand must
+/// never short-circuit validation of the annotations on the second.
+fn parameter(arg: &FnArg, options: Options) -> syn::Result<(&Ident, &Type, bool)> {
+    let bad = || Error::new_spanned(arg, "expected a named integer parameter");
+    let FnArg::Typed(arg) = arg else {
+        return Err(bad());
     };
     let Pat::Ident(name) = &*arg.pat else {
-        return Err(bad_sig());
+        return Err(bad());
     };
-    if sig.inputs.len() != 1
-        || !sig.generics.params.is_empty()
-        || sig.variadic.is_some()
-        || sig.asyncness.is_some()
-        || !name.attrs.is_empty()
-        || name.by_ref.is_some()
-        || name.subpat.is_some()
-        || !is_i32(&arg.ty)
-        || !matches!(&sig.output, ReturnType::Type(_, ty) if is_i32(ty))
-    {
-        return Err(bad_sig());
+    if !name.attrs.is_empty() || name.by_ref.is_some() || name.subpat.is_some() {
+        return Err(bad());
     }
     let public = match arg.attrs.as_slice() {
         [] => false,
@@ -302,25 +337,65 @@ fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
             ));
         }
     };
-    let [Stmt::Expr(body, None)] = f.block.stmts.as_slice() else {
-        return Err(Error::new_spanned(
-            &f.block,
-            "expected x.saturating_abs(), x.saturating_neg(), or (x >> A) >> B",
-        ));
+    Ok((&name.ident, &arg.ty, public))
+}
+
+/// A closed source shape rules out intermediate observers, side effects,
+/// and accidental rewrites of a division that truncates toward zero.
+fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
+    let sig = &f.sig;
+    let bad_sig = || {
+        Error::new_spanned(
+            sig,
+            "expected fn(i32), fn(i32, i32), or fn(i32, u8) returning i32",
+        )
     };
-    let (x, op) = operation(body)?;
-    let param = &name.ident;
-    if !matches!(x, Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() && p.path.is_ident(param))
+    let Some(first) = sig.inputs.first() else {
+        return Err(bad_sig());
+    };
+    let (param, ty, first_public) = parameter(first, options)?;
+    if sig.inputs.len() > 2
+        || !sig.generics.params.is_empty()
+        || sig.variadic.is_some()
+        || sig.asyncness.is_some()
+        || !is_i32(ty)
+        || !matches!(&sig.output, ReturnType::Type(_, ty) if is_i32(ty))
     {
-        return Err(Error::new_spanned(x, "expected the input parameter"));
+        return Err(bad_sig());
     }
+    let body = &f.block;
+    let (op, public, second) = if let Some(arg) = sig.inputs.get(1) {
+        let (y, ty, second_public) = parameter(arg, options)?;
+        let op = binary::recognize(param, y, ty, body)?;
+        // Every modeled binary observation can depend on either
+        // argument. Only two public inputs authorize that disclosure.
+        (op, first_public && second_public, Some(y))
+    } else {
+        let [Stmt::Expr(expr, None)] = body.stmts.as_slice() else {
+            return Err(Error::new_spanned(
+                body,
+                "expected x.saturating_abs(), x.saturating_neg(), or (x >> A) >> B",
+            ));
+        };
+        let (x, op) = operation(expr)?;
+        if !matches!(x, Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() && p.path.is_ident(param))
+        {
+            return Err(Error::new_spanned(x, "expected the input parameter"));
+        }
+        (op, first_public, None)
+    };
 
     let search::Selection {
         default,
         alternatives,
         guards,
     } = search::select(options, public, op, param)?;
-    let emit = |recipe| expression(recipe, op, param, body).into_token_stream();
+    let checks = second.map(|y| binary::guards(op, y, body).into_token_stream());
+    let emit = |recipe| match (recipe, second) {
+        (Recipe::Original, _) => quote!(#body),
+        (_, Some(y)) => binary::expression(op, recipe, param, y).into_token_stream(),
+        (_, None) => expression(recipe, op, param).into_token_stream(),
+    };
     let mut result = emit(default);
     if !alternatives.is_empty() {
         let (targets, bodies): (Vec<_>, Vec<_>) = alternatives
@@ -338,11 +413,14 @@ fn expand(mut f: ItemFn, options: Options) -> syn::Result<TokenStream> {
     // type of the literal, even if the caller shadows both i32 and core.
     *f.block = parse_quote!({
         #(#guards)*
-        let [#param, _] = [#x, 0_i32];
+        let [#param, _] = [#param, 0_i32];
+        #checks
         #result
     });
-    if let Some(FnArg::Typed(arg)) = f.sig.inputs.first_mut() {
-        arg.attrs.clear();
+    for arg in &mut f.sig.inputs {
+        if let FnArg::Typed(arg) = arg {
+            arg.attrs.clear();
+        }
     }
     Ok(quote!(#f).into())
 }

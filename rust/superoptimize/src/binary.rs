@@ -1,0 +1,137 @@
+//! When does a two-input operation need just one extra sign bit?
+//!
+//! A sum of two signed 32-bit integers fits in 33 bits. So does the
+//! product of an i32 and a byte after dropping seven fractional bits.
+//! In either case we can detect overflow by comparing two sign bits.
+//! The search chooses how to replace the low word on overflow.
+
+use super::{Operation, Recipe};
+use quote::{ToTokens, quote};
+use syn::{Block, Error, Expr, Ident, Lit, Pat, Stmt, Type, parse_quote};
+
+/// Match the complete syntax tree so a changed bound, a different
+/// rounding rule, or another use of the intermediate fails closed.
+/// Parameter names, the local binding, and the panic message may vary.
+pub(super) fn recognize(x: &Ident, y: &Ident, ty: &Type, body: &Block) -> syn::Result<Operation> {
+    if super::is_i32(ty) {
+        let sum: Block = parse_quote!({ #x.saturating_add(#y) });
+        if *body == sum {
+            return Ok(Operation::Sum);
+        }
+        return Err(Error::new_spanned(
+            body,
+            "expected saturating_add of the two parameters",
+        ));
+    }
+
+    let invalid = || {
+        Error::new_spanned(
+            body,
+            "expected a widened i32 times u8, shifted right by 7 and clamped to i32",
+        )
+    };
+    if !matches!(ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8")) {
+        return Err(Error::new_spanned(ty, "expected i32 or u8"));
+    }
+    let [Stmt::Local(local), Stmt::Expr(Expr::MethodCall(call), None)] = body.stmts.as_slice()
+    else {
+        return Err(invalid());
+    };
+    let Pat::Ident(binding) = &local.pat else {
+        return Err(invalid());
+    };
+    let Some(Expr::Lit(message)) = call.args.first() else {
+        return Err(invalid());
+    };
+    if !message.attrs.is_empty() || !matches!(message.lit, Lit::Str(_)) {
+        return Err(invalid());
+    }
+    let q = &binding.ident;
+    let scale: Block = parse_quote!({
+        let #q = (i64::from(#x) * i64::from(#y)) >> 7;
+        i32::try_from(#q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect(#message)
+    });
+    if *body != scale {
+        return Err(invalid());
+    }
+    Ok(Operation::Scale)
+}
+
+/// Check both primitive types even when the chosen implementation never
+/// uses the original expression. In particular, a type alias named u8
+/// could otherwise silently invalidate the 33-bit bound.
+pub(super) fn guards(op: Operation, y: &Ident, body: &Block) -> impl ToTokens {
+    match op {
+        Operation::Sum => quote! { let [#y, _] = [#y, 0_i32]; },
+        Operation::Scale => quote! {
+            let [#y, _] = [#y, 0_u8];
+            let _: i64 = 0_i64;
+            // Type-check the caller's expression with the standard
+            // traits in scope. A competing conversion or clamp must
+            // be rejected even in a crate without the usual prelude.
+            if false {
+                extern crate core as __superoptimize_core;
+                #[allow(unused_imports)]
+                use __superoptimize_core::{cmp::Ord as _, convert::{From as _, TryFrom as _}};
+                let _: i32 = #body;
+            }
+        },
+        _ => unreachable!("expected a binary operation"),
+    }
+}
+
+/// Rebind the two parameter names to the low word and the correction
+/// mask. This avoids introducing temporaries that could shadow names
+/// in the caller. The mask is zero for a representable result and -1
+/// otherwise. See tests/superoptimize/Saturation.lean for both proofs.
+pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> impl ToTokens {
+    let setup = match op {
+        Operation::Sum => {
+            // Overflow requires equal input signs and a different sum
+            // sign. AND the two changes of sign, then broadcast bit 31.
+            quote! {
+                let #x = (#x.wrapping_add(#y), #x);
+                let #y = ((#x.0 ^ #x.1) & (#x.0 ^ #y)) >> 31;
+                let #x = #x.0;
+            }
+        }
+        Operation::Scale => {
+            // At most 2^31 * 255 < 2^39 in magnitude before the shift,
+            // so the quotient fits in 33 signed bits. The high word is
+            // its sign extension. Overflow means bit 31 differs from it.
+            let quotient = if recipe == Recipe::Split {
+                // Avoid a wide multiply on Thumbv6-M. Write x = 256a + b
+                // with 0 <= b <= 255. Then floor(xy/128) is exactly
+                // 2ay + floor(by/128). Both products fit in i32 because
+                // |a| <= 2^23 and y <= 255. Widen before doubling.
+                quote! {
+                    2 * i64::from((#x >> 8) * i32::from(#y))
+                        + i64::from(((#x & 255) * i32::from(#y)) >> 7)
+                }
+            } else {
+                quote! { (i64::from(#x) * i64::from(#y)) >> 7 }
+            };
+            // Split the two's-complement representation without a
+            // narrowing conversion. The byte order is explicit on both
+            // sides and the index bounds follow from the eight-byte word.
+            quote! {
+                let #x = (#quotient).to_le_bytes();
+                let #y = i32::from_le_bytes([#x[4], #x[5], #x[6], #x[7]]);
+                let #x = i32::from_le_bytes([#x[0], #x[1], #x[2], #x[3]]);
+                let #y = #y ^ (#x >> 31);
+            }
+        }
+        _ => unreachable!("expected a binary operation"),
+    };
+
+    // On positive overflow the low word is negative, so its sign mask
+    // XOR MIN is MAX. On negative overflow the low word is nonnegative,
+    // giving MIN. LLVM can predicate a blend while retaining the explicit
+    // XOR correction as straight-line arithmetic on the same target.
+    let result = match recipe {
+        Recipe::Xor | Recipe::Split => quote!(#x ^ (#y & (#x ^ (#x >> 31) ^ i32::MIN))),
+        Recipe::Blend => quote!((#x & !#y) ^ (#y & ((#x >> 31) ^ i32::MIN))),
+        _ => unreachable!("expected a saturation correction"),
+    };
+    quote!(#setup #result)
+}

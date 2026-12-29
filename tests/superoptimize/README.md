@@ -1,6 +1,6 @@
 # Check a proposed optimization
 
-## Can we compute a saturating magnitude or negation more cheaply?
+## Can we compute a saturated result more cheaply?
 
 The [Rust caller](probes/magnitude.rs) asks for the same result on
 x86-64, AArch64, Thumbv6-M, Thumbv7E-M, RV32IMAC, RV64GC, and pi32v2.
@@ -8,8 +8,9 @@ Start with three separate questions.
 
 1. Does each correction return the right value for every input?
    [Abs.lean](Abs.lean) proves the XOR and addition corrections for
-   magnitude and negation. Each specification caps the mathematical
-   result at the largest signed 32-bit integer.
+   magnitude and negation. [Saturation.lean](Saturation.lean) proves
+   the sum and rescaled product fit in 33 signed bits, then checks
+   how to clip them to the signed 32-bit range.
 2. Which candidate has the lowest cost for this request?
    [The host](../../rust/superoptimize/src/search.rs) supplies measured
    costs and trace classifications. The published Shikaku VM checks
@@ -17,7 +18,7 @@ Start with three separate questions.
    next limit to one less than the winning cost. A tie keeps the first
    choice. If no candidate qualifies, the request fails.
 3. Does the build support the model? [Measure the object](probes/)
-   and [check both operations with BINSEC](binsec/) on x86-64 and
+   and [check the four operations with BINSEC](binsec/) on x86-64 and
    AArch64. Changing the compiler or its flags can change both cost
    and observable behavior.
 

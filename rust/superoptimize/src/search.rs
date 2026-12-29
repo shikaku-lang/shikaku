@@ -10,6 +10,8 @@ use syn::{Meta, Stmt, parse_quote};
 pub(super) enum Operation {
     Magnitude,
     Negation,
+    Sum,
+    Scale,
     Shift(u8),
 }
 
@@ -18,11 +20,14 @@ pub(super) enum Recipe {
     Original,
     Xor,
     Add,
+    Blend,
+    Split,
     Shift(u8),
 }
 
 /// A fixed trace has input-independent control flow and memory addresses.
-/// Treat Thumb IT predication conservatively as an observation, too.
+/// Treat Thumb IT and pi32v2 predication as observations too. For binary
+/// operations every input-dependent trace here depends on both arguments.
 #[derive(Clone, Copy)]
 enum Trace {
     Unknown,
@@ -51,10 +56,12 @@ struct Profile {
     arch: Arch,
     magnitude: Saturation,
     negation: Saturation,
+    sum: &'static [(Recipe, Cost)],
+    scale: &'static [(Recipe, Cost)],
     shift: Cost,
 }
 
-/// Both saturating operations admit the same choices, but their
+/// Magnitude and negation admit the same choices, but their
 /// correction masks and measured costs differ.
 struct Saturation {
     original: Cost,
@@ -122,6 +129,10 @@ impl Arch {
 // Whole-function bytes and static instruction counts, including returns.
 // See tests/superoptimize/probes for the inputs and compiler settings.
 // Shift costs use the rescaling probe as a proxy for all immediate counts.
+// A tie for a binary operation retains the original. Thumbv6-M lowers
+// wide multiplication to __aeabi_lmul. Its body is outside the probe:
+// count the call once, and leave its trace unknown. Only this profile
+// needs the split product to avoid calling a helper.
 const PROFILES: &[Profile] = &[
     Profile {
         arch: Arch::X86_64,
@@ -135,6 +146,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(12, 6, Fixed),
             add: cost(12, 6, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(17, 6, Fixed)),
+            (Recipe::Xor, cost(29, 12, Fixed)),
+            (Recipe::Blend, cost(23, 9, Fixed)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(50, 11, Fixed)),
+            (Recipe::Xor, cost(41, 14, Fixed)),
+        ],
         shift: cost(6, 3, Fixed),
     },
     Profile {
@@ -149,6 +169,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(16, 4, Fixed),
             add: cost(20, 5, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(20, 5, Fixed)),
+            (Recipe::Xor, cost(36, 9, Fixed)),
+            (Recipe::Blend, cost(32, 8, Fixed)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(40, 10, Fixed)),
+            (Recipe::Xor, cost(44, 11, Fixed)),
+        ],
         shift: cost(8, 2, Fixed),
     },
     Profile {
@@ -163,6 +192,16 @@ const PROFILES: &[Profile] = &[
             xor: cost(14, 7, Fixed),
             add: cost(14, 7, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(18, 9, Input)),
+            (Recipe::Xor, cost(30, 15, Fixed)),
+            (Recipe::Blend, cost(44, 19, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(76, 34, Unknown)),
+            (Recipe::Xor, cost(42, 20, Unknown)),
+            (Recipe::Split, cost(52, 26, Fixed)),
+        ],
         shift: cost(8, 4, Fixed),
     },
     Profile {
@@ -177,6 +216,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(14, 6, Fixed),
             add: cost(14, 6, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(10, 4, Fixed)),
+            (Recipe::Xor, cost(26, 11, Input)),
+            (Recipe::Blend, cost(26, 11, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(52, 18, Input)),
+            (Recipe::Xor, cost(40, 14, Fixed)),
+        ],
         shift: cost(8, 4, Fixed),
     },
     Profile {
@@ -191,6 +239,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(12, 5, Fixed),
             add: cost(14, 5, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(24, 9, Input)),
+            (Recipe::Xor, cost(30, 12, Fixed)),
+            (Recipe::Blend, cost(24, 10, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(74, 27, Input)),
+            (Recipe::Xor, cost(38, 14, Fixed)),
+        ],
         shift: cost(4, 2, Fixed),
     },
     Profile {
@@ -205,6 +262,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(14, 5, Fixed),
             add: cost(16, 5, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(22, 8, Input)),
+            (Recipe::Xor, cost(32, 12, Fixed)),
+            (Recipe::Blend, cost(26, 10, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(36, 12, Input)),
+            (Recipe::Xor, cost(30, 11, Fixed)),
+        ],
         shift: cost(4, 2, Fixed),
     },
     Profile {
@@ -219,6 +285,15 @@ const PROFILES: &[Profile] = &[
             xor: cost(12, 5, Fixed),
             add: cost(12, 5, Fixed),
         },
+        sum: &[
+            (Recipe::Original, cost(34, 15, Input)),
+            (Recipe::Xor, cost(22, 11, Fixed)),
+            (Recipe::Blend, cost(20, 9, Input)),
+        ],
+        scale: &[
+            (Recipe::Original, cost(82, 27, Input)),
+            (Recipe::Xor, cost(26, 10, Fixed)),
+        ],
         shift: cost(4, 2, Unknown),
     },
 ];
@@ -277,7 +352,7 @@ fn best(
 }
 
 /// The build host can compare all profiles, but only the caller knows
-/// its target. Emit cfg branches only for exceptions to the first choice.
+/// its target. Emit cfg branches only for exceptions to the portable choice.
 pub(super) struct Selection {
     pub default: Recipe,
     pub alternatives: Vec<(Meta, Recipe)>,
@@ -293,6 +368,8 @@ impl Profile {
         op: Operation,
     ) -> Result<Option<Recipe>, shikaku::Error> {
         let costs = match op {
+            Operation::Sum => return best(vm, options, public, self.sum),
+            Operation::Scale => return best(vm, options, public, self.scale),
             Operation::Magnitude => &self.magnitude,
             Operation::Negation => &self.negation,
             Operation::Shift(count) => {
@@ -308,7 +385,7 @@ impl Profile {
     }
 }
 
-/// Unmodeled targets can use the first portable recipe for an ordinary
+/// Unmodeled targets can use a portable recipe for an ordinary
 /// request. A constant-time request also requires an admitted profile.
 pub(super) fn select(
     options: Options,
@@ -319,8 +396,7 @@ pub(super) fn select(
     let error = |msg| syn::Error::new(site.span(), msg);
     let vm =
         Program::validate(policy::PROGRAM).map_err(|_| error("invalid Shikaku cost policy"))?;
-    let mut default = None;
-    let mut alternatives = Vec::new();
+    let mut winners = Vec::new();
     let mut selectors = Vec::new();
     let mut guards = Vec::new();
     let mut custom = Vec::new();
@@ -331,9 +407,7 @@ pub(super) fn select(
         else {
             continue;
         };
-        if *default.get_or_insert(recipe) != recipe {
-            alternatives.push((profile.arch.selector(), recipe));
-        }
+        winners.push((profile.arch, recipe));
         if !options.constant_time {
             continue;
         }
@@ -355,7 +429,15 @@ pub(super) fn select(
             selectors.push(selector);
         }
     }
-    let default = default.ok_or_else(|| error("no admissible recipe"))?;
+    // All recipes are portable Rust. Let the last admitted profile
+    // supply the fallback so ordinary builds on upstream Rust never
+    // have to name the custom pi32v2 target in a cfg expression.
+    let (_, default) = winners.pop().ok_or_else(|| error("no admissible recipe"))?;
+    let alternatives = winners
+        .into_iter()
+        .filter(|&(_, recipe)| recipe != default)
+        .map(|(arch, recipe)| (arch.selector(), recipe))
+        .collect();
     if options.constant_time {
         guards.push(parse_quote! {
             #[cfg(not(any(#(#selectors),*)))]
@@ -376,6 +458,40 @@ pub(super) fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_winners_respect_both_cost_and_disclosure() {
+        let vm = Program::validate(policy::PROGRAM).unwrap();
+        for profile in PROFILES {
+            for goal in [Goal::Size, Goal::Speed] {
+                for (constant_time, public) in [(false, false), (true, false), (true, true)] {
+                    let options = Options {
+                        goal,
+                        constant_time,
+                    };
+                    let secret = constant_time && !public;
+                    let sum = match profile.arch {
+                        Arch::Thumbv6m | Arch::Rv32imac | Arch::Rv64gc | Arch::Pi32v2 if secret => {
+                            Recipe::Xor
+                        }
+                        Arch::Pi32v2 => Recipe::Blend,
+                        _ => Recipe::Original,
+                    };
+                    let scale = match profile.arch {
+                        Arch::X86_64 if matches!(goal, Goal::Speed) => Recipe::Original,
+                        Arch::Aarch64 => Recipe::Original,
+                        // Even public input cannot authorize a helper
+                        // whose trace the profile does not model.
+                        Arch::Thumbv6m if constant_time => Recipe::Split,
+                        _ => Recipe::Xor,
+                    };
+                    for (op, expected) in [(Operation::Sum, sum), (Operation::Scale, scale)] {
+                        assert_eq!(profile.choose(&vm, options, public, op), Ok(Some(expected)));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn negation_respects_native_saturating_subtraction() {

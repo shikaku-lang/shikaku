@@ -96,12 +96,62 @@ input from zero with a saturating `qsub`. Keeping that expression costs
 takes 12 bytes and the original takes 34. See the
 [measurements for all seven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
 
+## How much headroom does a mixer need?
+
+Suppose a signal uses signed 32-bit counts. A gain byte represents a
+factor of `level / 128`. A level of 64 halves the signal, 128 preserves
+it, and 255 comes just short of doubling it. Keep the full product
+until after the shift. Even at unity gain, multiplying `i32::MAX` by
+128 would overflow a 32-bit accumulator.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(size)]
+fn gain(count: i32, level: u8) -> i32 {
+    let shifted = (i64::from(count) * i64::from(level)) >> 7;
+    i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
+}
+
+#[superoptimize(size)]
+const fn mix(left: i32, right: i32) -> i32 {
+    left.saturating_add(right)
+}
+
+assert_eq!(gain(-1, 64), -1);
+assert_eq!(gain(i32::MAX, 128), i32::MAX);
+assert_eq!(gain(i32::MIN, 255), i32::MIN);
+assert_eq!(mix(i32::MAX, 1), i32::MAX);
+```
+
+The first assertion distinguishes arithmetic shift from division that
+truncates toward zero. The other examples illustrate a shared bound.
+The gain product has magnitude at most 2^31 x 255. Dividing by 128 and
+rounding down leaves a result between -2^32 and 2^32 - 1. Adding two
+signed 32-bit counts fits in the same **33 signed bits**.
+
+The result fits in 32 bits exactly when bits 32 and 31 agree. If they
+differ, bit 31 tells us which limit to return. For example, both
+`i32::MAX + 1` in a wider accumulator and `i32::MIN` have low word
+`0x8000_0000`. Their extra bits are zero and one, respectively. Only
+the first value needs clipping. The
+[proofs](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/Saturation.lean)
+check the arithmetic for every input pair.
+
 ## What can I annotate?
 
-Use one primitive `i32` parameter and return an `i32`. The entire body
-must be `x.saturating_abs()`, `x.saturating_neg()`, or two arithmetic
-right shifts of the parameter by unsuffixed integer literals in 1
-through 31. Other expressions cause a compile error.
+The function must return a primitive `i32`. The macro recognizes the
+following complete function bodies. Other expressions cause a compile
+error with `size` or `speed`.
+
+- For one `i32`, use `x.saturating_abs()`, `x.saturating_neg()`, or two
+  arithmetic right shifts by unsuffixed integer literals in 1 through 31.
+- For two `i32` inputs, use `left.saturating_add(right)` in parameter order.
+- For `i32` and `u8`, use the two statements in `gain` above. You can
+  rename the parameters and local variable and change the string literal.
+  The shift, bounds, conversions, and order of operations are significant.
+
+Choose an objective for each function.
 
 - `#[superoptimize(size)]` minimizes estimated encoded bytes.
 - `#[superoptimize(speed)]` minimizes static instruction count. Measure
@@ -110,7 +160,7 @@ through 31. Other expressions cause a compile error.
 
 The search chooses an expression for each target. When profiles disagree,
 `cfg` selects the winner in the caller's crate. For targets outside the
-model, ordinary requests use the first profile's portable expression.
+model, ordinary requests use a portable fallback.
 Estimates come from isolated release builds with LLVM 23.1.8. The macro
 does not inspect the compiler's output. CPU features, optimization flags,
 and inlining can all change the code.
@@ -141,17 +191,37 @@ control flow and memory addresses. All inputs are secret by default.
 Marking an input `#[public]` allows a candidate to expose it through
 those observations. An unknown trace fails either request.
 
-For example, the measured x86-64 baseline branches on the argument.
+For a sum the overflow test depends on both operands. In the pi32v2
+profile, declaring both public admits a 20-byte implementation with
+conditional execution. Keeping either operand secret selects a 22-byte
+implementation with a fixed trace. A public gain setting likewise
+leaves the sample secret.
+
+```rust
+# #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+# {
+use superoptimize::superoptimize;
+
+#[superoptimize(size, constant_time)]
+fn offset(sample: i32, #[public] bias: i32) -> i32 {
+    sample.saturating_add(bias)
+}
+
+assert_eq!(offset(i32::MAX, 1), i32::MAX);
+# }
+```
+
+For magnitude, the measured x86-64 baseline branches on the argument.
 Declaring it public admits that baseline, but the correction still costs
 less. The Thumbv7E-M magnitude candidates all use conditional execution
 under an IT instruction. The model conservatively counts that as an
 observation. Only the public request admits a magnitude on this profile.
 
-Saturating negation admits a secret input on all seven measured profiles.
-On Thumbv7E-M the subtraction runs unconditionally. On pi32v2 the XOR
-correction uses only registers and a return. The pi32v2 profile still
-rejects constant-time requests for magnitude and shifts because those
-traces are unmodeled.
+Negation, addition, and gain admit secret inputs on all seven measured
+profiles. For negation, Thumbv7E-M executes the subtraction
+unconditionally. On pi32v2 the XOR correction uses only registers
+and a return. The pi32v2 profile still rejects constant-time requests
+for magnitude and shifts because those traces are unmodeled.
 
 The macro applies a `cfg` guard in the caller. These selectors identify
 target families. For example, the two bare-metal Arm profiles use the
@@ -235,6 +305,7 @@ checks which of the 32 count fields preserves the machine state. The
 macro runs its generated Rust evaluator. The repository tests compare
 that evaluator with the development VM on both decoded instructions
 and raw bytes. The minimum proof covers the modeled shift instruction
-set. Each saturation search compares only the three listed expressions.
+set. For saturation, the search minimizes only over the measured
+candidates for that operation and profile.
 
 Licensed under either the MIT or Apache License, Version 2.0, at your option.
