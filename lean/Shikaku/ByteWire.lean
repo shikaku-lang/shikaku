@@ -121,4 +121,70 @@ def decode (bytes : List UInt8) : Option Program := do
   guard (ordered rows)
   return ⟨rows, ← readCode 1024 code⟩
 
+/-- Each instruction spends one unit of decoding fuel. Even the eight
+extra bytes of a wide literal leave the suffix intact. -/
+private theorem readCode_cons (i : Instr) (tail : List UInt8) (k : Nat) :
+    readCode (k + 1) (i.encode ++ tail) = (do return i :: (← readCode k tail)) := by
+  cases i with
+  | scalar op =>
+    cases op with
+    | bool b => cases b <;> rfl
+    | sumCmp cmp => cases cmp <;> rfl
+    | bits test => cases test <;> rfl
+    | lit n =>
+      -- The compact operand reproduces values up to 255 exactly.
+      -- For 256 and above, the decoder checks that all eight digits
+      -- together describe a number outside the compact range.
+      by_cases small : n.toNat < 256
+      · have narrow : n.toUInt8.toUInt64 = n := by
+          apply UInt64.toNat_inj.mp
+          simp [Nat.mod_eq_of_lt small]
+        simp only [Instr.encode, Op.encode, ite_eq_left small]
+        change (do return Instr.scalar (.lit n.toUInt8.toUInt64) :: (← readCode k tail)) = _
+        rw [narrow]
+      · have wide : 256 ≤ n.toNat := by omega
+        simp [Instr.encode, Op.encode, small, readCode, digits_roundtrip, wide, guard]
+    | _ => rfl
+  | _ => rfl
+
+/-- A fuel shortage rejects the file instead of dropping instructions.
+With enough fuel, induction on the suffix recovers the original code. -/
+private theorem readCode_encode (code : List Instr) (k : Nat) :
+    readCode k (code.flatMap Instr.encode) = if code.length ≤ k then some code else none := by
+  induction code generalizing k with
+  | nil => simp [readCode]
+  | cons i rest ih =>
+    cases k with
+    | zero =>
+      -- The empty file decodes to no instructions. A single instruction
+      -- decodes to a singleton, so its encoding cannot be empty.
+      have head : i.encode ≠ [] := by
+        intro empty
+        have one := readCode_cons i [] 0
+        simp [empty, readCode] at one
+      rw [readCode.eq_2 _ (by simp [head])]
+      simp
+    | succ k =>
+      rw [List.flatMap_cons, readCode_cons, ih]
+      by_cases fits : rest.length ≤ k <;> simp [fits]
+
+/-- Whenever the verifier decodes the serialized program, the result
+has exactly the original rows and instructions. The contract bound
+prevents the count in the header from wrapping during serialization. -/
+theorem decode_encode_of_valid (p : Program) (valid : (decode p.encode).isSome)
+    (count : p.contracts.length ≤ 256) : decode p.encode = some p := by
+  -- Even at 256 slots the high digit is at most one. Recovering this
+  -- count places the first opcode immediately after the last row.
+  have digits : p.contracts.length % 256 + 256 * (p.contracts.length / 256 % 256) =
+      p.contracts.length := by omega
+  obtain ⟨q, decoded⟩ := Option.isSome_iff_exists.mp valid
+  rw [decoded]
+
+  -- A successful decode passes the size and ordering guards. The two
+  -- round trips then fix both fields of the decoder's result.
+  simp [decode, Program.encode, digits, rows_roundtrip, readCode_encode,
+    Option.bind_eq_some_iff, guard] at decoded
+  obtain ⟨_, _, _, _, ⟨_, rfl⟩, rfl⟩ := decoded
+  rfl
+
 end Shikaku.Bytes

@@ -152,12 +152,12 @@ structure Checked where
 private abbrev ByteResult := Except Bytes.Error
 
 /-- A missing byte slot cannot be replaced with an empty sequence. -/
-private def fetch (table : Views) (index : UInt8) : ByteResult Admitted :=
+def fetch (table : Views) (index : UInt8) : ByteResult Admitted :=
   match table.lookup index with
   | some x => .ok x
   | none => .error .missingInput
 
-private def resolveWord (table : Views) : WordTerm → ByteResult (Expr .word)
+def resolveWord (table : Views) : WordTerm → ByteResult (Expr .word)
   | .scalar w => .ok w
   | .len i => do
     let x ← fetch table i
@@ -167,7 +167,7 @@ mutual
 /-- Specialize byte operations, propagating every lookup error outside
 the Boolean tree. Reuse the scalar selector and conjunction builders
 so that grouping and selector order agree with ordinary compilation. -/
-private def resolvePlan (table : Views) : Plan → ByteResult (Expr .flag)
+def resolvePlan (table : Views) : Plan → ByteResult (Expr .flag)
   | .scalar e => .ok e
   | .bytesEqual i j => do
     let a ← fetch table i
@@ -191,7 +191,7 @@ private def resolvePlan (table : Views) : Plan → ByteResult (Expr .flag)
 
 -- Descend through the list of subtrees without adding a second
 -- expansion budget. Each recursive call visits a strict subterm.
-private def resolveAll (table : Views) : List Plan → ByteResult (List (Expr .flag))
+def resolveAll (table : Views) : List Plan → ByteResult (List (Expr .flag))
   | [] => .ok []
   | e :: rest => do return (← resolvePlan table e) :: (← resolveAll table rest)
 end
@@ -205,7 +205,7 @@ def Plan.scalarPolicy (body : Plan) : Except String (Expr .flag) :=
 /-- Check coverage of every declared slot before checking any lengths.
 A gap needs no contract. Preserve each successful view, even if the
 policy reads it from several helpers or never mentions it again. -/
-private def admitViews (entry : Checked) (inputs : List (List UInt8)) : ByteResult Views := do
+def admitViews (entry : Checked) (inputs : List (List UInt8)) : ByteResult Views := do
   let n := inputs.length
   if entry.contracts.any (fun slot => decide (n ≤ slot.1.toNat)) then
     throw .missingInput

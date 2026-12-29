@@ -23,12 +23,12 @@ open Surface
 /-- Retain the [scalar compiler's](Compiler.lean) evaluation order.
 Prepend each instruction to its continuation `k`, the operations that
 will consume this result. A byte operand may already be on the stack. -/
-private def scalar {t : Ty} (e : Expr t) (k : List Instr) : List Instr :=
+def scalar {t : Ty} (e : Expr t) (k : List Instr) : List Instr :=
   (Shikaku.emit e []).foldr (fun op tail => .scalar op :: tail) k
 
 /-- Both cases leave one word. Loading the view before asking for its
 length costs an extra instruction but needs no extra live operand. -/
-private def word : WordTerm → List Instr → List Instr
+def word : WordTerm → List Instr → List Instr
   | .scalar e, k => scalar e k
   | .len i, k => .load i :: .len :: k
 
@@ -37,7 +37,7 @@ mutual
 For instance, the last term of `offset + count <= len(payload)` runs
 with both addends live. The sum instruction consumes all three words.
 The selector, Boolean, and comparison nodes keep their scalar meanings. -/
-private def emitPlan : Plan → List Instr → List Instr
+def emitPlan : Plan → List Instr → List Instr
   | .scalar e, k => scalar e k
   | .bytesEqual a b, k => .load a :: .load b :: .equal :: k
   | .compare op a b, k =>
@@ -55,7 +55,7 @@ private def emitPlan : Plan → List Instr → List Instr
 
 -- The preceding conjunct is live. Defer its AND until the entire
 -- suffix has run, matching the right association of Surface.conjoin.
-private def emitConjuncts : List Plan → List Instr → List Instr
+def emitConjuncts : List Plan → List Instr → List Instr
   | [], k => k
   | p :: rest, k => emitPlan p (emitConjuncts rest (.scalar .and :: k))
 
@@ -63,7 +63,7 @@ private def emitConjuncts : List Plan → List Instr → List Instr
 -- supplies an accumulated flag. For each following arm, test position
 -- i in entry order and evaluate its body even when the test is false.
 -- Combining immediately leaves just one flag for the next position.
-private def emitArms (s : Selector) (i : Nat) : List Plan → List Instr → List Instr
+def emitArms (s : Selector) (i : Nat) : List Plan → List Instr → List Instr
   | [], k => k
   | p :: rest, k =>
     scalar (testAt s i) (emitPlan p (.scalar .and :: .scalar .or :: emitArms s (i + 1) rest k))

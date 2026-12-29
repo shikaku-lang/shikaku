@@ -125,6 +125,13 @@ jobs:
             Shikaku.Pattern.Captures.total Shikaku.Pattern.assemble_decision \
             Shikaku.Pattern.recognize_eq Shikaku.Pattern.compiled_patterns \
             Shikaku.Pattern.compile_named Shikaku.Pattern.compile_core \
+            Shikaku.Bytes.decode_encode_of_valid Shikaku.Bytes.validate_encoded \
+            Shikaku.Bytes.Validated.run_of_evaluate Shikaku.Bytes.emitPlan_correct \
+            Shikaku.Bytes.lower_correct Shikaku.Surface.eval_views \
+            Shikaku.Bytes.assemble_correct Shikaku.Pattern.check_length \
+            Shikaku.Pattern.recognize_keys Shikaku.Pattern.recognize_lengths \
+            Shikaku.Pattern.assemble_correct \
+            Shikaku.compileProgram_named_bytes Shikaku.compileProgram_core_bytes \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
             Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
             Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \

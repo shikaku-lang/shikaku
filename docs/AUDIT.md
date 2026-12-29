@@ -118,12 +118,30 @@ lake env lean -DwarningAsError=true --run CheckBytes.lean
 lake env lean -DwarningAsError=true --run CheckInterface.lean
 ```
 
-[`Bytes.assemble_valid`](../lean/Shikaku/ByteFrontend.lean) guarantees
-that successful byte assembly passes the verifier. The correspondence
-between source and bytecode for marker 02 is tested on examples. A
-general lowering proof and equivalence with Rust remain open. Check the
-[interface vector](INTERFACE.md#a-test-vector) separately since the bytecode
-formats omit names.
+Follow `len(upl.payload)` in [the upload window](../examples/upload-window.shk).
+The reference evaluator substitutes a literal after admitting the payload.
+The compiler emits a load and a length instruction before it knows the
+payload. What makes these two paths agree?
+
+1. [`decode_encode_of_valid`](../lean/Shikaku/ByteWire.lean) recovers
+   the original rows and instructions from a successfully decoded file
+   whose contract count fits. [`validate_encoded`](../lean/Shikaku/ByteVM.lean)
+   connects those instructions to the verifier's groups.
+2. [`emitPlan_correct`](../lean/Shikaku/ByteLower.lean) resolves each
+   group on the same snapshot as the reference evaluator. It recovers
+   exactly the scalar instructions for the specialized plan, with any
+   following code. `lower_correct` adds the selector and width guards.
+   The existing scalar proof now determines the answer.
+3. Read [`Bytes.Preserves` and `Bytes.assemble_correct`](../lean/Shikaku/ByteCorrect.lean)
+   together. Given successful assembly, the file validates and retains
+   every contract. For **every** call the VM first checks its budgets
+   and scalar table requirements. After those checks, its result equals
+   `Checked.eval` on the same inputs. An empty payload contributes zero
+   to the comparison. A missing payload stops the call, even if an
+   earlier row has an invalid length.
+
+Check the [interface vector](INTERFACE.md#a-test-vector) separately
+since the bytecode formats omit names.
 
 From `rust/`, run the [byte tests](../rust/tests/byte_inputs.rs) and
 [Kani checks](../rust/src/bytes/proofs.rs) with Kani 0.69.0.
@@ -160,15 +178,27 @@ pattern as just `20`.
    derived contracts. `assemble_mismatch_iff` isolates the recognition
    error after admission. `assemble_decision` recovers the captured
    words and views used to obtain a Boolean, including a denial.
-4. Compare `Validated.terminates`, `Validated.admission_iff`, and
+4. [`recognize_keys` and `recognize_lengths`](../lean/Shikaku/PatternKeys.lean)
+   prove that successful recognition on admitted host bytes fills each
+   local view once, at a fresh address, with a length that satisfies its
+   inferred contract. This holds even when the next split reads a
+   bounded remainder. [`eval_views`](../lean/Shikaku/SourceViews.lean)
+   relates the reference evaluator's substitutions to the VM's tables.
+5. [`Pattern.assemble_correct`](../lean/Shikaku/ByteCorrect.lean)
+   applies the same decision proof as marker 02. The extra read budget
+   is checked up front. A mismatch gives a recognition error, even under
+   negation. After a match, checking the derived contracts cannot add a
+   new failure. `compileProgram_named_bytes` and `compileProgram_core_bytes`
+   connect both formats to the compiler driver.
+6. Compare `Validated.terminates`, `Validated.admission_iff`, and
    `Validated.accounting` with the [independent sums](../lean/Shikaku/PatternCost.lean)
    over field widths, byte offsets, and decision instructions.
 
-These proofs begin with the checked splits and use the existing byte
-compiler for the Boolean body. Correct elaboration of arbitrary source,
-general preservation of that body by byte lowering, and equivalence
-of the Rust implementation remain separate obligations. The proof of
-a bound on reads counts logical field windows, not processor cycles.
+The driver theorems assume a successful frontend result and compilation.
+Budget thresholds and scalar input requirements come from the validated
+file. Correct elaboration of arbitrary source and general equivalence of
+the Rust and Lean VMs remain open. The read bound counts logical field
+windows. Native timing is a separate question.
 
 Run the model, named type checks, and compiled examples from `lean/`.
 
@@ -307,6 +337,13 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.Pattern.Captures.total Shikaku.Pattern.assemble_decision \
   Shikaku.Pattern.recognize_eq Shikaku.Pattern.compiled_patterns \
   Shikaku.Pattern.compile_named Shikaku.Pattern.compile_core \
+  Shikaku.Bytes.decode_encode_of_valid Shikaku.Bytes.validate_encoded \
+  Shikaku.Bytes.Validated.run_of_evaluate Shikaku.Bytes.emitPlan_correct \
+  Shikaku.Bytes.lower_correct Shikaku.Surface.eval_views \
+  Shikaku.Bytes.assemble_correct Shikaku.Pattern.check_length \
+  Shikaku.Pattern.recognize_keys Shikaku.Pattern.recognize_lengths \
+  Shikaku.Pattern.assemble_correct \
+  Shikaku.compileProgram_named_bytes Shikaku.compileProgram_core_bytes \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
   Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
   Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
@@ -546,6 +583,21 @@ Run `lake build Shikaku.Compiler` again. Lean warns that two
 constructors match. The builder can still choose the original order,
 but `Emits.unique` fails because the same expression now admits two
 different lists. Remove `swapped` and `Bool.and_comm`, then rebuild.
+
+Can a byte program pass validation and still compute the wrong answer?
+In [the byte compiler](../lean/Shikaku/ByteCompile.lean), make every
+sum comparison strict.
+
+```diff
+-  | .sum op a b c, k => word a (word b (word c (.scalar (.sumCmp op) :: k)))
++  | .sum _ a b c, k => word a (word b (word c (.scalar (.sumCmp .lt) :: k)))
+```
+
+The stack effect and instruction count stay the same. For a 12-byte
+upload, offset 10 and count 2 should fit exactly. The changed program
+asks whether `10 + 2 < 12` and denies. Run `lake build Shikaku.ByteLower`.
+The sum case of `emitPlan_correct` fails because the emitted comparison
+no longer follows the operator in the plan. Restore the original rule.
 
 For a different failure, change only `lt` to `le` in
 `../examples/status.core.shk`, or swap the `request.valid_from` and

@@ -425,10 +425,14 @@ meet their contracts for results, termination, and resource use.
    programs against independent byte literals, borrowed subviews,
    and a widened sum, including admission and budget errors.
 
-**Future work.** Prove the byte compiler preserves the checked plan.
-Require a workspace bound and a checkable cost rule for operations
-that produce new bytes. Defer reusable word results until their
-safety conditions survive lowering.
+For any successfully compiled byte plan, [`lower_correct`](../lean/Shikaku/ByteLower.lean)
+recovers the scalar instructions for the actual lengths. The
+[driver proofs](../lean/Shikaku/ByteCorrect.lean) also cover the errors
+that stop a call before it reaches the sum.
+
+**Future work.** Require a workspace bound and a checkable cost rule
+for operations that produce new bytes. Defer reusable word results
+until their safety conditions survive lowering.
 
 ## Prior art
 

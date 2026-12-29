@@ -71,7 +71,7 @@ abbrev Reader := List UInt8 → Nat → Nat → Option UInt64
 
 /-- Process one field on a single side of the split. Steps in the
 cursor count bits, even for a span measured in whole bytes. -/
-private def capture (read : Reader) (xs : List UInt8) (pos : Nat) (acc : Captures) :
+def capture (read : Reader) (xs : List UInt8) (pos : Nat) (acc : Captures) :
     Field → Option (Nat × Captures)
   | .skip w => some (pos + w, acc)
   | .bind w i => do
@@ -87,7 +87,7 @@ private def capture (read : Reader) (xs : List UInt8) (pos : Nat) (acc : Capture
 
 /-- Only a complete traversal of the chosen side can succeed.
 The layout check has already established alignment of every span. -/
-private def captureAll (read : Reader) (xs : List UInt8) (acc : Captures) (fields : List Field) :
+def captureAll (read : Reader) (xs : List UInt8) (acc : Captures) (fields : List Field) :
     Option Captures := do
   let (pos, result) ← fields.foldlM (fun (off, c) f => capture read xs off c f) (0, acc)
   guard (pos = 8 * xs.length)
@@ -96,7 +96,7 @@ private def captureAll (read : Reader) (xs : List UInt8) (acc : Captures) (field
 /-- Checking against the actual length turns exact consumption into
 a length equality. With a rest, the cut theorem fixes all three parts.
 Look up the source before introducing any of the new bindings. -/
-private def recognizeOne (read : Reader) (xs : List (List UInt8)) (acc : Captures) (s : Split) :
+def recognizeOne (read : Reader) (xs : List (List UInt8)) (acc : Captures) (s : Split) :
     Option Captures := do
   let input ← acc.views.lookup s.source <|> xs[s.source.toNat]?
   guard (input.length < 2^64)

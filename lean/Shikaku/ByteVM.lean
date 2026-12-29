@@ -28,7 +28,7 @@ inductive Leaf where
 /-- Check every load against the table, including a load below the
 maximum index. A gap has no contract. Carry a charge for each occurrence
 of equality, independently of whether the positions differ. -/
-private def group (rows : List (UInt8 × Contract)) : List Instr → Option (List Leaf)
+def group (rows : List (UInt8 × Contract)) : List Instr → Option (List Leaf)
   | [] => some []
   | .scalar op :: rest => (group rows rest).map (.scalar op :: ·)
   | .load i :: .len :: rest => do
@@ -227,6 +227,38 @@ def validate (bytes : List UInt8) : Option Validated := do
       | none => none
       | some peak => return ⟨p.contracts, ops, p.code.length, pairs, peak, eq, ⟨p.code, h, rfl, c⟩⟩
 
+/-- Validation retains the contracts and the leaves of this particular
+decoded program. For example, the two fingerprint loads become a single
+equality leaf with the reservation computed from those same contracts. -/
+theorem validate_group (p : Program) (bytes : List UInt8) (v : Validated)
+    (decoded : decode bytes = some p) (valid : validate bytes = some v) :
+    v.contracts = p.contracts ∧ group p.contracts p.code = some v.ops := by
+  -- Later checks can reject the grouped program for cost or stack
+  -- reasons. On success neither check changes the grouping.
+  simp only [validate, decoded, Bind.bind, Option.bind_some] at valid
+  split at valid
+  · contradiction
+  next ops grouped =>
+    split at valid
+    · contradiction
+    split at valid
+    · contradiction
+    cases valid
+    exact ⟨rfl, grouped⟩
+
+/-- When the contract count fits, a successful validation of the
+encoding groups exactly the instructions the compiler supplied. -/
+theorem validate_encoded (p : Program) (v : Validated) (count : p.contracts.length ≤ 256)
+    (valid : validate p.encode = some v) :
+    v.contracts = p.contracts ∧ group p.contracts p.code = some v.ops := by
+  -- Validation supplies the decoder's length and ordering checks.
+  -- The wire round trip then identifies the decoded program with p.
+  have decoded : (decode p.encode).isSome := by
+    cases h : decode p.encode with
+    | none => simp [validate, h] at valid
+    | some _ => rfl
+  exact validate_group p p.encode v (decode_encode_of_valid p decoded count) valid
+
 /-- The original scalar prefix computation suffices. Substituting the
 results of byte operations creates literals, never new scalar loads. -/
 def Validated.inputs (p : Validated) : InputShape :=
@@ -256,6 +288,50 @@ def Validated.evaluate (p : Validated) (f : FiniteFacts) (xs : Table)
       exact Option.isSome_map (f := Prod.snd) |>.symm.trans (by rw [h]; rfl)
     .ok (answer.get ok).1
   else .error .lengthMismatch
+
+/-- A successful leaf run leaves exactly its decision on the scalar
+stack. Resolving each leaf on the same snapshot erases the peak check
+but preserves the value produced by every step. -/
+private theorem run_of_leaves (f : Facts) (xs : Table) (ops : List Leaf)
+    (s : Stack) (peak : Nat) (b : Bool) (high : Nat)
+    (ok : runLeaves f xs ops s peak = some (b, high)) :
+    run f (ops.map (Leaf.resolve xs)) s = some [.flag b] := by
+  induction ops generalizing s peak with
+  | nil =>
+    -- The machine only returns a decision from a singleton flag stack.
+    cases s with
+    | nil => contradiction
+    | cons v rest =>
+      cases v <;> cases rest <;> simp [runLeaves] at ok
+      rw [ok.1]
+      rfl
+  | cons op rest ih =>
+    -- The current step succeeds and the new peak passes its limit.
+    -- Apply the suffix argument at the resulting stack and peak.
+    simp only [runLeaves, Bind.bind, Option.bind_eq_some_iff] at ok
+    obtain ⟨next, stepped, _, _, tail⟩ := ok
+    simp only [List.map_cons, run, stepped, Option.bind_some]
+    exact ih next _ tail
+
+/-- A Boolean from the finite-input evaluator, including a denial,
+is the result of running the resolved leaves on the covered facts. -/
+theorem Validated.run_of_evaluate (v : Validated) (f : FiniteFacts) (xs : Table)
+    (steps : Nat) (pairs : UInt64) (b : Bool)
+    (ok : v.evaluate f xs steps pairs = .ok b) :
+    run f.total (v.ops.map (Leaf.resolve xs)) [] = some [.flag b] := by
+  -- Only the admitted branch projects a Boolean from the run.
+  -- Recover the same decision and peak using the validator's shape proof.
+  unfold evaluate at ok
+  split at ok
+  · contradiction
+  split at ok
+  · contradiction
+  split at ok
+  · obtain ⟨⟨answer, high⟩, result, _⟩ :=
+      Option.map_eq_some_iff.mp (v.terminates f.total xs)
+    simp [result] at ok
+    exact ok ▸ run_of_leaves f.total xs v.ops [] 0 answer high result
+  · contradiction
 
 /-- A call produces a decision exactly when the budgets suffice,
 every requested scalar is present, and every declared view is present

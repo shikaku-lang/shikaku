@@ -1,4 +1,5 @@
 import Shikaku.Bindings
+import Shikaku.ByteCorrect
 import Shikaku.ByteFrontend
 import Shikaku.Bytes
 import Shikaku.Caveat
@@ -52,7 +53,11 @@ The names below give several ways to explore the language.
   encodes the nominal identities absent from the bytecode formats.
   [PatternVM](Shikaku/PatternVM.lean) adds recognition before the
   decision. [PatternProof](Shikaku/PatternProof.lean) relates field
-  extraction to the original bit-level model.
+  extraction to the original bit-level model. [PatternKeys](Shikaku/PatternKeys.lean)
+  checks the captured views against their inferred contracts.
+  [ByteLower](Shikaku/ByteLower.lean) recovers the scalar instructions
+  for the specialized expression. [ByteCorrect](Shikaku/ByteCorrect.lean)
+  compares the file's entire result with the checked entry.
 * Start with a missing output. [Compiler](Shikaku/Compiler.lean)
   constructs instructions from rules for each typed expression. Check
   the stack effect and uniqueness first. [ScalarReference](Shikaku/ScalarReference.lean)

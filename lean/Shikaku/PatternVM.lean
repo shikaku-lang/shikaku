@@ -81,6 +81,28 @@ def validate (bytes : List UInt8) : Option Validated :=
   if bytes.length > maxBytes then none
   else (decode bytes).bind fun (rows, splits, code) => link rows splits code
 
+/-- Linking checks the host slots in their original order before
+sorting them together with local views for the decision. Thus the
+host table alone already has strictly increasing slot numbers. -/
+theorem validate_ordered (bytes : List UInt8) (v : Validated)
+    (valid : validate bytes = some v) : Bytes.ordered v.contracts = true := by
+  unfold validate at valid
+  split at valid
+  · contradiction
+  obtain ⟨⟨hosts, splits, code⟩, _, linked⟩ := Option.bind_eq_some_iff.mp valid
+  simp only [link] at linked
+  split at linked
+  · contradiction
+  next ordered =>
+    split at linked
+    · contradiction
+    split at linked
+    · contradiction
+    split at linked
+    · cases linked
+      simpa using ordered
+    · contradiction
+
 /-- A successful assembly passes the same validation as untrusted
 input. Check representability before encoding the field counts. -/
 def assemble (p : Bytes.Program) (splits : List Split) : Except String (List UInt8) :=

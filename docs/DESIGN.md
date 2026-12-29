@@ -150,9 +150,9 @@ host's views during evaluation.
 
 Both check budgets, table coverage, and then each declared length.
 For a candidate of 65 bytes there is no decision, even under negation.
-For 33 bytes the comparison returns false. The admission proof applies
-to the Lean evaluator. Equivalence with Rust and preservation of the
-checked decision by the byte compiler remain open.
+For 33 bytes the comparison returns false. The [compiler proof](AUDIT.md)
+preserves this distinction for every checked plan that compiles.
+General equivalence with the Rust interpreter remains open.
 
 ### Binary patterns
 
@@ -404,6 +404,8 @@ positive dispatch example. The Rust demo makes no real dispatch.
 | For decoded scalar programs, finite tables add precisely the three length checks | [`requirements_iff`, `executeFinite_eq`, and `preparation_iff`](../lean/Shikaku/Preparation.lean) in Lean |
 | Decoding an encoded contract table recovers its rows and leaves the following bytes intact | [`rows_roundtrip`](../lean/Shikaku/ByteWire.lean) in Lean, given the row count |
 | Successful marker `02` assembly passes independent validation | [`Bytes.assemble_valid`](../lean/Shikaku/ByteFrontend.lean) in Lean |
+| Resolving grouped byte instructions recovers the scalar compilation of the specialized plan, including the entry guards | [`Bytes.emitPlan_correct` and `Bytes.lower_correct`](../lean/Shikaku/ByteLower.lean) in Lean |
+| After the validated budget and scalar coverage checks, both byte formats agree with the checked source on every call, including errors | [`compileProgram_named_bytes` and `compileProgram_core_bytes`](../lean/Shikaku/ByteCorrect.lean) in Lean, given successful checking and compilation |
 | Validated marker `02` programs have a fixed peak and return a decision exactly when budgets, coverage, and lengths suffice | [`Validated.terminates` and `Validated.admission_iff`](../lean/Shikaku/ByteVM.lean) in Lean |
 | Every decision obeys the decoded instruction count and logical byte pair reservation | [`Validated.accounting`](../lean/Shikaku/ByteVM.lean) in Lean |
 | Successful marker `03` compilation preserves checked splits, field values, and the separately validated decision stream | [`Pattern.compile_named` and `Pattern.compile_core`](../lean/Shikaku/PatternProof.lean) in Lean |
