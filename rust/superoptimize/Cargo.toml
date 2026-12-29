@@ -9,10 +9,10 @@ license = "MIT OR Apache-2.0"
 keywords = ["superoptimization", "proc-macro", "constant-time", "cryptography", "shikaku"]
 categories = ["algorithms", "compilers", "development-tools"]
 
-[lib]
-proc-macro = true
+[features]
+default = ["derive"]
+derive = ["dep:superoptimize-derive"]
 
 [dependencies]
-quote = "1"
-shikaku = "0.1.1"
-syn = { version = "3", features = ["full", "extra-traits"] }
+superoptimize-core = { path = "../superoptimize-core", version = "=0.0.2" }
+superoptimize-derive = { path = "../superoptimize-derive", version = "=0.0.2", optional = true }

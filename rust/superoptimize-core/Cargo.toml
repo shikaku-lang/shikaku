@@ -1,0 +1,13 @@
+[package]
+name = "superoptimize-core"
+version = "0.0.2"
+edition = "2024"
+rust-version = "1.85"
+description = "Allocation-free search and certificate checking for superoptimize"
+repository = "https://github.com/shikaku-lang/shikaku"
+license = "MIT OR Apache-2.0"
+keywords = ["superoptimization", "constant-time", "shikaku"]
+categories = ["algorithms", "compilers", "no-std::no-alloc"]
+
+[dependencies]
+shikaku = "0.1.1"

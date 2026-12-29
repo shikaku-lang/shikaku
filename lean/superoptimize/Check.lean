@@ -9,7 +9,8 @@ import Shikaku.Bindings
 Run from lean/superoptimize/ after building the modules. Fail on any
 difference between the assembled trees and their compiled sources.
 The macro runs the cost policy in the Rust VM and uses a generated
-scalar evaluator for decoded shifts.
+scalar evaluator for decoded shifts. Run with `--write` to regenerate
+both Rust adapters and their instruction listings.
 The binary policy receives only the six machine-code bytes. Compile
 it in memory so this check also works without a bytecode file.
 -/
@@ -85,36 +86,33 @@ private def solve (p : Shikaku.Pattern.Validated) (a b : Asr) (candidate : List 
   let (lo, hi) := encode c
   IO.println s!"{lo.toHex} {hi.toHex}"
 
-/-- Bind the policy theorem to the actual named program. In particular,
-changing a slot assignment or an inclusive bound in the source must
-fail this check, even if the Rust bindings have been regenerated. -/
-private def checkPolicy : IO Unit := do
-  let source ← IO.FS.readFile "../../superoptimize/policy.shk"
+/-- Check the complete program before allowing regeneration. A different
+slot or bound in the source must fail even with fresh Rust files. -/
+private def bindings (file stem : String) (expected : List UInt8) :
+    IO (List (String × String)) := do
+  let source ← IO.FS.readFile ("../../superoptimize/" ++ file)
   let bytes ← match Shikaku.compileSource source with
     | .error msg => throw <| IO.userError msg
     | .ok bytes => pure bytes
-  unless bytes == Policy.program do
-    throw <| IO.userError "policy.shk differs from the proved cost and disclosure policy"
+  unless bytes == expected do throw <| IO.userError s!"{file} differs from the proved program"
+  match Shikaku.Rust.splitBindings source stem with
+  | .error msg => throw <| IO.userError msg
+  | .ok files => return files
 
 def main (args : List String) : IO Unit := do
-  checkPolicy
-  let source ← IO.FS.readFile "../../superoptimize/pi32v2/asr.shk"
-  let bytes ← match Shikaku.compileSource source with
-    | .error msg => throw <| IO.userError msg
-    | .ok bytes => pure bytes
-  unless some bytes == Shikaku.assemble rule do
-    throw <| IO.userError "asr.shk differs from the proved tree"
-  let rust ← match Shikaku.Rust.bindings source with
-    | .error msg => throw <| IO.userError msg
-    | .ok rust => pure rust
+  let policy ← bindings "policy.shk" "policy" Policy.program
+  let some expected := Shikaku.assemble rule | throw <| IO.userError "invalid ASR rule"
+  let checker ← bindings "pi32v2/asr.shk" "checker" expected
   let p ← binaryPolicy
-  let path := "../../rust/superoptimize/src/checker.rs"
-  if args == ["--write"] then
-    IO.FS.writeFile path rust
-    return
-  unless (← IO.FS.readFile path) == rust do
-    throw <| IO.userError "stale Rust checker. Regenerate with --write"
+  for (name, rust) in policy ++ checker do
+    let path := "../../rust/superoptimize-core/src/" ++ name
+    if args == ["--write"] then
+      IO.FS.writeFile path rust
+    else
+      unless (← IO.FS.readFile path) == rust do
+        throw <| IO.userError s!"stale {name}. Regenerate with --write"
   match args with
+  | ["--write"] => return
   | [] =>
     -- Exercise the example, a broken chain, and both sides of the
     -- carry boundary through the actual marker 03 interpreter.
@@ -124,7 +122,7 @@ def main (args : List String) : IO Unit := do
     discard <| check p ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 0⟩
     let .error .recognition := p.evaluate {} [[0, 0xa7, 0xbb, 0xa1], [0x8b, 0xa8]] 82 0 18
       | throw <| IO.userError "malformed ASR did not fail recognition"
-    IO.println "Matched the cost policy, both shift programs, and the Rust shift checker."
+    IO.println "Matched the cost policy, both shift programs, and the Rust adapters and listings."
   | lo₁ :: hi₁ :: lo₂ :: hi₂ :: rest =>
     solve p (← instruction lo₁ hi₁) (← instruction lo₂ hi₂) rest
   | _ => throw <| IO.userError "expected two source instructions and an optional candidate"

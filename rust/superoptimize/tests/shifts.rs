@@ -1,3 +1,5 @@
+#![cfg(feature = "derive")]
+
 //! Keep one function-pointer signature across all three modes.
 use superoptimize::superoptimize;
 

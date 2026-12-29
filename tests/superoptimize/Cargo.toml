@@ -8,7 +8,8 @@ publish = false
 path = "probes/magnitude.rs"
 
 [dependencies]
-superoptimize = { path = "../../rust/superoptimize" }
+# The certificate must call the facade by the consumer's dependency name.
+optimizer = { package = "superoptimize", path = "../../rust/superoptimize" }
 
 [dev-dependencies]
 shikaku = { path = "../../rust" }

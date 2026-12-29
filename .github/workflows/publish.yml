@@ -2,7 +2,12 @@ name: Publish a Rust crate to crates.io
 
 on:
   push:
-    tags: ['rust/shikaku/v*', 'rust/shikaku-sat/v*', 'rust/superoptimize/v*']
+    tags:
+      - 'rust/shikaku/v*'
+      - 'rust/shikaku-sat/v*'
+      - 'rust/superoptimize-core/v*'
+      - 'rust/superoptimize-derive/v*'
+      - 'rust/superoptimize/v*'
 
 permissions:
   contents: read
@@ -18,7 +23,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       package: ${{ steps.release.outputs.package }}
-      environment: ${{ steps.release.outputs.environment }}
     defaults:
       run:
         working-directory: rust
@@ -36,21 +40,14 @@ jobs:
             exit 1
           }
 
-          # Only these package and environment pairs may reach the
-          # credentialed job. Check the entire tag against Cargo's version.
+          # Select one workspace package and check the entire tag against
+          # Cargo's version before the job with publishing credentials.
           case "$GITHUB_REF_NAME" in
-            rust/shikaku/v*)
-              package=shikaku
-              environment=publish
-              ;;
-            rust/shikaku-sat/v*)
-              package=shikaku-sat
-              environment=publish-sat
-              ;;
-            rust/superoptimize/v*)
-              package=superoptimize
-              environment=publish
-              ;;
+            rust/shikaku/v*) package=shikaku ;;
+            rust/shikaku-sat/v*) package=shikaku-sat ;;
+            rust/superoptimize-core/v*) package=superoptimize-core ;;
+            rust/superoptimize-derive/v*) package=superoptimize-derive ;;
+            rust/superoptimize/v*) package=superoptimize ;;
             *)
               echo "::error::Unknown release tag."
               exit 1
@@ -62,7 +59,7 @@ jobs:
             echo "::error::Expected rust/$package/v$version."
             exit 1
           fi
-          printf 'package=%s\nenvironment=%s\n' "$package" "$environment" >> "$GITHUB_OUTPUT"
+          printf 'package=%s\n' "$package" >> "$GITHUB_OUTPUT"
       - name: Verify the crate archive
         env:
           PACKAGE: ${{ steps.release.outputs.package }}
@@ -78,7 +75,7 @@ jobs:
     needs: [verify, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: ${{ needs.verify.outputs.environment }}
+    environment: publish
     permissions:
       contents: read
       id-token: write

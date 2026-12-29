@@ -1,5 +1,5 @@
 [workspace]
-members = ["shikaku-sat", "superoptimize"]
+members = ["shikaku-sat", "superoptimize", "superoptimize-core", "superoptimize-derive"]
 default-members = ["."]
 resolver = "3"
 

@@ -1,0 +1,19 @@
+[package]
+name = "superoptimize-derive"
+version = "0.0.2"
+edition = "2024"
+rust-version = "1.85"
+description = "Procedural macro for superoptimize"
+repository = "https://github.com/shikaku-lang/shikaku"
+license = "MIT OR Apache-2.0"
+keywords = ["superoptimization", "proc-macro", "constant-time", "shikaku"]
+categories = ["algorithms", "compilers", "development-tools"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro-crate = "3.5"
+quote = "1"
+superoptimize-core = { path = "../superoptimize-core", version = "=0.0.2" }
+syn = { version = "3", features = ["full", "extra-traits"] }

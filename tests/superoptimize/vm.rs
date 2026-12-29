@@ -5,7 +5,7 @@
 
 use shikaku::{Error, Facts, Program};
 
-#[path = "../../rust/superoptimize/src/checker.rs"]
+#[path = "../../rust/superoptimize-core/src/checker.rs"]
 mod checker;
 use checker::{Inputs, PROGRAM, Shift};
 

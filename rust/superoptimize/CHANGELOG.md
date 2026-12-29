@@ -4,6 +4,15 @@
 
 ### Added
 
+- Run the allocation-free search directly through `Optimizer` and
+  check a recipe with `Request::verify` in constant expressions.
+  Disable default features to omit the procedural macro. Existing
+  attribute users get the `derive` feature by default.
+- Check the chosen recipe at compile time against the full profile,
+  objective, and disclosure policy. Verify a shift's carry-preserving
+  count before converting it to a legal Rust immediate.
+- Prove that signed overflow needs three binary Boolean gates given
+  the three sign bits. Lean checks an offline `shikaku-sat` refutation.
 - Optimize `i32::saturating_add` and signed fixed-point scaling.
   The scaling expression multiplies `x: i32` by `factor: u8` in
   `i64`, shifts right by seven, and saturates to `i32`. This gives
@@ -24,6 +33,8 @@
 
 ### Changed
 
+- Separate `superoptimize-core` and `superoptimize-derive`. The core
+  includes readable Rust opcode listings for both Shikaku programs.
 - Document the risks of production use, especially for cryptography,
   and explain which parts of the optimizer the Lean proofs cover.
 - Select the winning expression per target when costs differ. In

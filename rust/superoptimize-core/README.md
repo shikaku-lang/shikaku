@@ -1,0 +1,47 @@
+# superoptimize-core
+
+Search for a cheaper integer expression and check its compilation certificate without a procedural macro. This crate uses `no_std` and needs no allocator.
+
+**Experimental. Do not use in production, especially for cryptography.**
+
+For example, the pi32v2 profile has a nine-instruction blend for saturating addition. Its conditional execution depends on the operands. With either operand secret, the shortest admitted recipe uses eleven instructions and a fixed trace.
+
+```rust
+use superoptimize_core::{Goal, Operation, Optimizer, Recipe, Request, Target};
+
+const ADD: Request = Request {
+    operation: Operation::Sum,
+    goal: Goal::Speed,
+    constant_time: true,
+    public_input: false,
+};
+
+let optimizer = Optimizer::new().unwrap();
+let winner = optimizer.search(Target::Pi32v2, ADD).unwrap();
+assert_eq!(winner, Some(Recipe::Xor));
+
+const _: () = assert!(ADD.verify(Target::Pi32v2, Recipe::Xor));
+const _: () = assert!(!ADD.verify(Target::Pi32v2, Recipe::Blend));
+```
+
+The caller chooses a target explicitly. The search uses the Shikaku VM to evaluate cost and disclosure. The constant checker uses generated Rust to check the winner against the full table for the same request. Costs count encoded bytes or static instructions. The first eligible recipe wins a tie. An absent winner and an error evaluating the policy are distinct outcomes.
+
+The shift predicate runs as generated Rust in both paths. Its effective count preserves the carry flag. A shift by 31 alone gives the correct Rust result for this pair, but the proposed machine instruction would leave bit 30 in carry. The second shift should leave bit 31 there.
+
+```compile_fail,E0080
+use superoptimize_core::{Goal, Operation, Recipe, Request, Target};
+
+const PAIR: Request = Request {
+    operation: Operation::Shift { first: 31, second: 1 },
+    goal: Goal::Size,
+    constant_time: false,
+    public_input: false,
+};
+const _: () = assert!(PAIR.verify(Target::Pi32v2, Recipe::Shift(31)));
+```
+
+The [superoptimize](https://crates.io/crates/superoptimize) crate re-exports this API and provides a Rust attribute. Its [proof guide](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize) describes the limits of the instruction and trace models. A successful check says nothing about an arbitrary linked binary or actual hardware latency.
+
+Licensed under either the MIT or Apache License, Version 2.0, at your option.
+
+Developed with assistance from OpenAI Codex.

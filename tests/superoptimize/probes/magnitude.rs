@@ -6,7 +6,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use superoptimize::superoptimize;
+use optimizer::superoptimize;
 
 pub mod binary;
 

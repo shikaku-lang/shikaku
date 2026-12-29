@@ -16,9 +16,9 @@ permissions:
 
 jobs:
   # Pull requests and main pushes already run this workflow by path.
-  # Require it on the tagged commit before publishing the macro, too.
+  # Require it before publishing any of the optimizer crates, too.
   machine-code:
-    if: inputs.package == 'superoptimize'
+    if: inputs.package == 'superoptimize' || inputs.package == 'superoptimize-core' || inputs.package == 'superoptimize-derive'
     uses: ./.github/workflows/superoptimize.yml
 
   lean:
@@ -148,19 +148,20 @@ jobs:
             Shikaku.Status.refines Shikaku.Status.noninterference \
             Shikaku.Status.history_noninterference > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
-      - name: Reproduce the Shikaku cost and disclosure policy
-        run: |
-          lake env lean -DwarningAsError=true --run Main.lean bindings ../superoptimize/policy.shk .lake/policy.rs
-          cmp .lake/policy.rs ../rust/superoptimize/src/policy.rs
       - name: Check the optimizer policies, machine code, and proofs
         working-directory: lean/superoptimize
         run: |
           lake build
+          # Compare both generated bindings and their included opcode listings.
           lake env lean -DwarningAsError=true --run Check.lean
+          # Check the committed proof before asking the offline solver to reproduce it.
+          lake env lean -DwarningAsError=true --run Overflow.lean
+          ../../rust/target/debug/examples/refute .lake/overflow.cnf > .lake/overflow.lrat
+          cmp overflow.lrat .lake/overflow.lrat
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay the ASR program and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Policy Probe Source Saturation \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation \
             Arm arm.Arithmetic arm.Negate arm.Add arm.Scale \
             aarch64.Negate aarch64.Add aarch64.Scale \
             thumbv6m.Arithmetic thumbv6m.Negate thumbv6m.Add thumbv6m.Scale \
@@ -170,9 +171,13 @@ jobs:
             x86_64.Negate x86_64.Add x86_64.Scale \
             riscv.Instructions riscv.Negate riscv.Add riscv.Scale riscv.Halving riscv.ScaleByte \
             pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Overflow -- \
+            Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
+            Superoptimize.Overflow.minimal > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
             Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
-            Superoptimize.Policy.optimal > .lake/proofs.ndjson
+            Superoptimize.Policy.optimal Superoptimize.Policy.certificate_sound > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Source -- \
             Superoptimize.Probe.sound Superoptimize.CompiledPattern.agrees \
@@ -402,16 +407,18 @@ jobs:
           rustup toolchain install 1.85.0 --profile minimal
           cargo +1.85.0 check --locked --workspace --all-targets
           cargo +1.85.0 check --locked --workspace --all-targets --all-features
+          cargo +1.85.0 check --locked -p superoptimize --all-targets --no-default-features
       - name: Check formatting and lints
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           cargo +stable fmt --all --check
           cargo +stable clippy --locked --workspace --all-targets -- -D warnings
           cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Test and package the procedural macro
+      - name: Test and package the optimizer with and without its attribute
         run: |
-          cargo +stable test --locked -p superoptimize
-          cargo +stable package --locked -p superoptimize
+          cargo +stable test --locked -p superoptimize --no-default-features
+          cargo +stable test --locked -p superoptimize-core -p superoptimize-derive -p superoptimize
+          cargo +stable package --locked -p superoptimize-core -p superoptimize-derive -p superoptimize
       - name: Check the no_std caller and compare witnesses with the VM
         working-directory: tests/superoptimize
         run: |
