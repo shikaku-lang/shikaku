@@ -52,6 +52,8 @@ These guides distinguish proposed features from the experiments you can run toda
   Try [synthesizing a formula with SAT](WITNESSES.md#can-sat-find-a-program).
   Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
   and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).
+- [Why fork a SAT solver?](SAT.md) Compare the Rust solvers, reproduce a
+  six-line certificate, and see what Lean proves about the shorter program.
 - [Which permissions are unavoidable?](LEAST_AUTHORITY.md) Prove when
   an issuer can grant the least authority. Try
   [deriving a combining operation](LEAST_AUTHORITY.md#can-lean-derive-the-combining-operation)
@@ -96,6 +98,7 @@ Pick one question and follow it across that boundary.
 | How does Wasm receive the same facts? | [Input lengths](../lean/Shikaku/Codegen.lean) and [module generator](../lean/Shikaku/Wasm.lean) | [Calling convention](WASM.md#calling-convention) and [Wasmi comparison](../tests/wasm/src/main.rs) |
 | Which fields may the policy see? | [`entry status`](../examples/status.shk) | [`Status.facts`](../lean/Shikaku/Status.lean#L62) and [the Rust host](../rust/examples/status.rs) |
 | Can a retry reveal a private update? | [Independent reference](../lean/Shikaku/Reference.lean) | [`Status.history_noninterference`](../lean/Shikaku/Status.lean#L222) and [axiom audit](../lean/Audit.lean) |
+| Can we trust a shorter comparison? | [Clause learning](../rust/shikaku-sat/src/cdcl.rs) and [LRAT output](../rust/shikaku-sat/src/proof.rs) | [Lean replay and VM theorem](../lean/CheckLRAT.lean) |
 
 ## The current language
 

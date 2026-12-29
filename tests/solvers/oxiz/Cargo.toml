@@ -1,0 +1,8 @@
+[package]
+name = "check-oxiz"
+publish = false
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+oxiz = { version = "=0.3.4", default-features = false }
