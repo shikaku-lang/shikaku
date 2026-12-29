@@ -12,7 +12,7 @@ Start with three separate questions.
    the sum and rescaled product fit in 33 signed bits, then checks
    how to clip them to the signed 32-bit range.
 2. Which candidate has the lowest cost for this request?
-   [The host](../../rust/superoptimize/src/search.rs) supplies measured
+   [The host](../../rust/superoptimize-core/src/search.rs) supplies measured
    costs and trace classifications. The published Shikaku VM checks
    [`fits`](../../superoptimize/policy.shk). Each success lowers the
    next limit to one less than the winning cost. A tie keeps the first
@@ -35,7 +35,7 @@ sum's overflow. The 22-byte alternative uses a mask. If either operand
 is secret, the host forbids disclosing the overflow test. How do we
 know the cheaper implementation cannot win a constant-time request?
 
-[Policy.lean](Policy.lean) proves three results.
+[Policy.lean](Policy.lean) proves four results.
 
 1. `decision` executes the serialized [policy](../../superoptimize/policy.shk)
    in the finite VM model. For all five flags and three 64-bit words,
@@ -48,12 +48,68 @@ know the cheaper implementation cannot win a constant-time request?
 3. `optimal` proves by induction on the scan that the winner belongs to
    the supplied list and costs no more than any permitted member. An
    empty result means the list contains no permitted candidate.
+4. `certificate_sound` splits that list at a proposed winner. If the
+   fixed-bound check accepts it, the scan must select that very entry.
+   This includes ties and a winning score of zero.
 
 [Check.lean](Check.lean) compiles the named predicate and compares
 its bytes to the program in `decision`. CI also regenerates the Rust
 bindings. We still rely on the host to enumerate equivalent candidates,
 supply accurate costs, classify traces, and perform the modeled search.
 A missing candidate or a wrong classification can change the answer.
+
+The [Rust macro](../../rust/superoptimize-derive/src/certificate.rs)
+emits the request, target, and proposed recipe in a `const` assertion
+alongside the selected expression. The [core checker](../../rust/superoptimize-core/src/search.rs)
+looks up the proposal's score and checks the entire table with that
+fixed bound. Any eligible cheaper recipe or earlier equal-cost recipe
+invalidates the certificate. The VM search and the constant checker
+share the table and the packing of inputs. Rust checks the decision at
+each expansion. The host still has to emit the arithmetic it named.
+
+## Can any two gates detect signed overflow?
+
+Let `x` and `y` be the signs of two signed 32-bit operands and `z` the
+sign of their wrapping sum. The two XORs and the AND in
+`(z ^ x) & (z ^ y)` detect both changes of sign. Do we need all three
+gates? [Overflow.lean](Overflow.lean) gives a circuit access to the
+three sign bits and lets each gate compute **any** Boolean function of
+two wires, including a previous result. All eight sign triples occur
+in actual additions.
+
+One of the three inputs must bypass the first gate. Call it the
+column bit. Use `x`, `y`, and `!z` to label the table so overflow means
+all three bits are equal. Negating a label only reorders the cases.
+
+| Other two bits | Column 0 | Column 1 |
+| --- | --- | --- |
+| 00 | 1 | 0 |
+| 01 | 0 | 0 |
+| 11 | 0 | 1 |
+
+The second gate needs the column bit directly, since the first row
+changes with the column. Its other input must distinguish all three
+rows. Give each row one SAT variable for that intermediate bit. For
+each pair of variables, exclude both 00 and 11. These six clauses
+would require three pairwise distinct Boolean values.
+
+`shikaku-sat` refutes the clauses offline. Lean's kernel checks the
+[four LRAT steps](overflow.lrat) against the formula computed in Lean.
+`minimal` uses the contradiction to rule out every smaller circuit,
+including repeated inputs, unused gates, and shared wires. The
+`mask` theorem ties the winning circuit to the full-word mask in
+[Saturation.lean](Saturation.lean). This cost counts neither the add
+nor the work of extracting or broadcasting a sign bit.
+
+To reproduce the refutation from this directory, run the following
+after `lake build`. Removing the last line of the proof must cause
+the checker to reject it. A regression test checks that case too.
+
+```sh
+lake env lean --run Overflow.lean
+cargo run --quiet --locked --manifest-path ../../rust/Cargo.toml -p shikaku-sat --example refute -- .lake/overflow.cnf > .lake/overflow.lrat
+cmp overflow.lrat .lake/overflow.lrat
+```
 
 ## What do the measured instructions compute?
 
@@ -233,8 +289,8 @@ Rust function exposes only the word, so a shift by 31 suffices there.
    arithmetic right shifts. Each costs two bytes. The only cheaper
    sequence is empty, and it cannot set the zero flag on a zero input.
 
-The [Rust attribute](../../rust/superoptimize/src/lib.rs) runs its own scan
-using [generated bindings](../../rust/superoptimize/src/checker.rs). It works
+The [Rust optimizer](../../rust/superoptimize-core/src/search.rs) runs its own scan
+using [generated bindings](../../rust/superoptimize-core/src/checker.rs). It works
 on logical registers before register allocation. The `result` theorem
 justifies using a shift by 31 for sign fill when only the word escapes.
 [The Rust test](../../tests/superoptimize/vm.rs) compares the generated predicate with the
@@ -250,7 +306,7 @@ recognizer, macro parser, and Rust compiler are outside that proof.
 The [Lake manifest](lake-manifest.json) pins the ISA model and uses the
 local Shikaku compiler. [Check.lean](Check.lean) compares the compiled
 cost and shift policies with their Lean definitions. It also checks
-the generated Rust shift evaluator byte for byte.
+both generated Rust evaluators and their included opcode listings.
 
 The [binary pattern checks](../CheckPatterns.lean) generate
 `pi32v2-asr.shkc` at the repository root. Both the [interpreter
@@ -271,10 +327,7 @@ lake env lean --run Check.lean
 lake env lean --run Images.lean
 (cd .. && lake env lean --run CheckPatterns.lean)
 cargo test --locked --manifest-path ../../tests/superoptimize/Cargo.toml -- --include-ignored
-cargo test --locked --manifest-path ../../rust/superoptimize/Cargo.toml
-lake build Shikaku.Bindings Shikaku.Interface Shikaku.Wasm
-lake env lean --run ../Main.lean bindings ../../superoptimize/policy.shk .lake/policy.rs
-cmp .lake/policy.rs ../../rust/superoptimize/src/policy.rs
+cargo test --locked --manifest-path ../../rust/Cargo.toml -p superoptimize-core -p superoptimize-derive -p superoptimize
 ```
 
 Without Lean, run `cargo test --locked` from `tests/superoptimize/`
@@ -282,10 +335,12 @@ for the scalar comparison and the Rust probes. Cargo skips the raw
 comparisons by default. With `--include-ignored` the tests fail if
 their inputs are missing.
 
-To regenerate the Rust shift evaluator, run
-`lake env lean --run Check.lean --write`. For a policy change, review
-the generated `.lake/policy.rs` before copying it to
-`../../rust/superoptimize/src/policy.rs`. Rerun the checks after either
-change. [CI](../../.github/workflows/ci.yml) replays the proofs with Lean
+Run `lake env lean --run Check.lean --write` to regenerate both adapters
+and the [shift](../../rust/superoptimize-core/src/checker_program.rs) and
+[cost](../../rust/superoptimize-core/src/policy_program.rs) listings.
+Each line lists an opcode and its operands. Load comments give the
+field names from the entry's slot map. Rust's `include!` puts each
+listing in the corresponding adapter. Rerun the checks after a change.
+[CI](../../.github/workflows/ci.yml) replays the proofs with Lean
 and checks the exported declarations with Nanoda. Cargo consumers need
 neither this checkout nor a Lean installation.

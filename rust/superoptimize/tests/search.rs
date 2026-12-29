@@ -1,0 +1,57 @@
+//! Can the same caller select and check an implementation with the
+//! attribute disabled? Exercise the public API through the facade so a
+//! dependency enabling `derive` cannot change this program's meaning.
+
+use superoptimize::{Goal, Operation, Optimizer, Recipe, Request, Target, targets};
+
+const SECRET: Request = Request {
+    operation: Operation::Sum,
+    goal: Goal::Speed,
+    constant_time: true,
+    public_input: false,
+};
+const PUBLIC: Request = Request {
+    public_input: true,
+    ..SECRET
+};
+
+// The shorter pi32v2 blend has input-dependent predication. Changing
+// only the disclosure policy must invalidate each old certificate.
+const _: () = {
+    assert!(SECRET.verify(Target::Pi32v2, Recipe::Xor));
+    assert!(!SECRET.verify(Target::Pi32v2, Recipe::Blend));
+    assert!(PUBLIC.verify(Target::Pi32v2, Recipe::Blend));
+    assert!(!PUBLIC.verify(Target::Pi32v2, Recipe::Xor));
+};
+
+#[test]
+fn same_search_with_or_without_derive() {
+    let optimizer = Optimizer::new().unwrap();
+    let check: fn(Request, Target, Recipe) -> bool = Request::verify;
+    for target in targets() {
+        for request in [SECRET, PUBLIC] {
+            let winner = optimizer.search(target, request).unwrap().unwrap();
+            assert!(check(request, target, winner));
+        }
+    }
+}
+
+// With the attribute enabled, compare the arithmetic selected for the
+// actual caller with the original saturating operation at both limits.
+#[cfg(all(
+    feature = "derive",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn caller_names_cannot_replace_the_checker() {
+    use superoptimize::superoptimize;
+
+    #[superoptimize(speed, constant_time)]
+    const fn add(api: i32, #[public] rust: i32) -> i32 {
+        api.saturating_add(rust)
+    }
+
+    const SUM: i32 = add(i32::MAX, 1);
+    assert_eq!(SUM, i32::MAX);
+    assert_eq!(add(i32::MIN, -1), i32::MIN);
+}

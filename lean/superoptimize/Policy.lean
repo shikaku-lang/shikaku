@@ -10,7 +10,7 @@ candidate even when it fits the budget.
 
 The host supplies costs and classifications. Prove the decision for
 all five flags and three 64-bit words, then use it in a model of the
-[host search](../../rust/superoptimize/src/search.rs). The policy
+[host search](../../rust/superoptimize-core/src/search.rs). The policy
 cannot tell whether the host measured the right program.
 -/
 
@@ -206,5 +206,50 @@ theorem optimal (r : Request) (cost : α → Cost) (xs : List α) :
   | cons x tail ih =>
     intro prefixList old best
     simpa using ih (prefixList ++ [x]) _ (extend r cost prefixList old x best)
+
+/-- Model the constant check in `Request::minimum`. Use the proposed
+winner's score as one fixed inclusive limit. Every earlier candidate
+must fail at that limit, since an earlier tie would win. Later ties
+are harmless. These checks recover the exact result of the host's
+search even when several candidates have the same minimum cost. -/
+theorem certificate_sound (r : Request) (cost : α → Cost) (pre post : List α) (w : α)
+    (admit : run r (cost w) (score r (cost w)) = some true)
+    (earlier : ∀ x ∈ pre, run r (cost x) (score r (cost w)) ≠ some true)
+    (later : ∀ x ∈ post, run r (cost x) (score r (cost w)) = some true →
+      ¬ (score r (cost x)).toNat < (score r (cost w)).toNat) :
+    (pre ++ [w] ++ post).foldl (consider r cost) none = some w := by
+  -- The prefix incumbent, if any, is permitted and belongs to the
+  -- prefix. It must therefore cost strictly more than the proposal.
+  have pick : consider r cost (pre.foldl (consider r cost) none) w = some w := by
+    have best := optimal r cost pre
+    generalize pre.foldl (consider r cost) none = old at best ⊢
+    unfold consider
+    apply ite_eq_left
+    apply (improves_iff ..).mpr
+    refine ⟨by simpa [decision] using admit, ?_⟩
+    cases old with
+    | none => simp
+    | some x =>
+      obtain ⟨mem, ok, _⟩ := best
+      simp only [Option.map_some, Option.mem_def, Option.some.injEq, forall_eq']
+      apply Nat.lt_of_not_ge
+      intro le
+      exact earlier x mem (by simp [decision, ok, le])
+  rw [List.foldl_append, List.foldl_append, List.foldl_cons, List.foldl_nil, pick]
+
+  -- A later strict improvement would also pass the fixed inclusive
+  -- bound, contradicting the check for that particular candidate.
+  induction post with
+  | nil => rfl
+  | cons x tail ih =>
+    have keep : consider r cost (some w) x = some w := by
+      unfold consider
+      apply ite_eq_right
+      intro wins
+      obtain ⟨ok, cheaper⟩ := (improves_iff ..).mp wins
+      have lt := cheaper (cost w) (by simp)
+      exact later x (by simp) (by simp [decision, ok, Nat.le_of_lt lt]) lt
+    rw [List.foldl_cons, keep]
+    exact ih fun y mem => later y (List.mem_cons_of_mem _ mem)
 
 end Superoptimize.Policy

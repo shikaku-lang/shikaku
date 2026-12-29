@@ -1,3 +1,5 @@
+#![cfg(feature = "derive")]
+
 //! Compare saturating addition and scaling with exact i64 arithmetic.
 //! A factor of 128 encodes one and must preserve both endpoints.
 

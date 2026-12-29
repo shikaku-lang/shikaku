@@ -8,6 +8,8 @@ on:
       - 'superoptimize/**'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
+      - 'rust/superoptimize-core/**'
+      - 'rust/superoptimize-derive/**'
       - 'rust/superoptimize/**'
       - 'tests/superoptimize/**'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - 'superoptimize/**'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
+      - 'rust/superoptimize-core/**'
+      - 'rust/superoptimize-derive/**'
       - 'rust/superoptimize/**'
       - 'tests/superoptimize/**'
   workflow_dispatch:

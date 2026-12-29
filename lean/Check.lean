@@ -333,6 +333,36 @@ private def checkBindings : IO Unit := do
       out != (← emit (change "a.type = word:255; b.type = word:1;")) &&
       out.contains "pub r#type: u64" && out.contains "[u64; 256]" do
     throw <| IO.userError "unstable or truncated Rust layout"
+
+  -- A spare ID still appears in the record. Only comparing it needs
+  -- array equality, which Rust 1.85 cannot call during constant evaluation.
+  let compareIds ← emit (source.replace "a.type < b.type" "a.spare == b.spare")
+  unless out.contains "pub const fn allowed(" && compareIds.contains "pub fn allowed(" do
+    throw <| IO.userError "constant evaluation must follow the specialized loads"
+
+  -- A listing keeps each instruction on one line. The operand of
+  -- CONST64 is reserved, then all eight bytes follow in little-endian
+  -- order. A byte that looks like an opcode still belongs to the word.
+  let listing := "struct Record { n: u64 }
+    predicate p(r: Record) {
+      require contains_bits(r.n, 255);
+      require intersects_bits(r.n, 256);
+      require r.n + 1 <= 18446744073709551615;
+    }
+    entry p { r.n = word:255; }"
+  let .ok [("sample.rs", adapter), ("sample_program.rs", program)] :=
+      Rust.splitBindings listing "sample"
+    | throw <| IO.userError "could not generate split Rust bindings"
+  unless adapter.contains "include!(\"sample_program.rs\");" &&
+      program.contains "WORD, 255, // r.n" && program.contains "CONST, 255," &&
+      program.contains "CONST64, 0, 0, 1, 0, 0, 0, 0, 0, 0, // 256" &&
+      program.contains "CONST64, 0, 255, 255, 255, 255, 255, 255, 255, 255," &&
+      program.contains "BITS, CONTAINS," && program.contains "BITS, INTERSECTS," &&
+      program.contains "SUM_CMP, SUM_LE," && !program.contains "const FLAG:" do
+    throw <| IO.userError "incorrect Rust instruction listing"
+  if let .ok _ := Rust.splitBindings listing "../sample" then
+    throw <| IO.userError "accepted a path in a Rust binding name"
+
   discard <| inspect (source.replace "Sample" "Inputs")
   discard <| inspect (source.replace "type" "self")
   discard <| inspect ((source.replace "spare: id" "spare: [u8; 4]").replace "id:" "bytes:")

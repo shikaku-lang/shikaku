@@ -1,3 +1,5 @@
+#![cfg(feature = "derive")]
+
 //! Check the attribute on a const function and a runtime function with
 //! the same signature. Keep the arithmetic oracle wider than the input.
 use superoptimize::superoptimize;

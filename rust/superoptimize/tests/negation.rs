@@ -1,3 +1,5 @@
+#![cfg(feature = "derive")]
+
 //! What is the saturating opposite of the smallest signed integer?
 //! Widen before negating so the oracle represents the exact opposite.
 use superoptimize::superoptimize;

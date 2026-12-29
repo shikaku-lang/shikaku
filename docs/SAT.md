@@ -10,7 +10,13 @@ a mistake. If there is no such pair, the solver can give us a different
 kind of witness, a derivation of a contradiction. In both cases we can
 check what comes back.
 
-The [comparison experiment](../lean/lrat/README.md) runs today.
+The [comparison experiment](../lean/lrat/README.md) checks a rewrite.
+The [overflow proof](../lean/superoptimize/#can-any-two-gates-detect-signed-overflow)
+asks a different question. Given the signs of two signed operands and
+their wrapping sum, could any smaller circuit detect overflow? Lean
+reduces a two-gate solution to three Boolean variables that must all
+differ, then checks the SAT solver's four-line refutation.
+
 [Shikaku's SAT crate](../rust/shikaku-sat/) is a separately publishable
 member of the Rust workspace. The interpreter remains the default
 package and has no dependency on the solver. Ordinary policy compilation
@@ -43,7 +49,7 @@ heuristic, or even a table of candidates can all sit outside the proof.
 ## Which Rust libraries did we try?
 
 These are observations about pinned versions. The [build probes and
-queries](../tests/solvers/) are separate from the two workspace crates.
+queries](../tests/solvers/) are separate from the Rust workspace.
 The different backends and limits make these unsuitable as a speed ranking.
 
 | Library | What we tried | What we learned |

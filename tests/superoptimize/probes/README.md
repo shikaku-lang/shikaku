@@ -196,7 +196,7 @@ using a conditional move on x86-64 and a conditional negation on AArch64.
 both targets.
 
 On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
-uses conditional execution. The [cost model](../../../rust/superoptimize/src/search.rs)
+uses conditional execution. The [cost model](../../../rust/superoptimize-core/src/search.rs)
 treats predication as observable. It admits a public magnitude and
 rejects a secret one. CI passes `--cfg probe_rejection` to the probe
 crate on these three targets and requires the policy diagnostic for
