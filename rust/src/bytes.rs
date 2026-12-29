@@ -48,7 +48,7 @@ pub enum Contract {
 }
 
 impl Contract {
-    fn limit(self) -> u64 {
+    pub(super) fn limit(self) -> u64 {
         match self {
             Self::Exact(n) | Self::Bounded(n) => n,
         }
@@ -89,6 +89,12 @@ pub enum Error {
     PairBudgetExceeded,
     /// A present byte input violates its declared length.
     LengthMismatch,
+    /// Marker 03 has a malformed layout, conflicting binding, or too many locals.
+    InvalidPattern,
+    /// The budget cannot cover the reads in all marker 03 fields.
+    ReadBudgetExceeded,
+    /// A marker 03 split failed to match its length or a literal.
+    RecognitionFailed,
 }
 
 impl From<VmError> for Error {
@@ -106,6 +112,9 @@ impl fmt::Display for Error {
             Self::PairOverflow => "byte pair total exceeds u64",
             Self::PairBudgetExceeded => "insufficient byte pair budget",
             Self::LengthMismatch => "byte input length violates its contract",
+            Self::InvalidPattern => "invalid binary pattern",
+            Self::ReadBudgetExceeded => "insufficient pattern read budget",
+            Self::RecognitionFailed => "binary pattern did not match",
         })
     }
 }
@@ -130,7 +139,7 @@ fn descriptor(row: &[u8]) -> Result<(u8, Contract), Error> {
 /// Binary search the borrowed rows. Splitting the remaining interval
 /// in half takes at most nine probes for 256 rows. An index below the
 /// largest declared slot can still name a gap.
-fn lookup(rows: &[u8], slot: u8) -> Option<Contract> {
+pub(super) fn lookup(rows: &[u8], slot: u8) -> Option<Contract> {
     let (mut lo, mut hi) = (0, rows.len() / ROW);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -143,6 +152,49 @@ fn lookup(rows: &[u8], slot: u8) -> Option<Contract> {
         }
     }
     None
+}
+
+/// Markers 02 and 03 begin with the same host contracts. Check the count
+/// before multiplying. Even at 256 slots, the table uses only 2,560 bytes.
+pub(super) fn split_rows(body: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    let (count, body) = body
+        .split_first_chunk::<2>()
+        .ok_or(Error::InvalidContract)?;
+    let count = usize::from(u16::from_le_bytes(*count));
+    if !(1..=SLOTS).contains(&count) {
+        return Err(Error::InvalidContract);
+    }
+    body.split_at_checked(count * ROW)
+        .ok_or(Error::InvalidContract)
+}
+
+/// The shortest legal table reaches one past the highest slot. Each
+/// following index must be at least that previous length.
+pub(super) fn coverage(rows: &[u8]) -> Result<usize, Error> {
+    let mut bytes = 0;
+    for row in rows.chunks_exact(ROW) {
+        let (i, _) = descriptor(row)?;
+        if usize::from(i) < bytes {
+            return Err(Error::InvalidContract);
+        }
+        bytes = usize::from(i) + 1;
+    }
+    Ok(bytes)
+}
+
+/// Check coverage first. Even a bad length in slot zero cannot hide
+/// a missing later slot, including a required empty slice.
+pub(super) fn admit(rows: &[u8], needed: usize, views: &[&[u8]]) -> Result<(), Error> {
+    if views.len() < needed {
+        return Err(VmError::MissingInput.into());
+    }
+    for row in rows.chunks_exact(ROW) {
+        let (i, contract) = descriptor(row)?;
+        if !contract.accepts(length(read(views, i)?)?) {
+            return Err(Error::LengthMismatch);
+        }
+    }
+    Ok(())
 }
 
 /// A marker 02 program borrows the sorted contract rows and original
@@ -167,32 +219,11 @@ impl<'a> Program<'a> {
             return Err(VmError::TooLong.into());
         }
 
-        // Check the count before multiplying. Even at 256 slots, the
-        // table occupies only 2,560 bytes. Scalar-only entries use 01.
-        let (count, body) = body
-            .split_first_chunk::<2>()
-            .ok_or(Error::InvalidContract)?;
-        let count = usize::from(u16::from_le_bytes(*count));
-        if !(1..=SLOTS).contains(&count) {
-            return Err(Error::InvalidContract);
-        }
-        let (rows, code) = body
-            .split_at_checked(count * ROW)
-            .ok_or(Error::InvalidContract)?;
+        let (rows, code) = split_rows(body)?;
         if code.len() % 2 != 0 {
             return Err(VmError::TruncatedInstruction.into());
         }
-
-        // The shortest legal table reaches one past the highest slot.
-        // Each following index must be at least that previous length.
-        let mut bytes = 0;
-        for row in rows.chunks_exact(ROW) {
-            let (i, _) = descriptor(row)?;
-            if usize::from(i) < bytes {
-                return Err(Error::InvalidContract);
-            }
-            bytes = usize::from(i) + 1;
-        }
+        let bytes = coverage(rows)?;
 
         // Every comparison is visited, including repeated reads of a
         // slot and operations in inactive arms. Reserve their full cost.
@@ -201,6 +232,7 @@ impl<'a> Program<'a> {
         let mut source = Source::Validate {
             rows,
             pairs: &mut pairs,
+            locals: &[],
         };
         let (_, steps) = run_with(code, &mut scalar, |s, op, arg| source.step(s, op, arg))?;
         Ok(Self {
@@ -247,20 +279,10 @@ impl<'a> Program<'a> {
             return Err(Error::PairBudgetExceeded);
         }
 
-        // Check coverage first. Even a bad length in slot zero cannot
-        // hide a missing later slot, including a required empty slice.
         self.needs.scalar.check(&facts)?;
-        if views.len() < self.needs.bytes {
-            return Err(VmError::MissingInput.into());
-        }
-        for row in self.rows.chunks_exact(ROW) {
-            let (i, contract) = descriptor(row)?;
-            if !contract.accepts(length(read(views, i)?)?) {
-                return Err(Error::LengthMismatch);
-            }
-        }
+        admit(self.rows, self.needs.bytes, views)?;
 
-        let mut source = Source::Evaluate(views);
+        let mut source = Source::Evaluate { views, locals: &[] };
         run_with(self.code, &mut facts, |s, op, arg| source.step(s, op, arg)).map(|(b, _)| b)
     }
 }
@@ -279,19 +301,49 @@ fn pop(stack: &mut Stack) -> Result<u8, Error> {
     }
 }
 
+/// Marker 03 adds at most 32 bindings of each kind. Look here first
+/// so that even a padded input table cannot replace a local value.
+pub(super) fn local<T: Copy>(locals: &[(u8, T)], i: u8) -> Option<T> {
+    locals.iter().find(|(slot, _)| *slot == i).map(|&(_, x)| x)
+}
+
+// Use the same address resolution for a split's source and a body load.
+// At validation a missing local must be declared by a contract. At run
+// time only those host addresses have passed the length checks.
+pub(super) fn bound(rows: &[u8], locals: &[(u8, Contract)], i: u8) -> Result<Contract, Error> {
+    local(locals, i)
+        .or_else(|| lookup(rows, i))
+        .ok_or(Error::UndeclaredSlot)
+}
+
+pub(super) fn view<'a>(
+    views: &[&'a [u8]],
+    locals: &[(u8, &'a [u8])],
+    i: u8,
+) -> Result<&'a [u8], VmError> {
+    local(locals, i).map_or_else(|| read(views, i), Ok)
+}
+
 /// Both runs push the same slot indices. The first reads only bounds,
 /// the second reads only the immutable views checked at admission.
-enum Source<'a> {
-    Validate { rows: &'a [u8], pairs: &'a mut u64 },
-    Evaluate(&'a [&'a [u8]]),
+pub(super) enum Source<'a> {
+    Validate {
+        rows: &'a [u8],
+        pairs: &'a mut u64,
+        locals: &'a [(u8, Contract)],
+    },
+    Evaluate {
+        views: &'a [&'a [u8]],
+        locals: &'a [(u8, &'a [u8])],
+    },
 }
 
 impl Source<'_> {
-    fn step(&mut self, stack: &mut Stack, op: u8, arg: u8) -> Result<Value, Error> {
+    pub(super) fn step(&mut self, stack: &mut Stack, op: u8, arg: u8) -> Result<Value, Error> {
         match (op, arg) {
             (16, i) => {
-                if let Self::Validate { rows, .. } = self {
-                    lookup(rows, i).ok_or(Error::UndeclaredSlot)?;
+                if let Self::Validate { rows, locals, .. } = self {
+                    bound(rows, locals, i)?;
                 }
                 Ok(Value::Bytes(i))
             }
@@ -299,24 +351,29 @@ impl Source<'_> {
                 let i = pop(stack)?;
                 Ok(Value::Word(match self {
                     Self::Validate { .. } => 0,
-                    Self::Evaluate(views) => length(read(views, i)?)?,
+                    Self::Evaluate { views, locals } => length(view(views, locals, i)?)?,
                 }))
             }
             (18, 0) => {
                 let j = pop(stack)?;
                 let i = pop(stack)?;
                 let equal = match self {
-                    Self::Validate { rows, pairs } => {
+                    Self::Validate {
+                        rows,
+                        pairs,
+                        locals,
+                    } => {
                         // Unequal lengths cost no pairs. Equal lengths
                         // fit both bounds, hence their minimum suffices.
-                        let bound = |k| lookup(rows, k).ok_or(Error::UndeclaredSlot);
-                        let cost = bound(i)?.limit().min(bound(j)?.limit());
+                        let x = bound(rows, locals, i)?;
+                        let y = bound(rows, locals, j)?;
+                        let cost = x.limit().min(y.limit());
                         **pairs = pairs.checked_add(cost).ok_or(Error::PairOverflow)?;
                         false
                     }
-                    Self::Evaluate(views) => {
-                        let x = read(views, i)?;
-                        let y = read(views, j)?;
+                    Self::Evaluate { views, locals } => {
+                        let x = view(views, locals, i)?;
+                        let y = view(views, locals, j)?;
                         x.len() == y.len() && x == y
                     }
                 };

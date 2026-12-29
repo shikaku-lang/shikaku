@@ -122,8 +122,8 @@ lake env lean -DwarningAsError=true --run CheckInterface.lean
 that successful byte assembly passes the verifier. The correspondence
 between source and bytecode for marker 02 is tested on examples. A
 general lowering proof and equivalence with Rust remain open. Check the
-[interface vector](INTERFACE.md#a-test-vector) separately since neither
-format carries names.
+[interface vector](INTERFACE.md#a-test-vector) separately since the bytecode
+formats omit names.
 
 From `rust/`, run the [byte tests](../rust/tests/byte_inputs.rs) and
 [Kani checks](../rust/src/bytes/proofs.rs) with Kani 0.69.0.
@@ -138,6 +138,61 @@ the charge for a pair of contracts with an arbitrary previous total,
 and comparisons over all prefixes of two symbolic two-byte buffers.
 These bounds describe the harnesses. They give no native timing or
 memory bound for a host.
+
+## Check binary patterns
+
+Follow [the frame](BINARY.md) through the compiler. The outer pattern
+reserves the last byte. An input of `01 20 FF` thus reaches the inner
+pattern as just `20`.
+
+1. [`cut_eq_some_iff`](../lean/Shikaku/Binary.lean) identifies the three
+   parts by their concatenation and the lengths of the ends. The reader
+   operates on a single part. [`span_iff` and `window_bounds`](../lean/Shikaku/PatternEval.lean)
+   establish its bounds, including the nine-byte case.
+2. [`extract_spec` and `recognize_eq`](../lean/Shikaku/PatternProof.lean)
+   show that a bounded read yields the same unsigned value as taking
+   those bits from the whole view. Substituting the latter throughout
+   recognition preserves all bindings and mismatches.
+3. Read `compile_named` and `compile_core` in the same file. Each
+   assumes a successful frontend result and compilation. In
+   [`assemble_outcome`](../lean/Shikaku/PatternVM.lean), find the
+   separate validation of the original decision stream with the
+   derived contracts. `assemble_mismatch_iff` isolates the recognition
+   error after admission. `assemble_decision` recovers the captured
+   words and views used to obtain a Boolean, including a denial.
+4. Compare `Validated.terminates`, `Validated.admission_iff`, and
+   `Validated.accounting` with the [independent sums](../lean/Shikaku/PatternCost.lean)
+   over field widths, byte offsets, and decision instructions.
+
+These proofs begin with the checked splits and use the existing byte
+compiler for the Boolean body. Correct elaboration of arbitrary source,
+general preservation of that body by byte lowering, and equivalence
+of the Rust implementation remain separate obligations. The proof of
+a bound on reads counts logical field windows, not processor cycles.
+
+Run the model, named type checks, and compiled examples from `lean/`.
+
+```sh
+lake env lean -DwarningAsError=true CheckBinary.lean
+lake env lean -DwarningAsError=true --run CheckNamedPatterns.lean
+lake env lean -DwarningAsError=true --run CheckPatterns.lean
+```
+
+Then [run the Rust comparisons](BINARY.md#run-the-examples) against
+those files. The independent extraction test covers every starting
+bit offset at every width from 1 through 64.
+
+For a 64-bit field starting four bits into the view, run the
+[extraction harness](../rust/src/patterns.rs) from `rust/`.
+
+```sh
+RUSTFLAGS="-Zmir-opt-level=3" cargo kani --harness pattern_nine_bytes --output-format terse --solver minisat
+```
+
+Kani varies all nine bytes and the length of the supplied prefix.
+The full view must yield the high eight bytes shifted left four bits
+with the high nibble of the ninth byte appended. Every shorter view
+must fail, including an eight-byte view backed by the full array.
 
 ## Review the status policy
 
@@ -239,6 +294,19 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.Bytes.rows_roundtrip Shikaku.Bytes.runLeaves_shape Shikaku.Bytes.Validated.terminates \
   Shikaku.Bytes.Validated.admission_iff Shikaku.Bytes.assemble_valid \
   Shikaku.Bytes.Validated.accounting Shikaku.compileProgram_scalar \
+  BinaryPatterns.cut_eq_some_iff BinaryPatterns.cut_length \
+  BinaryPatterns.sound BinaryPatterns.complete \
+  BinaryPatterns.unique BinaryPatterns.unique_input \
+  Shikaku.Pattern.span_iff Shikaku.Pattern.window_bounds \
+  Shikaku.Pattern.extract_spec Shikaku.Pattern.substitute_eval \
+  Shikaku.Pattern.roundtrip Shikaku.Pattern.assemble_valid \
+  Shikaku.Pattern.assemble_recognition Shikaku.Pattern.Validated.admission_iff \
+  Shikaku.Pattern.Validated.terminates Shikaku.Pattern.overlay_lookup \
+  Shikaku.Pattern.Validated.accounting Shikaku.Pattern.check_counts \
+  Shikaku.Pattern.assemble_outcome Shikaku.Pattern.assemble_mismatch_iff \
+  Shikaku.Pattern.Captures.total Shikaku.Pattern.assemble_decision \
+  Shikaku.Pattern.recognize_eq Shikaku.Pattern.compiled_patterns \
+  Shikaku.Pattern.compile_named Shikaku.Pattern.compile_core \
   Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
   Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
   Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
@@ -254,7 +322,7 @@ LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
   Shikaku.specialize_correct Shikaku.Status.specialized Shikaku.Status.specialized_iff \
   Shikaku.Status.refines Shikaku.Status.noninterference \
   Shikaku.Status.history_noninterference > .lake/proofs.ndjson
-lake env nanoda_bin tools/nanoda.json
+nanoda_bin tools/nanoda.json
 ```
 
 Check that Nanoda reports a nonempty set of declarations and no errors.
@@ -375,7 +443,8 @@ RUSTFLAGS="-Zmir-opt-level=3" cargo kani --output-format terse --solver minisat
 ```
 
 Expect 33 depth checks, `step_00` through `step_32`, plus `wide_literal`
-and `final_result`, along with the [three byte checks](#check-the-byte-input-model).
+and `final_result`, along with the [three byte checks](#check-the-byte-input-model)
+and the [nine-byte extraction check](#check-binary-patterns).
 To run just the scalar checks in smaller groups, repeat the command
 with each of `--harness step_0`, `--harness step_1`, `--harness step_2`,
 `--harness step_3`, `--harness wide_literal`, and `--harness final_result`.

@@ -183,12 +183,14 @@ across hosts. Incompatible changes remain possible.
 | Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
 | Compare borrowed byte inputs or check an upload range | [Use the Rust byte input API](rust/README.md#borrowed-byte-inputs) |
+| Read a field across a byte boundary or borrow a payload | [Destructure binary data](docs/BINARY.md) |
 | Evaluate bytecode from C, C++, or another language with a C ABI | [Build the optional C interface](rust/FFI.md) |
 
 For either source syntax, `compile` selects the marker and `inspect`
 reads it. Scalar programs retain marker `01`. Byte inputs use marker
-`02` and the Rust VM's `bytes::Program`. Rust code generation, Wasm,
-and the C interface currently support only scalar programs.
+`02` and the Rust VM's `bytes::Program`. A program that destructures
+bytes uses marker `03` and [`patterns::Program`](rust/README.md#destructuring-binary-data).
+Rust code generation, Wasm, and the C interface require scalar programs.
 
 The host chooses a policy, supplies fresh facts, and acts on the result.
 None of these execution paths needs Lean at runtime.
@@ -316,6 +318,8 @@ with the previous emitter, down to the order of the operands.
 
 For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
 predicts the peak stack depth and when an invocation yields a decision.
+For [binary patterns](docs/AUDIT.md#check-binary-patterns), Lean also
+checks that compilation preserves the checked splits and their bindings.
 Proving the byte compiler preserves the source decision remains open.
 The [ShellGuard proof](lean/Shikaku/Status.lean)
 also compares reader-visible reply bytes across different private histories.

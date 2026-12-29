@@ -165,6 +165,7 @@ inductive Error where
   | budgetExceeded
   | missingInput
   | lengthMismatch
+  | recognition
   deriving Repr, BEq, DecidableEq
 
 /-- Model the RFC's two loads and one equality. Check both budgets

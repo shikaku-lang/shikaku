@@ -62,8 +62,9 @@
 //! [generate a Rust function or check it with Kani]: https://github.com/shikaku-lang/shikaku/blob/main/docs/THREE-WAYS.md
 //! [proof guide]: https://github.com/shikaku-lang/shikaku/blob/main/docs/LEAN.md
 //!
-//! Programs with borrowed byte inputs use [`bytes::Program`]. Its separate
-//! format carries the contracts that bound whole-sequence comparisons.
+//! Programs that compare whole byte strings use [`bytes::Program`].
+//! For programs that destructure them, [`patterns::Program`] checks each
+//! pattern and binds its fields before the first Boolean operation.
 
 #![no_std]
 #![cfg_attr(not(feature = "ffi"), forbid(unsafe_code))]
@@ -84,6 +85,7 @@ use core::fmt;
 pub const MAX_INSTRUCTIONS: usize = 1024;
 
 pub mod bytes;
+pub mod patterns;
 
 /// Scalar program limit including the four-byte header. A wide literal is the
 /// longest instruction: two bytes of opcode and operand, then eight
@@ -405,9 +407,9 @@ fn run(code: &[u8], inputs: &mut impl Inputs) -> Result<(bool, usize), Error> {
     run_with(code, inputs, |_, _, _| Err(Error::UnknownOpcode))
 }
 
-/// Both formats count the original instructions, including each byte
-/// load. Only the marker 02 caller can supply byte operations. Its
-/// additional errors stay outside the scalar API and C interface.
+/// All formats count the original instructions, including each byte
+/// load. Markers 02 and 03 also supply byte operations. Their additional
+/// errors stay outside the scalar API and C interface.
 fn run_with<E: From<Error>>(
     mut code: &[u8],
     inputs: &mut impl Inputs,

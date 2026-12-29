@@ -44,10 +44,27 @@ jobs:
           sed -n '/^```lean$/,/^```$/p' ../docs/LEAST_AUTHORITY.md |
             grep -v '^```' |
             lake env lean -DwarningAsError=true --stdin
+      - name: Check the offline comparison rewrite in the witness guide
+        run: |
+          set -o pipefail
+          sed -n '/^import Shikaku.Codegen$/,/^```$/p' ../docs/WITNESSES.md |
+            grep -v '^```' > .lake/ReverseComparison.lean
+          grep -F 'theorem reverseComparison ' .lake/ReverseComparison.lean
+          lake env lean -DwarningAsError=true .lake/ReverseComparison.lean
       - name: Check preferred witness selection
         run: lake env lean -DwarningAsError=true CheckPreferred.lean
       - name: Check the binary pattern model
         run: lake env lean -DwarningAsError=true CheckBinary.lean
+      - name: Check binary patterns, recognition, and admission
+        run: |
+          lake env lean -DwarningAsError=true --run CheckNamedPatterns.lean
+          lake env lean -DwarningAsError=true --run CheckPatterns.lean
+          lake env lean -DwarningAsError=true --run Main.lean inspect ../frame.shkc
+          if lake env lean --run Main.lean bindings ../examples/frame.shk .lake/unsupported.rs 2>.lake/rejection; then
+            echo "unexpectedly generated scalar bindings for binary patterns"
+            exit 1
+          fi
+          grep -F 'binary patterns require a backend that supports marker 03' .lake/rejection
       - name: Check exported proofs with Nanoda
         run: |
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Shikaku -- \
@@ -68,6 +85,19 @@ jobs:
             Shikaku.Bytes.rows_roundtrip Shikaku.Bytes.runLeaves_shape Shikaku.Bytes.Validated.terminates \
             Shikaku.Bytes.Validated.admission_iff Shikaku.Bytes.assemble_valid \
             Shikaku.Bytes.Validated.accounting Shikaku.compileProgram_scalar \
+            BinaryPatterns.cut_eq_some_iff BinaryPatterns.cut_length \
+            BinaryPatterns.sound BinaryPatterns.complete \
+            BinaryPatterns.unique BinaryPatterns.unique_input \
+            Shikaku.Pattern.span_iff Shikaku.Pattern.window_bounds \
+            Shikaku.Pattern.extract_spec Shikaku.Pattern.substitute_eval \
+            Shikaku.Pattern.roundtrip Shikaku.Pattern.assemble_valid \
+            Shikaku.Pattern.assemble_recognition Shikaku.Pattern.Validated.admission_iff \
+            Shikaku.Pattern.Validated.terminates Shikaku.Pattern.overlay_lookup \
+            Shikaku.Pattern.Validated.accounting Shikaku.Pattern.check_counts \
+            Shikaku.Pattern.assemble_outcome Shikaku.Pattern.assemble_mismatch_iff \
+            Shikaku.Pattern.Captures.total Shikaku.Pattern.assemble_decision \
+            Shikaku.Pattern.recognize_eq Shikaku.Pattern.compiled_patterns \
+            Shikaku.Pattern.compile_named Shikaku.Pattern.compile_core \
             Shikaku.requirements_iff Shikaku.executeFinite_eq Shikaku.preparation_iff \
             Shikaku.Surface.conjoin_iff Shikaku.Surface.Interface.run_eq \
             Shikaku.Wasm.within_eq Shikaku.Wasm.sumCmp_eq \
@@ -99,6 +129,11 @@ jobs:
           for target in specialize wasm; do
             if lake env lean --run Main.lean "$target" ../fingerprint.shkc .lake/unsupported 2>.lake/rejection; then
               echo "unexpectedly accepted byte inputs for $target"
+              exit 1
+            fi
+            grep -F "$target requires scalar bytecode" .lake/rejection
+            if lake env lean --run Main.lean "$target" ../frame.shkc .lake/unsupported 2>.lake/rejection; then
+              echo "unexpectedly accepted binary patterns for $target"
               exit 1
             fi
             grep -F "$target requires scalar bytecode" .lake/rejection
@@ -152,6 +187,7 @@ jobs:
           SHIKAKU_QUOTA_FILE=../quota.shkc cargo +stable test --locked --test quota
           SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
           SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
+          SHIKAKU_FRAME_FILE=../frame.shkc SHIKAKU_FRAMED_ADD_FILE=../framed-add.shkc cargo +stable test --locked --test binary_patterns -- --include-ignored
           cargo +stable test --locked --test tuf -- --include-ignored
 
   aeneas:

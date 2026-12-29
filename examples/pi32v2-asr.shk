@@ -1,0 +1,52 @@
+// Can one arithmetic right shift replace these two on pi32v2?
+//
+// Supply the four original bytes and a two-byte candidate. For example,
+// 8B A7 BB A1 shifts r0 into r3 by seven places, then shifts r3 one
+// more place. The candidate 8B A8 shifts r0 into r3 by eight places.
+//
+// This predicate checks a specific rewrite rule. Using it in a compiler
+// also needs a proof of instruction semantics and a check that control
+// cannot enter halfway through the original pair. See RFC 0004.
+struct Rewrite {
+    before: [u8; 4],
+    after: [u8; 2],
+}
+
+predicate replaces(r: Rewrite) {
+    // Each instruction is two bytes in memory order. The fixed bits
+    // identify ASR. The first byte selects registers, and the low
+    // five bits of the next byte encode the count. Borrow the second
+    // instruction from the remaining two bytes of the first input.
+    let bits [
+        1: uint<1>, src: uint<3>, 1: uint<1>, tmp: uint<3>,
+        5: uint<3>, a: uint<5>, second @ ..,
+    ] = r.before;
+    let bits [
+        1: uint<1>, read: uint<3>, 1: uint<1>, dst: uint<3>,
+        5: uint<3>, b: uint<5>,
+    ] = second;
+    let bits [
+        1: uint<1>, input: uint<3>, 1: uint<1>, output: uint<3>,
+        5: uint<3>, c: uint<5>,
+    ] = r.after;
+
+    // The second shift consumes and overwrites the first result.
+    require read == tmp;
+    require dst == tmp;
+    require input == src;
+    require output == dst;
+
+    // A zero field means 32. After at least 32 shifts, the result
+    // consists of sign bits and carry holds the sign bit too.
+    require a != 0 || c == 0;
+    require b != 0 || c == 0;
+
+    // Below 32 the sum is exact. At or above 32 encode zero.
+    require a + b == c || c == 0;
+    require c != 0 || a == 0 || b == 0 || 32 <= a + b;
+}
+
+entry replaces {
+    r.before = bytes:0;
+    r.after = bytes:1;
+}

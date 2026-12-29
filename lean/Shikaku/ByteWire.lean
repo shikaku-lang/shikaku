@@ -59,7 +59,7 @@ def Program.encode (p : Program) : List UInt8 :=
 
 /-- Separate the table before decoding instructions. Consume exactly
 `count` complete rows or reject, even if the last length resembles code. -/
-private def readRows : Nat → List UInt8 → Option (List (UInt8 × Contract) × List UInt8)
+def readRows : Nat → List UInt8 → Option (List (UInt8 × Contract) × List UInt8)
   | 0, bytes => some ([], bytes)
   | k + 1, i :: tag :: a :: b :: c :: d :: e :: f :: g :: h :: rest => do
     let n := fromLE a b c d e f g h

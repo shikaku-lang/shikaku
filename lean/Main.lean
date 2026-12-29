@@ -80,45 +80,88 @@ private def mnemonic : Op → String
   | .bits .contains => "bits.contains"
   | .bits .intersects => "bits.intersects"
 
-/-- Display the contract obligations even for slots with no load.
-Expand each leaf into its original instructions so the printed count
-and the depth of the intermediate views match the wire program. -/
-private def inspectBytes (path : String) (bytes : List UInt8) : IO Unit := do
-  let some p := Bytes.validate bytes
-    | throw <| IO.userError s!"{path}: invalid marker 02 program"
-  IO.println s!"{bytes.length} bytes, {p.steps} instructions, peak {p.peak}, {p.pairs} byte pairs"
-  for (i, c) in p.contracts do
-    let kind := match c with
-      | .exact _ => "exact"
-      | .bounded _ => "bounded"
-    IO.println s!"bytes:{i} {kind} {c.limit}"
-
+/-- Trace the shared decision stream. A marker 03 program has already
+spent one step per field and split. Local addresses do not add inputs. -/
+private def inspectDecision (p : Bytes.Validated) (start : Nat) (layout : Pattern.Layout) :
+    IO Unit := do
+  let byteName := fun i => if (layout.views.lookup i).isSome then s!"view:{i}" else s!"bytes:{i}"
   let mut stack : Stack := []
-  let mut pc := 0
+  let mut pc := start
   for leaf in p.ops do
     let some next := step representatives (leaf.resolve []) stack
       | throw <| IO.userError "validation and inspection disagree"
     let d := stack.length
     match leaf with
+    | .scalar (.word i) =>
+      let kind := if layout.words.contains i then "bits" else "word"
+      IO.println s!"{pc}  {d} -> {next.length}  {kind}:{i}"
     | .scalar op => IO.println s!"{pc}  {d} -> {next.length}  {mnemonic op}"
     | .size i =>
-      IO.println s!"{pc}  {d} -> {d+1}  bytes:{i}"
+      IO.println s!"{pc}  {d} -> {d+1}  {byteName i}"
       IO.println s!"{pc+1}  {d+1} -> {d+1}  len"
       pc := pc + 1
     | .same i j cost =>
-      IO.println s!"{pc}  {d} -> {d+1}  bytes:{i}"
-      IO.println s!"{pc+1}  {d+1} -> {d+2}  bytes:{j}"
+      IO.println s!"{pc}  {d} -> {d+1}  {byteName i}"
+      IO.println s!"{pc+1}  {d+1} -> {d+2}  {byteName j}"
       IO.println s!"{pc+2}  {d+2} -> {d+1}  eq.bytes ({cost} pairs)"
       pc := pc + 2
     stack := next
     pc := pc + 1
+
+/-- The host supplies all declared byte inputs, including unused ones. -/
+private def inspectRows (rows : List (UInt8 × Bytes.Contract)) : IO Unit := do
+  for (i, c) in rows do
+    let kind := match c with
+      | .exact _ => "exact"
+      | .bounded _ => "bounded"
+    IO.println s!"bytes:{i} {kind} {c.limit}"
+
+private def inspectBytes (path : String) (bytes : List UInt8) : IO Unit := do
+  let some p := Bytes.validate bytes
+    | throw <| IO.userError s!"{path}: invalid marker 02 program"
+  IO.println s!"{bytes.length} bytes, {p.steps} instructions, peak {p.peak}, {p.pairs} byte pairs"
+  inspectRows p.contracts
+  inspectDecision p 0 {}
+
+/-- Print core fields using their wire addresses. A span of one byte
+and an eight-bit integer have different uses in the decision. -/
+private def fieldText : Pattern.Field → String
+  | .skip w => s!"(_ const:{w})"
+  | .bind w i => s!"(bits:{i} const:{w})"
+  | .literal w n => s!"(const:{n} const:{w})"
+  | .discard n => s!"(take _ const:{n})"
+  | .take i n => s!"(take view:{i} const:{n})"
+
+private def fieldsText (fs : List Pattern.Field) : String :=
+  "(" ++ String.intercalate " " (fs.map fieldText) ++ ")"
+
+/-- Display both work budgets in addition to the step count. Print
+each split in order. Derived addresses refer to earlier captures. -/
+private def inspectPatterns (path : String) (bytes : List UInt8) : IO Unit := do
+  let some p := Pattern.validate bytes
+    | throw <| IO.userError s!"{path}: invalid marker 03 program"
+  IO.println s!"{bytes.length} bytes, {p.steps} instructions, peak {p.peak}, {p.pairs} byte pairs, {p.reads} field byte reads"
+  inspectRows p.contracts
+  IO.println s!"{p.layout.words.length} local words, {p.layout.views.length} local views"
+  let mut pc := 0
+  for s in p.splits do
+    let src := if (p.contracts.lookup s.source).isSome then "bytes" else "view"
+    let tail := match s.rest with
+      | .exact => "end"
+      | .discard => s!"(rest _ {fieldsText s.back})"
+      | .bind i => s!"(rest view:{i} {fieldsText s.back})"
+    IO.println s!"{pc}  split {src}:{s.source} {fieldsText s.front} {tail}"
+    pc := pc + 1 + s.front.length + s.back.length
+  inspectDecision p.body pc p.layout
 
 /-- Trace the same typed stack effects as validation. Report only
 depths, never the dummy results used to check the instruction types. -/
 private def inspectProgram (path : String) : IO Unit := do
   -- Read at most the larger envelope. Each format still enforces
   -- its own limits, regardless of the file name or source syntax.
-  let bytes := (← readBounded path Bytes.maxBytes).toList
+  let bytes := (← readBounded path Pattern.maxBytes).toList
+  if let 0x53 :: 0x48 :: 0x4b :: 3 :: _ := bytes then
+    return ← inspectPatterns path bytes
   if let 0x53 :: 0x48 :: 0x4b :: 2 :: _ := bytes then
     return ← inspectBytes path bytes
   let some ops := deserialize bytes
@@ -153,8 +196,8 @@ private def writeBinary (input output : String)
 
 /-- `check` validates named source without asking a backend to emit
 it. Both `bindings` and `interface` need named source to recover nominal
-types. The compiler accepts either syntax. Inspection accepts either
-format, while Rust and Wasm specialization require marker 01. -/
+types. The compiler accepts either syntax. Inspection accepts all three
+formats, while Rust and Wasm specialization require marker 01. -/
 def main (args : List String) : IO Unit := do
   match args with
   | ["check", input] =>
@@ -175,8 +218,8 @@ def main (args : List String) : IO Unit := do
   | [target, input, output] =>
     unless target == "specialize" || target == "wasm" do
       throw <| IO.userError s!"unknown command: {target}"
-    let bytes := (← readBounded input Bytes.maxBytes).toList
-    if let 0x53 :: 0x48 :: 0x4b :: 2 :: _ := bytes then
+    let bytes := (← readBounded input Pattern.maxBytes).toList
+    if bytes.take 4 == [0x53, 0x48, 0x4b, 2] || bytes.take 4 == [0x53, 0x48, 0x4b, 3] then
       throw <| IO.userError s!"{input}: {target} requires scalar bytecode (marker 01)"
 
     -- The v0.2 limit covers every valid program. A failed specialization

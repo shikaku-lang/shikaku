@@ -145,9 +145,47 @@ parameters for a different unit. In `[u8; 0..=N]`, the 8 is
 the width of an element in bits. `N` bounds the number of **bytes**.
 Two fields with the same bound can have different actual lengths.
 The [named frontend](GRAMMAR.md#named-policies) checks byte types
-and bindings. Bytecode emission for these entries is still pending.
+and bindings. The compiler preserves the contract of every byte slot.
 A byte field cannot stand in for an `id`, even when both are 16 bytes.
 Only `bytes_equal` compares byte fields; `len` produces a plain `u64`.
+
+## Binary patterns
+
+The [frame](../examples/frame.shk) checks the two markers before
+reading a single field from the enclosed record.
+
+```rust
+    let [1, record @ .., 255] = f.wire;
+```
+
+A name in place of `1` would bind a `u8`. Writing `first: [u8; 1]`
+there would instead borrow one byte. Only the integer can participate
+in a sum. Only the view can serve as the input to another pattern.
+The middle `record` borrows all bytes left over. Removing two bytes
+from `[u8; 0..=259]` leaves `[u8; 0..=257]`. Starting with an exact
+`[u8; 259]` would give an exact `[u8; 257]`.
+
+```rust
+    let bits [2: uint<4>, count: u8, kind: uint<4>, body @ ..] = record;
+```
+
+The widths reserve two bytes. Extraction ensures that `kind` fits
+four bits. The compiler rejects a comparison with 16, just as it
+would for a four-bit input. The eight-bit `count` can be compared
+with the plain `u64` returned by `len(body)` without truncation.
+
+A helper can take a view directly. In [`add_one`](../examples/framed-add.shk),
+`bits` names its parameter and also introduces a bit pattern. The
+parser recognizes the keyword only in `let bits [`. Resolve the input
+before introducing the pattern's names. No new binding may hide a
+live one.
+
+For a generic input of `[u8; N]`, a span of `[u8; N]` always fits,
+including at zero. A single byte followed by a rest requires N to
+be at least one. The [generic checker](../lean/Shikaku/Surface/Binary.lean)
+considers all legal substitutions, even when every caller happens to
+supply a nonempty view. See the [layout rules](GRAMMAR.md#binary-patterns)
+and [worked example](BINARY.md).
 
 ## How the frontend checks a predicate
 

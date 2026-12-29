@@ -40,7 +40,7 @@ theorem source_eq (text : String) : referenceSource text = compileSource text :=
   rfl
 
 /-- The command line compiler emits the same bytes on every scalar success.
-It also accepts marker 02 policies outside the domain of this builder. -/
+It also accepts marker 02 and 03 policies outside the domain of this builder. -/
 theorem driver_agrees (text : String) (bytes : List UInt8)
     (h : referenceSource text = .ok bytes) : compileProgram text = .ok bytes :=
   compileProgram_scalar text bytes ((source_eq text).symm.trans h)

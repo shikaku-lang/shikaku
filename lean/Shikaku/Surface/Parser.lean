@@ -26,7 +26,8 @@ soon as we read the predicate header. We keep `Lease` as a named type
 application for later resolution, even if its declaration comes first.
 
 Follow the [named grammar](../../../docs/GRAMMAR.md#named-policies) from
-`declarations` down to `condition`. A call takes only parameter names.
+`declarations` down to `condition`. A call passes whole parameters
+and byte views. A view can come from a field or a binary pattern.
 An arm such as `Caveat::ExpiresAt(t) => r.now < t` compares a field
 with a local scalar. Arms contain ordinary conditions, so reading a
 match never requires recursively parsing another match.
@@ -77,7 +78,21 @@ inductive Condition where
   | bits (op : BitTest) (a b : Operand)
   | within (start width now : Path)
   | withinLit (start : Path) (width : UInt64) (now : Path)
-  | call (name : String) (args : List String)
+  | call (name : String) (args : List Path)
+
+/-- A helper and a built-in can share a name. Distinguish them by the
+arguments after resolving their types. A call on two borrowed views
+tests equality, while two scalar operands can select a bit test.
+Calls on whole records and enums keep their original meaning. -/
+def Condition.resolve {M : Type → Type} [Monad M] (kind : Path → M String)
+    (test : Condition) : M Condition := do
+  let .call key [a, b] := test | return test
+  if key == "bytes_equal" then
+    if (← kind a) == "bytes" && (← kind b) == "bytes" then return .bytesEqual a b
+  if key == "contains_bits" || key == "intersects_bits" then
+    if (← kind a) == "word" || (← kind b) == "word" then
+      return .bits (if key == "contains_bits" then .contains else .intersects) (.path a) (.path b)
+  return test
 
 /-- Keep every pattern, even duplicates, until the checker knows the
 scrutinee's type. Only the arm's condition can use its optional binder. -/
@@ -102,11 +117,27 @@ structure Clause where
   negated : Bool
   test : Requirement
 
+/-- Both pattern spellings produce the same fields. In a slice
+pattern the implicit integer type is `uint<8>`. A binder named `_`
+accounts for its full width without adding a local. -/
+inductive Piece where
+  | bind (key : String) (ty : TypeExpr)
+  | literal (n : UInt64) (ty : TypeExpr)
+  | rest (key : String)
+
+/-- Resolve the source before introducing any names on the left.
+Keeping the pieces in source order also fixes local slot assignment. -/
+structure Binding where
+  offset : Nat
+  pieces : List Piece
+  source : Path
+
 /-- Parameter order determines argument binding. Requirement order
 determines the order in which the compiler will emit the checks. -/
 structure Predicate where
   generics : Parameters
   params : List Named
+  bindings : List Binding
   body : List Clause
 
 /-- Declarations indexed by name, plus the selected entry predicate
@@ -160,7 +191,7 @@ private def lex (source : String) : Except String (List Token) := do
     -- whitespace cannot turn two slashes into a comment.
     if let some prev := out.back? then
       -- A second dot starts the range token. Only an immediately
-      -- adjacent '=' can complete it. No grammar rule accepts '..'.
+      -- adjacent '=' can extend the rest token to a length range.
       if prev.text == ".." && prev.offset + 2 == pos && c == '=' then
         out := out.pop.push ⟨"..=", prev.offset⟩
         continue
@@ -177,7 +208,7 @@ private def lex (source : String) : Except String (List Token) := do
           continue
     -- Adjacent '>' tokens close successive applications, as in
     -- Lease<Lease<JobId>>. Only '=>' combines them with another token.
-    unless "{}[](),.;:!=<>/|+".toList.contains c do
+    unless "{}[](),.;:!=<>/|+@".toList.contains c do
       throw s!"byte {pos}: unexpected character"
     out := out.push ⟨String.singleton c, pos⟩
   return out.toList
@@ -396,19 +427,22 @@ def parseIndex (s : String) (offset : Nat) : Except String UInt8 := do
       if n ≤ 255 && toString n == s then return n.toUInt8
   throw s!"byte {offset}: expected decimal 0..255 without leading zeros"
 
-private def operand : P Operand := do
+private def operand (allowCall : Bool := false) : P Operand := do
   if ← startsNumber then return .lit (← wordValue)
-  -- A projected argument distinguishes the length operation from
-  -- a user predicate named len taking whole parameters. Leave those
-  -- calls untouched for the ordinary predicate parser.
-  if let callee :: paren :: _ :: dot :: _ ← get then
-    if callee.text == "len" && paren.text == "(" && dot.text == "." then
+  -- A length can be a term in a sum or comparison. At the start of
+  -- a condition, a standalone len(r) can still call a user predicate.
+  -- Restore the cursor for that case, including multi-argument calls.
+  let start ← get
+  if let callee :: paren :: _ := start then
+    if callee.text == "len" && paren.text == "(" then
       discard takeToken
       discard takeToken
       let p ← path
       discard <| accept ","
-      expect ")"
-      return .len p
+      if ← accept ")" then
+        if !allowCall || ["+", "==", "!=", "<", "<="].contains (← peek).text then
+          return .len p
+      set start
   return .path (← path)
 
 /-- The instruction always compares `a + b` with `c`. Equality is
@@ -425,31 +459,22 @@ private def sumComparison (op : Token) (sumFirst : Bool) (a b c : Operand) : P C
   | "<=", false => return .sumCmp .lt true a b c
   | _, _ => throw s!"byte {op.offset}: expected a comparison"
 
-/-- The bit tests take scalars, whereas user predicates take whole
-parameters. Preserve calls such as `contains_bits(r)` even for a helper
-declared later. Inside an arm, a bare payload name is a scalar too. -/
-private def call (key : String) (binder : Option String) : P Condition := do
-  -- Whole parameters still name a helper, even if it is declared
-  -- later. The built-in requires exactly two projected fields.
-  if key == "bytes_equal" then
-    let args ← separated ")" path
-    if args.all (fun p => p.2.isEmpty) then return .call key (args.map Prod.fst)
-    let [a, b] := args | throw "bytes_equal expects two fields"
-    if a.2.isEmpty || b.2.isEmpty then throw "bytes_equal expects two fields"
-    return .bytesEqual a b
+/-- A literal selects a scalar bit test immediately. With paths
+alone, wait for `Condition.resolve` to distinguish words from views. -/
+private def call (key : String) : P Condition := do
   unless key == "contains_bits" || key == "intersects_bits" do
-    return .call key (← separated ")" name)
-  let args ← separated ")" operand
-  let parameter : Operand → Option String
-    | .path (root, "") => if binder == some root then none else some root
+    return .call key (← separated ")" path)
+  let args ← separated ")" (operand false)
+  let parameter : Operand → Option Path
+    | .path p => some p
     | _ => none
   if let some names := args.mapM parameter then return .call key names
   let [a, b] := args | throw s!"'{key}' requires two scalar operands"
   return .bits (if key == "contains_bits" then .contains else .intersects) a b
 
-private def condition (binder : Option String) : P Condition := do
-  -- The built-in window test takes three scalars. An ordinary predicate
-  -- call takes whole parameters, so recognize the reserved word first.
+private def condition : P Condition := do
+  -- The reserved window test takes three scalars and permits a
+  -- literal in the middle. Recognize this argument list separately.
   if ← accept "within" then
     expect "("
     let start ← path
@@ -469,9 +494,9 @@ private def condition (binder : Option String) : P Condition := do
 
   -- Only a bare name can introduce a call. Otherwise read at most
   -- one plus, before or after the comparison, with no recursion.
-  let lhs ← operand
+  let lhs ← operand true
   if let .path (key, "") := lhs then
-    if ← accept "(" then return ← call key binder
+    if ← accept "(" then return ← call key
   if ← accept "+" then
     let second ← operand
     let op ← takeToken
@@ -499,9 +524,9 @@ private def condition (binder : Option String) : P Condition := do
 
 /-- Check the shape after parsing the whole condition. This keeps
 leading '!' unambiguous without a precedence rule for comparisons. -/
-private def simple (negated : Bool) (binder : Option String := none) : P Condition := do
+private def simple (negated : Bool) : P Condition := do
   let start ← peek
-  let test ← condition binder
+  let test ← condition
   if negated then
     match test with
     | .flag _ | .call .. | .bits .. | .bytesEqual .. => pure ()
@@ -516,7 +541,7 @@ private def arm : P Arm := do
   if binder == some "_" then throw "wildcard payload patterns are not supported"
   expect "=>"
   let negated ← accept "!"
-  return ⟨owner, variant, binder, negated, ← simple negated binder⟩
+  return ⟨owner, variant, binder, negated, ← simple negated⟩
 
 private def requirement (negated : Bool) : P Requirement := do
   -- Only a name immediately following the token 'match' starts a
@@ -529,16 +554,56 @@ private def requirement (negated : Bool) : P Requirement := do
       return .cases param (← separated "}" arm)
   return .test (← simple negated)
 
+/-- The annotation names a width or an exact span. A variable-length
+piece uses the rest marker, so two dynamic boundaries can never compete. -/
+private def piece (params : Parameters) (bits : Bool) : P Piece := do
+  if ← accept ".." then return .rest "_"
+  let value ← if ← startsNumber then some <$> wordValue else pure none
+  let key ← if value.isNone then name else pure "_"
+  if value.isNone then
+    if ← accept "@" then
+      expect ".."
+      return .rest key
+
+  let byte := TypeExpr.app "uint" [.num 8]
+  let ty ← if ← accept ":" then readType params.constants 32 else do
+    if bits then throw "bit fields need an explicit unsigned type"
+    pure byte
+  match ty with
+  | .app "[u8;]" [_] =>
+    if value.isSome then throw "expected a binder for a fixed byte span"
+  | .app "uint" [_] =>
+    unless bits || ty == byte do throw "slice integers must be u8"
+  | _ => throw "expected an unsigned integer or an exact byte span"
+  if let some n := value then return .literal n ty
+  return .bind key ty
+
+/-- In `let bits [...] = bits;` only the first `bits` introduces a
+pattern. Everywhere outside this statement both names remain ordinary. -/
+private def binding (params : Parameters) : P Binding := do
+  let pos := (← takeToken).offset
+  let bits ← accept "bits"
+  expect "["
+  let fields ← separated "]" (piece params bits)
+  expect "="
+  let source ← path
+  expect ";"
+  return ⟨pos, fields, source⟩
+
 private def predicate : P Predicate := do
   let typeParams ← typeParameters
   expect "("
   let params ← names ")" typeParams.keys
   expect "{"
+  let mut bindings := []
+  for _ in ← get do
+    unless (← peek).text == "let" do break
+    bindings := (← binding typeParams) :: bindings
   let mut body := []
   for _ in ← get do
     if ← accept "}" then
       if body.isEmpty then throw "predicate needs at least one requirement"
-      return ⟨typeParams, params, body.reverse⟩
+      return ⟨typeParams, params, bindings.reverse, body.reverse⟩
     let pos := (← peek).offset
     expect "require"
     let negated ← accept "!"

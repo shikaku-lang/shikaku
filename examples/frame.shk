@@ -1,0 +1,34 @@
+// In memory of Joe Armstrong, whose Erlang examples showed how much
+// a binary pattern can tell us about the bytes in front of us.
+//
+// The host supplies one complete frame. In hex, 01 20 24 00 91 FF
+// carries two bytes of data. Try changing 24 to 04 or removing 91.
+// Both changes leave a valid header, but the count no longer fits.
+struct Frame {
+    // The record has a two-byte header and an eight-bit byte count.
+    // Allow 255 bytes of data plus the header and two outer markers.
+    wire: [u8; 0..=259],
+}
+
+predicate fits(f: Frame) {
+    // The outer bytes must be 01 and FF. No delimiter search is
+    // needed. An FF inside the borrowed record belongs to that record.
+    let [1, record @ .., 255] = f.wire;
+
+    // Start with 20 24. Read the high four bits of 20 as a fixed tag.
+    // Reading the next eight bits joins the low 0 and the high 2 to
+    // make 02. The low four bits of 24 are the kind. Each type tells
+    // us how far to advance, even when a field crosses a byte boundary.
+    let bits [2: uint<4>, count: u8, kind: uint<4>, body @ ..] = record;
+
+    // A wrong kind or count makes the decision false. A missing header
+    // or a bad tag would have prevented a decision in the first place.
+    require kind == 4;
+    require count == len(body);
+}
+
+entry fits {
+    // Every field comes from this one snapshot. The host never has
+    // to supply the decoded length or a second copy of the body.
+    f.wire = bytes:0;
+}
