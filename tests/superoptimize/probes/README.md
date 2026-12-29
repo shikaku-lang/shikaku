@@ -111,8 +111,8 @@ for either binary operation keeps the original expression.
 Armv7-A and Thumbv7E-M already use an unconditional `qadd`. On
 Thumbv7-M all three ordinary candidates predicate part of the sum.
 Only this profile considers `sum_wide`. It preserves bit 32 by widening
-before addition, then applies the same mask as the gain probe below.
-The [Thumb-2 pattern](../../../superoptimize/thumbv7m/mix.shk) checks
+before addition, then applies the same mask as the scaling probe below.
+The [Thumb-2 pattern](../../../superoptimize/thumbv7m/add.shk) checks
 the carry into the high word and the instructions that use it.
 
 On pi32v2 the blend uses conditional execution. Since the condition
@@ -122,14 +122,18 @@ blend under `constant_time`.
 
 ## Can a wide product avoid two wide comparisons?
 
-The `gain_baseline` probe widens a signed count and a gain byte before
-multiplying. Shifting right by seven leaves at most 33 signed bits.
+The `scale_baseline` probe widens the signed integer `x` and the unsigned
+byte `factor` before multiplying. The fixed-point multiplier is
+`factor / 128`, so an arithmetic shift right by seven rounds the
+scaled value down. At most 33 signed bits remain.
 In `scale_xor`, compare the upper word with the sign extension of the
 lower word. Their XOR is zero for a value that fits and all ones for
 either overflow. This gives the same correction mask as for a sum.
 
-Compare `gain_size` with `gain_ct`. Both minimize bytes. The latter
-also requires a fixed trace for two secret inputs.
+Compare `scale_size` with `scale_ct`. Both minimize bytes. The latter
+also requires a fixed trace for two secret inputs. The same code wins
+for `scale_x_public`, `scale_factor_public`, and `scale_public` on each
+of the measured targets.
 
 | Target | Original | XOR | Size | Size, constant time |
 | --- | ---: | ---: | --- | --- |
@@ -140,7 +144,7 @@ also requires a fixed trace for two secret inputs.
 | Thumbv7E-M | 52 / 18 | 40 / 14 | XOR | XOR |
 | x86 | 62 / 20 | 36 / 12 | XOR | XOR |
 | x86-64 | 50 / 11 | 41 / 14 | XOR | XOR |
-| RV32I | 140 / 35 | 88 / 22 | XOR | Rejected |
+| RV32I | 140 / 35 | 88 / 22 | XOR | Halve (244 / 61) |
 | RV32IMAC | 74 / 27 | 38 / 14 | XOR | XOR |
 | RV64GC | 36 / 12 | 30 / 11 | XOR | XOR |
 | pi32v2 | 82 / 27 | 26 / 10 | XOR | XOR |
@@ -150,14 +154,34 @@ at the cost of nine bytes. On Thumbv6-M both wide implementations call
 `__aeabi_lmul`. The counts include the call once and exclude the
 body of the helper. Its trace is unknown. Only this profile considers
 `scale_split`, which computes two smaller products in registers.
-Writing the count as `256a + b` with `0 <= b < 256` gives
-`floor((256a + b)y / 128) = 2ay + floor(by / 128)`. This holds even
-for negative counts because the first term is an integer.
+Write `x = 256a + b` with `0 <= b < 256`. Then
+`floor(x * factor / 128) = 2a * factor + floor(b * factor / 128)`.
+This holds even for negative `x` because the first term is an integer.
 
 RV32I calls `__muldi3` for the wide product. Splitting it still calls
-`__mulsi3`. Neither helper has a modeled trace. A constant-time request
-therefore fails even with two public arguments. As on Thumbv6-M, the
+`__mulsi3`. Neither helper has a modeled trace. As on Thumbv6-M, the
 counts include calls and exclude helper bodies.
+
+## Can we scale without multiplying?
+
+On RV32I, `scale_halves` in [binary.rs](binary.rs) reads the unsigned
+factor from the least significant bit up. Start at zero. For each of
+bits 0 through 6, average the accumulator with `x` if the bit is set
+and with zero otherwise. Bit 0's contribution is halved seven times,
+and bit 6's only once. Bit 7 contributes a full `x` when set, so
+finish with a saturating addition.
+
+For example, take `x = -5` and `factor = 3`. The first average
+gives -3. The second gives -4. Five more halvings give -1, which is
+also the floor of -15 / 128. The [rounding proof](../../../lean/superoptimize/riscv/Halving.lean)
+shows why this works for every `i32` input and every `u8` factor.
+
+The compiler unrolls all seven averages. The [pattern](../../../superoptimize/rv32i/scale.shk)
+checks the shift amounts even where the compiler prepares bit 7 before
+bit 6. The [instruction proof](../../../lean/superoptimize/riscv/ScaleByte.lean)
+connects those 61 instructions to the same clipped result. The
+constant-time search selects this larger function even for two public
+inputs because both shorter implementations call unmodeled helpers.
 
 ## What does the secret input change?
 
@@ -168,15 +192,15 @@ admits that branch, but the XOR candidate still wins on instruction
 count. LLVM emits the same code for both functions on each target,
 using a conditional move on x86-64 and a conditional negation on AArch64.
 [The BINSEC checks](../binsec/) test `magnitude_ct`, `negate_ct`,
-`add_ct`, and `gain_ct` for secret-dependent control flow and memory addresses on
+`add_ct`, and `scale_ct` for secret-dependent control flow and memory addresses on
 both targets.
 
 On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
 uses conditional execution. The [cost model](../../../rust/superoptimize/src/search.rs)
 treats predication as observable. It admits a public magnitude and
 rejects a secret one. CI passes `--cfg probe_rejection` to the probe
-crate on these three targets and on RV32I. It requires the policy
-diagnostic for secret magnitude and for public RV32I gain, respectively.
+crate on these three targets and requires the policy diagnostic for
+secret magnitude. On RV32I the constant-time scaling request now succeeds.
 
 ## Inspect pi32v2
 
@@ -225,7 +249,7 @@ rts
 Both shift probes emit `88 b7` and a return. [The carry example](../README.md)
 explains why `sign_mask` can emit `88 bf` when only the returned word matters.
 
-In `gain_size`, the multiply and arithmetic shift operate on the
+In `scale_size`, the multiply and arithmetic shift operate on the
 register pair `r1_r0`. The next two instructions compare the sign
 extension in `r2` with the upper word in `r1`. The resulting mask in
 `r3` controls the correction, with no stack traffic or conditional

@@ -127,8 +127,8 @@ namespace Superoptimize.Neg
 
 open Superoptimize.Abs (Word)
 
-/-- Reversing a sample's polarity asks for its opposite. Negating any
-signed 32-bit integer gives a value between -(2^31 - 1) and 2^31.
+/-- Negating a signed 32-bit integer gives a value between
+-(2^31 - 1) and 2^31.
 Only the upper endpoint needs a cap for `i32::saturating_neg`. -/
 def specification (x : Word) : Int :=
   min (-x.toInt) (2^31 - 1)

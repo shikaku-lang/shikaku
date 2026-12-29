@@ -1,13 +1,13 @@
-// Does add_ct still mix two signed counts with a mask on pi32v2?
+// Does add_ct still add two signed integers with a mask on pi32v2?
 // The host supplies all eleven instructions, ending at the return.
 // Check this particular straight-line encoding, including the chosen
 // registers. The shorter predicated implementation has a different
 // length. This check alone gives no timing guarantee.
-struct Mix {
+struct Probe {
     code: [u8; 22],
 }
 
-predicate mix(m: Mix) {
+predicate add(p: Probe) {
     // Read decimal bytes in memory order. For both scalar arithmetic
     // shifts, use the register and count fields of asr-bytes.shk.
     let bits [
@@ -33,7 +33,7 @@ predicate mix(m: Mix) {
         144: u8, 25: u8,                        // r0 &= r1
         40: u8, 25: u8,                         // r0 ^= r2
         128: u8, 0: u8,                         // rts
-    ] = m.code;
+    ] = p.code;
 
     // The first shift must read r2 and write r1. The second must
     // overwrite r0 in place. Changing 88 BF to 88 BE still decodes
@@ -46,6 +46,6 @@ predicate mix(m: Mix) {
     require spread == amount;
 }
 
-entry mix {
-    m.code = bytes:0;
+entry add {
+    p.code = bytes:0;
 }

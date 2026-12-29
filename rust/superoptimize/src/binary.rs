@@ -85,6 +85,38 @@ pub(super) fn guards(op: Operation, y: &Ident, body: &Block) -> impl ToTokens {
 /// in the caller. The mask is zero for a representable result and -1
 /// otherwise. See lean/superoptimize/Saturation.lean for both proofs.
 pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> impl ToTokens {
+    // On RV32I even a 32-bit multiply can call a variable-trace helper.
+    // For the seven fractional bits, keep (factor, bit, accumulator) in y.
+    // After n steps the accumulator is floor(x * (factor mod 2^n) / 2^n).
+    // Adding the next selected x and halving moves the denominator to
+    // 2^(n+1). Rounding down at each step preserves the final floor.
+    let (op, halves) = if recipe == Recipe::Halve {
+        (
+            Operation::Sum,
+            quote! {
+                // Keep both conversions tied to core even if the caller
+                // disables the prelude and defines its own From trait.
+                extern crate core as __superoptimize_core;
+                #[allow(unused_imports)]
+                use __superoptimize_core::convert::From as _;
+
+                let mut #y = (#y, 1_u8, 0_i32);
+                while #y.1 != 128 {
+                    let #x = #x & -i32::from((#y.0 & #y.1) != 0);
+                    // x + a = 2 * (x & a) + (x ^ a). Halve the XOR with
+                    // a signed shift to avoid overflowing the sum.
+                    #y.2 = (#x & #y.2).wrapping_add((#x ^ #y.2) >> 1);
+                    #y.1 <<= 1;
+                }
+                // Bit 7 contributes one whole x. Clip only this last sum.
+                let #x = #x & -i32::from(#y.0 >> 7);
+                let #y = #y.2;
+            },
+        )
+    } else {
+        (op, quote! {})
+    };
+
     let setup = match op {
         Operation::Sum if recipe != Recipe::Wide => {
             // Overflow requires equal input signs and a different sum
@@ -96,14 +128,14 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
             }
         }
         Operation::Sum | Operation::Scale => {
-            // Two i32 values sum to a signed 33-bit result. Gain has
-            // magnitude at most 2^31 * 255 < 2^39 before the shift,
+            // Two i32 values sum to a signed 33-bit result. The product
+            // has magnitude at most 2^31 * 255 < 2^39 before the shift,
             // so its quotient fits too. In either case the high word
             // repeats bit 32. Overflow means bit 31 differs from it.
             let wide = if recipe == Recipe::Wide {
                 // On Cortex-M3 LLVM predicates the wrapped-sum correction.
                 // Widen first to get the exact sum, then use the same
-                // 33-bit clipping rule as gain. Both casts widen and are
+                // 33-bit clipping rule as scaling. Both casts widen and are
                 // available in const functions, unlike i64::from.
                 // Bind core locally so a caller cannot redirect either cast.
                 quote! {{
@@ -141,11 +173,11 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
     // giving MIN. LLVM can predicate a blend while retaining the explicit
     // XOR correction as straight-line arithmetic on the same target.
     let result = match recipe {
-        Recipe::Xor | Recipe::Split | Recipe::Wide => {
+        Recipe::Xor | Recipe::Split | Recipe::Wide | Recipe::Halve => {
             quote!(#x ^ (#y & (#x ^ (#x >> 31) ^ i32::MIN)))
         }
         Recipe::Blend => quote!((#x & !#y) ^ (#y & ((#x >> 31) ^ i32::MIN))),
         _ => unreachable!("expected a saturation correction"),
     };
-    quote!(#setup #result)
+    quote!(#halves #setup #result)
 }

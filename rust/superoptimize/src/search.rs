@@ -23,6 +23,7 @@ pub(super) enum Recipe {
     Blend,
     Split,
     Wide,
+    Halve,
     Shift(u8),
 }
 
@@ -173,7 +174,8 @@ impl Arch {
 // A tie for a binary operation retains the original. Count instructions
 // at each call site but leave helpers outside the trace model. Thumbv6-M
 // can avoid __aeabi_lmul with two small products. On RV32I even a word
-// multiply calls a helper, so splitting cannot establish a fixed trace.
+// multiply calls a helper. Use seven signed averages and a final sum
+// to get a fixed trace there.
 const PROFILES: &[Profile] = &[
     Profile {
         arch: Arch::X86,
@@ -358,6 +360,7 @@ const PROFILES: &[Profile] = &[
         scale: &[
             (Recipe::Original, cost(140, 35, Unknown)),
             (Recipe::Xor, cost(88, 22, Unknown)),
+            (Recipe::Halve, cost(244, 61, Fixed)),
         ],
         shift: cost(8, 2, Fixed),
     },
@@ -624,12 +627,8 @@ mod tests {
                         // Even public input cannot authorize a helper
                         // whose trace the profile does not model.
                         Arch::Thumbv6m if constant_time => Recipe::Split,
+                        Arch::Rv32i if constant_time => Recipe::Halve,
                         _ => Recipe::Xor,
-                    };
-                    let gain = if constant_time && matches!(profile.arch, Arch::Rv32i) {
-                        None
-                    } else {
-                        Some(scale)
                     };
                     assert_eq!(
                         profile.choose(&vm, options, public, Operation::Sum),
@@ -637,7 +636,7 @@ mod tests {
                     );
                     assert_eq!(
                         profile.choose(&vm, options, public, Operation::Scale),
-                        Ok(gain)
+                        Ok(Some(scale))
                     );
                 }
             }

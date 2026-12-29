@@ -1,0 +1,76 @@
+// Does the Armv7E-M scale_ct probe use the same Thumb-2 sequence?
+// Arm DDI 0403 lists the two halfwords of each wide instruction
+// in fetch order. Read the low byte first within each halfword.
+struct Probe {
+    code: [u8; 40],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // PUSH {r7, lr}, MOV r7, sp, UXTB r1, r1, and SMULL.
+        128: u8, 181: u8, 111: u8, 70: u8,
+        3: uint<2>, factor: uint<3>, unsigned_factor: uint<3>, 178: u8,
+        16: uint<5>, factor_in: uint<3>, 251: u8, 0: uint<5>, x: uint<3>,
+        0: uint<1>, low: uint<3>, 0: uint<1>, high: uint<3>,
+
+        // SBFX extracts bit six of the high word. LSR removes
+        // seven fractional bits. EOR with ASR #7 forms the mask.
+        8: uint<5>, extract: uint<3>, 243: u8, 128: u8, 2: uint<5>, sign: uint<3>,
+        3: uint<2>, low_in: uint<3>, lower: uint<3>, 9: u8,
+        16: uint<5>, sign_in: uint<3>, 234: u8,
+        28: uint<5>, upper: uint<3>, 2: uint<5>, mask: uint<3>,
+
+        // ORR inserts the seven new bits at position 25. LSL
+        // places the same bits in a separate register. EOR
+        // with ASR #31 combines the shifted sign and value.
+        8: uint<5>, lower_in: uint<3>, 234: u8,
+        8: uint<5>, upper_in: uint<3>, 12: uint<5>, scaled: uint<3>,
+        1: uint<2>, high_in: uint<3>, left: uint<3>, 6: u8,
+        16: uint<5>, value: uint<3>, 234: u8,
+        28: uint<5>, shifted: uint<3>, 14: uint<5>, delta: uint<3>,
+
+        // EOR with 0x80000000 flips bit 31. AND selects the
+        // correction and EOR applies it before POP {r7, pc}.
+        16: uint<5>, delta_in: uint<3>, 240: u8, 0: u8, 8: uint<5>, adjust: uint<3>,
+        0: uint<2>, mask_in: uint<3>, correction: uint<3>, 64: u8,
+        1: uint<2>, correction_in: uint<3>, result: uint<3>, 64: u8,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    // The product replaces both arguments. The high word must
+    // survive until both shifted pieces have been read.
+    require x == 0;
+    require factor == 1;
+    require unsigned_factor == factor;
+    require factor_in == unsigned_factor;
+    require low == x;
+    require high == factor;
+    require extract == high;
+    require sign == 2;
+    require low_in == low;
+    require lower == low;
+    require upper == high;
+    require sign_in == sign;
+    require mask == sign;
+    require upper_in == high;
+    require lower_in == lower;
+    require scaled == low;
+
+    // Reuse the high register for the bits to flip. Only the
+    // mask can enable those flips in the returned low word.
+    require high_in == high;
+    require left == high;
+    require shifted == left;
+    require value == scaled;
+    require delta == high;
+    require delta_in == delta;
+    require adjust == delta;
+    require mask_in == mask;
+    require correction == adjust;
+    require correction_in == correction;
+    require result == scaled;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

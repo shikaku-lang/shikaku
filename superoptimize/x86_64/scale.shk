@@ -1,0 +1,66 @@
+// Does scale_ct multiply and rescale before clipping on x86-64?
+// With factor = 128, multiplying MAX in a 32-bit register would
+// overflow before the division. Follow the product through RCX.
+struct Probe {
+    code: [u8; 41],
+}
+
+predicate scale(p: Probe) {
+    let bits [
+        // MOVSXD RAX, EDI and MOVZX ECX, SIL. The 0x40 prefix on
+        // MOVZX selects SIL in place of the legacy high byte DH.
+        72: u8, 99: u8, 3: uint<2>, wide_x: uint<3>, x: uint<3>,
+        64: u8, 15: u8, 182: u8, 3: uint<2>, wide_factor: uint<3>, factor: uint<3>,
+
+        // IMUL RCX, RAX keeps the full 40-bit signed product.
+        // SAR divides by 128 and rounds negative fractions down.
+        72: u8, 15: u8, 175: u8, 3: uint<2>, product: uint<3>, rhs: uint<3>,
+        72: u8, 193: u8, 3: uint<2>, 7: uint<3>, quotient: uint<3>, shift: u8,
+
+        // MOV RDX, RCX and SHR RDX, 32 extract the high word.
+        // MOV EAX, ECX retains the low word for the sign test.
+        72: u8, 137: u8, 3: uint<2>, source: uint<3>, copy: uint<3>,
+        72: u8, 193: u8, 3: uint<2>, 5: uint<3>, high: uint<3>, split: u8,
+        137: u8, 3: uint<2>, low: uint<3>, scratch: uint<3>,
+
+        // SAR EAX, 31 and XOR EDX, EAX form the overflow mask.
+        // XOR EAX, ECX and ADD EAX, 0x80000000 form the correction.
+        193: u8, 248: u8, amount: u8,
+        49: u8, 194: u8, 49: u8, 200: u8,
+        5: u8, 0: u8, 0: u8, 0: u8, 128: u8,
+
+        // AND EAX, EDX masks the correction. XOR with ECX and return.
+        33: u8, 3: uint<2>, mask: uint<3>, delta: uint<3>,
+        49: u8, 3: uint<2>, value: uint<3>, result: uint<3>,
+        195: u8,
+    ] = p.code;
+
+    // Read EDI (7) and SIL (6). Keep RAX (0) and RCX (1) separate
+    // until the multiply, then rescale the result in RCX.
+    require x == 7;
+    require factor == 6;
+    require wide_x == 0;
+    require wide_factor == 1;
+    require product == wide_factor;
+    require rhs == wide_x;
+    require quotient == product;
+    require shift == 7;
+
+    // RDX (2) carries the high word, EAX the correction. A split
+    // at 31 instead of 32 would compare the wrong sign bits.
+    require source == quotient;
+    require copy == 2;
+    require high == copy;
+    require split == 32;
+    require low == quotient;
+    require scratch == 0;
+    require amount == 31;
+    require mask == high;
+    require delta == scratch;
+    require value == low;
+    require result == delta;
+}
+
+entry scale {
+    p.code = bytes:0;
+}

@@ -1,0 +1,50 @@
+// Does RV32IMAC compare both inputs with the same wrapped sum?
+// A compressed register index counts from x8, so a2 is index 4.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // ADD a2, a1, a0. C.XOR compares a0 and a1 with a2.
+        51: u8, 134: u8, x: uint<4>, 5: uint<4>, 0: u8,
+        1: uint<3>, sum_x: uint<3>, 1: uint<2>, 141: u8,
+        5: uint<3>, sum_y: uint<3>, 1: uint<2>, 141: u8,
+
+        // LUI loads MIN into a3. C.AND combines the comparisons.
+        // SRAI broadcasts bit 31 of the wrapped sum into a1.
+        183: u8, 6: u8, 0: u8, 128: u8,
+        3: uint<3>, other: uint<3>, 1: uint<2>, 141: u8,
+        147: u8, 85: u8, sign_shift: uint<4>, 6: uint<4>, 65: u8,
+
+        // C.XOR forms MIN ^ sum, then combines it with the sign.
+        // C.SRAI selects the correction if both signs differed.
+        5: uint<3>, delta_sum: uint<3>, 1: uint<2>, 142: u8,
+        5: uint<3>, delta: uint<3>, 1: uint<2>, 141: u8,
+        0: uint<1>, mask_shift: uint<5>, 1: uint<2>, 133: u8,
+
+        // C.AND masks the correction. C.XOR applies it to the sum.
+        // C.JR ra returns with the result in a0.
+        3: uint<3>, correction: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, original: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x == 10;
+    require sum_x == 4;
+    require sum_y == sum_x;
+    require delta_sum == sum_x;
+    require original == sum_x;
+    require other == 3;
+    require delta == 5;
+    require correction == other;
+
+    // Bit 24 supplies the high shift bit of SRAI. C.SRAI
+    // stores all five bits together in bits 6..2.
+    require sign_shift == 15;
+    require mask_shift == 31;
+}
+
+entry add {
+    p.code = bytes:0;
+}

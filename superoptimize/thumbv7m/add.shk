@@ -5,7 +5,7 @@ struct Probe {
     code: [u8; 30],
 }
 
-predicate mix(p: Probe) {
+predicate add(p: Probe) {
     let bits [
         // PUSH {r7, lr} and MOV r7, sp.
         128: u8, 181: u8, 111: u8, 70: u8,
@@ -56,6 +56,6 @@ predicate mix(p: Probe) {
     require result == masked;
 }
 
-entry mix {
+entry add {
     p.code = bytes:0;
 }

@@ -1,0 +1,65 @@
+// How does the Thumb-1 add_ct probe clip a wrapped sum?
+// Read each 16-bit encoding in Arm DDI 0419 low byte first.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate add(p: Probe) {
+    let bits [
+        // PUSH saves r4 for the correction. ADD sets r7 to sp + 8.
+        208: u8, 181: u8, 2: u8, 175: u8,
+
+        // ADDS r2, r1, r0, then ASR #31 and EOR compare the sum
+        // with its sign. The split third register of ADDS is r0.
+        0: uint<2>, y: uint<3>, sum: uint<3>, 24: u8,
+        3: uint<2>, sum_in: uint<3>, sign: uint<3>, 23: u8,
+        1: uint<2>, value: uint<3>, delta: uint<3>, 64: u8,
+
+        // MOVS and LSL put a one in bit 31. EOR flips that bit
+        // of the difference to select the clipping endpoint.
+        1: u8, 4: uint<5>, one: uint<3>,
+        3: uint<2>, one_in: uint<3>, top: uint<3>, 7: u8,
+        1: uint<2>, delta_in: uint<3>, adjust: uint<3>, 64: u8,
+
+        // EOR compares each argument with the sum. AND and ASR
+        // expand the two sign differences into an overflow mask.
+        1: uint<2>, for_y: uint<3>, diff_y: uint<3>, 64: u8,
+        1: uint<2>, for_x: uint<3>, diff_x: uint<3>, 64: u8,
+        0: uint<2>, rhs: uint<3>, both: uint<3>, 64: u8,
+        3: uint<2>, both_in: uint<3>, mask: uint<3>, 23: u8,
+
+        // AND selects the bits that EOR flips before POP.
+        0: uint<2>, adjust_in: uint<3>, correction: uint<3>, 64: u8,
+        1: uint<2>, original: uint<3>, result: uint<3>, 64: u8,
+        208: u8, 189: u8,
+    ] = p.code;
+
+    require y == 1;
+    require sum == 2;
+    require sum_in == sum;
+    require sign == 3;
+    require value == sum;
+    require delta == sign;
+    require one == 4;
+    require one_in == one;
+    require top == one;
+    require delta_in == delta;
+    require adjust == top;
+
+    require for_y == sum;
+    require diff_y == y;
+    require for_x == sum;
+    require diff_x == 0;
+    require rhs == diff_y;
+    require both == diff_x;
+    require both_in == both;
+    require mask == both;
+    require adjust_in == adjust;
+    require correction == mask;
+    require original == sum;
+    require result == correction;
+}
+
+entry add {
+    p.code = bytes:0;
+}

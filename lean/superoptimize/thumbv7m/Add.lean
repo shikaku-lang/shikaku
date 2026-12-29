@@ -3,7 +3,7 @@ import Arm
 /-!
 # How does Armv7-M clip a sum without QADD?
 
-The [add_ct probe](../../../superoptimize/thumbv7m/mix.shk) chains
+The [add_ct probe](../../../superoptimize/thumbv7m/add.shk) chains
 two additions with the carry flag to get a signed double-word sum.
 The low word fits exactly when extending its sign reconstructs the
 high word. Compare the two to decide which bits to flip.
@@ -18,7 +18,7 @@ namespace Superoptimize.Thumbv7m
 open Arm
 open Saturation (Word clamp)
 
-def mixCode : List UInt8 :=
+def addCode : List UInt8 :=
   [0x80,0xb5, 0x6f,0x46, 0xca,0x17, 0x09,0x18, 0x42,0xeb, 0xe0,0x70,
    0x81,0xea, 0xe1,0x72, 0x80,0xea, 0xe1,0x70, 0x82,0xf0, 0x00,0x42,
    0x10,0x40, 0x48,0x40, 0x80,0xbd]
@@ -44,7 +44,7 @@ private def shifted (opcode : Nat) (op : Word → Word → Word)
 
 /-- Execute the arithmetic between PUSH, MOV, and POP. Fix the
 ADDS and the modified immediate EOR to their exact encodings. -/
-def mixResult (bytes : List UInt8) (r : Regs) : Option Int := do
+def addResult (bytes : List UInt8) (r : Regs) : Option Int := do
   let [0x80,0xb5, 0x6f,0x46, a,b, 0x09,0x18, c,d,e,f,
        g,h,i,j, k,l,m,n, 0x82,0xf0, 0x00,0x42, p,q, s,t, 0x80,0xbd] := bytes | none
 
@@ -89,8 +89,8 @@ private theorem adc (x y : Word) :
 
 /-- The returned value is the clipped signed sum for all incoming
 registers, including arbitrary scratch values. -/
-theorem mix_correct (r : Regs) :
-    mixResult mixCode r = some (clamp ((r 0).toInt + (r 1).toInt)) := by
+theorem add_correct (r : Regs) :
+    addResult addCode r = some (clamp ((r 0).toInt + (r 1).toInt)) := by
   let x := r 0
   let y := r 1
   let lo := y + x
@@ -103,12 +103,12 @@ theorem mix_correct (r : Regs) :
   rw [adds x y, adc x y, BitVec.xor_comm]
   exact congrArg some (Saturation.wide_add x y)
 
-def mixProbe : Probe where
-  name := "thumbv7m/mix"
-  code := mixCode
+def addProbe : Probe where
+  name := "thumbv7m/add"
+  code := addCode
   Regs := Regs
-  result := mixResult
+  result := addResult
   expected := fun r => clamp ((r 0).toInt + (r 1).toInt)
-  correct := mix_correct
+  correct := add_correct
 
 end Superoptimize.Thumbv7m

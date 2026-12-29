@@ -1,13 +1,29 @@
-import Shikaku.ByteFrontend
+import Source
 import arm.Negate
+import arm.Add
+import arm.Scale
 import aarch64.Negate
+import aarch64.Add
+import aarch64.Scale
 import thumbv6m.Negate
+import thumbv6m.Add
+import thumbv6m.Scale
 import thumbv7m.Negate
-import thumbv7m.Mix
+import thumbv7m.Add
+import thumbv7m.Scale
 import thumbv7em.Negate
+import thumbv7em.Add
+import thumbv7em.Scale
 import x86.Negate
+import x86.Add
+import x86.Scale
 import x86_64.Negate
+import x86_64.Add
+import x86_64.Scale
 import riscv.Negate
+import riscv.Add
+import riscv.Scale
+import riscv.ScaleByte
 import pi32v2.Arithmetic
 
 /-!
@@ -28,48 +44,66 @@ set_option autoImplicit false
 
 open Shikaku Superoptimize
 
-/-- Associate each measured Rust target with its expected code before
-reading the object. CI uses the same list to rebuild the standard targets.
-Each registration includes a proof, even when two targets share a decoder. -/
-private def negations : List (String × Probe) :=
-  [
-    ("armv7a-none-eabi", Arm.negateProbe),
-    ("aarch64-unknown-none", AArch64.negateProbe),
-    ("thumbv6m-none-eabi", Thumbv6m.negateProbe),
-    ("thumbv7m-none-eabi", Thumbv7m.negateProbe),
-    ("thumbv7em-none-eabihf", Thumbv7em.negateProbe),
-    ("i686-unknown-linux-gnu", X86.negateProbe),
-    ("x86_64-unknown-linux-gnu", X86_64.negateProbe),
-    ("riscv32i-unknown-none-elf", RiscV.rv32iProbe),
-    ("riscv32imac-unknown-none-elf", RiscV.rv32imacProbe),
-    ("riscv64gc-unknown-none-elf", RiscV.rv64gcProbe),
-    ("pi32v2-unknown-none", Schedule.negateProbe)]
+/-- Register all three operations together. A target cannot enter the
+matrix without a return-value proof for each measured function. -/
+private structure Profile where
+  target : String
+  negate : Probe
+  add : Probe
+  scale : Probe
+
+private def profiles : List Profile :=
+  [⟨"armv7a-none-eabi",
+     Arm.negateProbe, Arm.addProbe, Arm.scaleProbe⟩,
+   ⟨"aarch64-unknown-none",
+     AArch64.negateProbe, AArch64.addProbe, AArch64.scaleProbe⟩,
+   ⟨"thumbv6m-none-eabi",
+     Thumbv6m.negateProbe, Thumbv6m.addProbe, Thumbv6m.scaleProbe⟩,
+   ⟨"thumbv7m-none-eabi",
+     Thumbv7m.negateProbe, Thumbv7m.addProbe, Thumbv7m.scaleProbe⟩,
+   ⟨"thumbv7em-none-eabihf",
+     Thumbv7em.negateProbe, Thumbv7em.addProbe, Thumbv7em.scaleProbe⟩,
+   ⟨"i686-unknown-linux-gnu",
+     X86.negateProbe, X86.addProbe, X86.scaleProbe⟩,
+   ⟨"x86_64-unknown-linux-gnu",
+     X86_64.negateProbe, X86_64.addProbe, X86_64.scaleProbe⟩,
+   ⟨"riscv32i-unknown-none-elf",
+     RiscV.rv32iProbe, RiscV.rv32iAddProbe, RiscV.rv32iScaleProbe⟩,
+   ⟨"riscv32imac-unknown-none-elf",
+     RiscV.rv32imacProbe, RiscV.rv32imacAddProbe, RiscV.rv32imacScaleProbe⟩,
+   ⟨"riscv64gc-unknown-none-elf",
+     RiscV.rv64gcProbe, RiscV.rv64gcAddProbe, RiscV.rv64gcScaleProbe⟩,
+   ⟨"pi32v2-unknown-none",
+     Schedule.negateProbe, Schedule.addProbe, Schedule.scaleProbe⟩]
 
 private def probes : List Probe :=
-  negations.map Prod.snd ++ [Thumbv7m.mixProbe, Schedule.gainProbe, Schedule.mixProbe]
+  profiles.flatMap fun p => [p.negate, p.add, p.scale]
 
-private def load (probe : Probe) : IO (Pattern.Validated × ByteArray) := do
+private def load (probe : Probe) : IO ((source : String) × CompiledPattern source) := do
   let source ← IO.FS.readFile ("../../superoptimize/" ++ probe.name ++ ".shk")
-  let bytes ← match compileProgram source with
-    | .error msg => throw <| IO.userError msg
-    | .ok bytes => pure bytes
-  let some p := Pattern.validate bytes
-    | throw <| IO.userError s!"{probe.name} did not compile to a valid binary pattern"
-  return (p, ⟨bytes.toArray⟩)
+  match compilePattern source with
+  | .error msg => throw <| IO.userError s!"{probe.name}: {msg}"
+  | .ok pattern => return ⟨source, pattern⟩
 
 /-- An opcode mismatch, a denied operand, and a resource error all
 stop the check. Only a positive decision can use the reviewed image. -/
-private def check (probe : Probe) (p : Pattern.Validated) (bytes : List UInt8) : IO Unit := do
-  unless probe.accepts p bytes do
+private def check {source : String} (probe : Probe) (p : CompiledPattern source)
+    (bytes : List UInt8) : IO Unit := do
+  let .isTrue _ := probe.certify p bytes |
     throw <| IO.userError s!"{probe.name} failed its pattern or differs from the proved code"
 
 /-- Changing a fixed opcode bit must prevent recognition. Changing a
 captured operand can leave the format intact but must fail a requirement.
 A resource failure would say nothing about either case. -/
 private def exercise (probe : Probe) : IO Unit := do
-  let (p, program) ← load probe
+  let ⟨_, pattern⟩ ← load probe
   let bytes := probe.code
-  check probe p bytes
+  check probe pattern bytes
+  -- Run the source independently once per image. The agreement theorem
+  -- covers every input, including the negative cases below.
+  let .ok true := pattern.entry.eval ({} : FiniteFacts).total [bytes] |
+    throw <| IO.userError s!"{probe.name} failed reference evaluation"
+  let p := pattern.vm
   let run := fun xs => p.evaluate {} [xs] p.steps p.pairs p.reads
   let .error .lengthMismatch := run (bytes.drop 1)
     | throw <| IO.userError s!"{probe.name} missed a truncation"
@@ -90,24 +124,46 @@ private def exercise (probe : Probe) : IO Unit := do
     masks := masks.push mask
   let dir : System.FilePath := ".lake/images" / probe.name
   IO.FS.createDirAll dir
-  IO.FS.writeBinFile (dir / "pattern.shkc") program
+  IO.FS.writeBinFile (dir / "pattern.shkc") ⟨pattern.program.toArray⟩
   IO.FS.writeBinFile (dir / "body.bin") ⟨bytes.toArray⟩
   IO.FS.writeBinFile (dir / "recognition.bin") masks
   IO.println s!"{probe.name}: checked {bytes.length} bytes and {8 * bytes.length} single-bit changes"
+
+/-- Both functions occupy 16 bytes. The add pattern accepts the sum,
+but the negation proof cannot justify those bytes. Conversely, the
+negation bytes have the right value proof but fail the add pattern. -/
+private def checkMismatches : IO Unit := do
+  let ⟨_, add⟩ ← load Arm.addProbe
+  let negate := AArch64.negateProbe
+  let .isFalse _ := negate.certify add Arm.addProbe.code |
+    throw <| IO.userError "a matching pattern bypassed the exact byte check"
+  let .isFalse _ := negate.certify add negate.code |
+    throw <| IO.userError "the exact bytes bypassed the pattern check"
+
+private def checkFile (probe : Probe) (path : System.FilePath) : IO Unit := do
+  let bytes := (← IO.FS.readBinFile path).data.toList
+  let ⟨_, p⟩ ← load probe
+  check probe p bytes
+  IO.println s!"{probe.name}: matched all {bytes.length} bytes"
 
 def main (args : List String) : IO Unit := do
   match args with
   | [] =>
     probes.forM exercise
+    checkMismatches
     IO.FS.writeFile ".lake/images/manifest" (String.intercalate "\n" (probes.map Probe.name))
   | ["--targets"] =>
-    for (target, probe) in negations do
-      IO.println s!"{target} {probe.name}"
+    for p in profiles do
+      IO.println s!"{p.target} {p.negate.name}"
+  | ["--target", target, directory] =>
+    let some p := profiles.find? (·.target == target)
+      | throw <| IO.userError s!"unknown target {target}"
+    let dir : System.FilePath := directory
+    checkFile p.negate (dir / "negate_ct.bin")
+    checkFile p.add (dir / "add_ct.bin")
+    checkFile p.scale (dir / "scale_ct.bin")
   | [name, path] =>
     let some probe := probes.find? (·.name == name)
       | throw <| IO.userError s!"unknown probe {name}"
-    let bytes := (← IO.FS.readBinFile path).data.toList
-    let (p, _) ← load probe
-    check probe p bytes
-    IO.println s!"{name}: matched all {bytes.length} bytes"
-  | _ => throw <| IO.userError "expected --targets, or a probe name and its raw code file"
+    checkFile probe path
+  | _ => throw <| IO.userError "expected --targets, --target TRIPLE DIR, or NAME FILE"

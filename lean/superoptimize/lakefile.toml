@@ -17,9 +17,14 @@ rev = "c80da73d30c256c00bb8a64132cbb29ab9d66558"
 [[lean_lib]]
 name = "Superoptimize"
 roots = [
-    "Abs", "Check", "Images", "Policy", "Probe", "Saturation",
-    "Arm", "arm.Negate", "aarch64.Negate",
-    "thumbv6m.Negate", "thumbv7m.Negate", "thumbv7m.Mix", "thumbv7em.Negate",
-    "x86.WordOps", "x86.Negate", "x86_64.Negate", "riscv.Negate",
+    "Abs", "Check", "Images", "Policy", "Probe", "Source", "Saturation",
+    "Arm", "arm.Arithmetic", "arm.Negate", "arm.Add", "arm.Scale",
+    "aarch64.Negate", "aarch64.Add", "aarch64.Scale",
+    "thumbv6m.Arithmetic", "thumbv6m.Negate", "thumbv6m.Add", "thumbv6m.Scale",
+    "thumbv7m.Negate", "thumbv7m.Add", "thumbv7m.Scale",
+    "thumbv7em.Negate", "thumbv7em.Add", "thumbv7em.Scale",
+    "x86.WordOps", "x86.Saturate", "x86.Negate", "x86.Add", "x86.Scale",
+    "x86_64.Negate", "x86_64.Add", "x86_64.Scale",
+    "riscv.Instructions", "riscv.Negate", "riscv.Add", "riscv.Scale", "riscv.Halving", "riscv.ScaleByte",
     "pi32v2.Arithmetic", "pi32v2.Fold", "pi32v2.Shift",
 ]

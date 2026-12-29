@@ -10,7 +10,7 @@ predicate negate(p: Probe) {
         // NEGW a1, a0 expands to SUBW x11, x0, x10. Its first byte
         // is 187. Changing it to 179 selects full-register SUB, which
         // would negate a sign-extended i32::MIN to positive 2^31.
-        187: u8, 5: u8, sample: uint<4>, 0: uint<4>, 64: u8,
+        187: u8, 5: u8, x: uint<4>, 0: uint<4>, 64: u8,
 
         // C.AND a0, a1 keeps the shared sign bit of the low words.
         // Bits 4..2 select the second register relative to x8.
@@ -29,7 +29,7 @@ predicate negate(p: Probe) {
 
     // a0 is x10, and both compressed operations need a1 (x8 + 3).
     // A low shift nibble of 14 would broadcast one extra bit.
-    require sample == 10;
+    require x == 10;
     require and_rhs == 3;
     require xor_rhs == and_rhs;
     require shift_lo == 15;
