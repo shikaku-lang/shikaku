@@ -306,7 +306,7 @@ fn rescale(product: i32) -> i32 {
 }
 ```
 
-In [`replaces(a, b, c)`](../examples/asr.shk), fix the two original
+In [`replaces(a, b, c)`](../superoptimize/pi32v2/asr.shk), fix the two original
 instructions `a` and `b`. Leave `c` blank. The [attribute](../rust/superoptimize/)
 fixes the input and output registers and tries the 32 possible shift
 fields on pi32v2. The checker accepts a shift by 23. It never sees
@@ -317,10 +317,10 @@ Try shifts by 31 and 1 instead. The first shift fills the register
 with copies of the sign bit. The second leaves that value alone.
 Can we delete it? A Rust function returning the word can. A machine
 instruction that branches on carry can distinguish the two sequences.
-The [counterexample](../tests/superoptimize/Superoptimize.lean) uses
+The [counterexample](../lean/superoptimize/pi32v2/Shift.lean) uses
 `0x4000_0000`, where the last two bits shifted out differ.
 
-Why can we call this a minimum? The [proof](../tests/superoptimize/Superoptimize.lean)
+Why can we call this a minimum? The [proof](../lean/superoptimize/pi32v2/Shift.lean)
 has two parts. First, the accepted instruction produces the same
 registers and flags for every starting state. Second, a cheaper sequence
 of these shifts would have to be empty. Start with a zero input and
@@ -328,14 +328,14 @@ the zero flag clear. Shifting sets the flag. Doing nothing leaves it
 clear. That one counterexample rules out every cheaper sequence in
 this instruction set.
 
-The [binary pattern](../examples/pi32v2-asr.shk) poses the same question
+The [binary pattern](../superoptimize/pi32v2/asr-bytes.shk) poses the same question
 about the raw bytes. The [comparison](../tests/superoptimize/vm.rs)
 checks all 32 x 32 x 32 counts with a fixed register chain.
 
 Can a cheaper candidate reveal more? The original x86-64 implementation
 of [saturating magnitude](../tests/superoptimize/probes/) branches on
 the input in the measured build. If that input is secret, the
-[selection rule](../examples/superoptimize.shk) must exclude the
+[selection rule](../superoptimize/policy.shk) must exclude the
 branch before it compares costs. If the caller declares the input
 public, either implementation can compete. The cheaper alternative
 still wins here. The [independent check](../tests/superoptimize/binsec/)

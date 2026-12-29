@@ -1,0 +1,49 @@
+// Does gain_ct still scale a signed count by level / 128 before clipping?
+// The host supplies the entire pi32v2 function in memory order. Pin the
+// bytes of this build, including its register allocation and return.
+// This checks a particular encoding. Execution and timing need separate
+// evidence.
+struct Gain {
+    code: [u8; 26],
+}
+
+predicate gain(g: Gain) {
+    // Read decimal bytes in memory order. Only the two-byte scalar ASR
+    // uses the register and count fields of asr-bytes.shk.
+    let bits [
+        // Zero-extend the gain byte before the signed multiply. Keep
+        // the full product in r1_r0 until the wide shift rounds down.
+        17: u8, 23: u8,                         // r1 = r1.b0 (u)
+        248: u8, 225: u8, 16: u8, 16: u8,       // r1_r0 = r1 * r0 (s)
+        208: u8, 225: u8, scale: u8, 12: u8,    // r1_r0 >>>= 7
+
+        // The quotient needs at most 33 signed bits. Overflow makes
+        // the high word r1 differ from the sign extension of r0.
+        1: uint<1>, low: uint<3>, 1: uint<1>, sign: uint<3>,
+        5: uint<3>, amount: uint<5>,             // r2 = r0 >>> 31
+        144: u8, 225: u8, 33: u8, 49: u8,       // r3 = r2 ^ r1
+
+        // XOR the low word with the saturation limit to find the bits
+        // to flip. The mask in r3 permits those flips only on overflow.
+        10: u8, 25: u8,                         // r2 ^= r0
+        58: u8, 63: u8,                         // r2 ^= 0x80000000
+        178: u8, 25: u8,                        // r2 &= r3
+        40: u8, 25: u8,                         // r0 ^= r2
+        128: u8, 0: u8,                         // rts
+    ] = g.code;
+
+    // Match the whole third byte of the wide shift. For example,
+    // D0 E1 06 0C still matches the pattern but scales by 1/64.
+    require scale == 7;
+
+    // The multiply leaves the low word in r0. The following XOR
+    // reads its sign mask from r2. Changing 8A BF to 8B BF would
+    // direct the sign mask to r3 instead.
+    require low == 0;
+    require sign == 2;
+    require amount == 31;
+}
+
+entry gain {
+    g.code = bytes:0;
+}

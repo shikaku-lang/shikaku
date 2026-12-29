@@ -58,7 +58,7 @@ heading for the next change.
 
 - For [superoptimize](../rust/superoptimize/CHANGELOG.md), update the
   macro version in `tests/superoptimize/Cargo.lock`. Review the
-  [proofs](../tests/superoptimize/), [target measurements](../tests/superoptimize/probes/),
+  [proofs](../lean/superoptimize/), [target measurements](../tests/superoptimize/probes/),
   and [BINSEC checks](../tests/superoptimize/binsec/). Check that the
   archive contains both licenses and the generated `src/checker.rs`
   and `src/policy.rs` modules.

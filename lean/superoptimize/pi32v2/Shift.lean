@@ -1,5 +1,5 @@
 import Abs
-import Fold
+import pi32v2.Fold
 import Shikaku.ByteFrontend
 import Shikaku.Wire
 
@@ -16,7 +16,7 @@ prove what accepting means. The search needs no sample inputs.
 namespace Superoptimize
 open Pi32v2
 
-/-- The typed tree for [asr.shk](../../examples/asr.shk). Check.lean compares both compilations
+/-- The typed tree for [asr.shk](../../../superoptimize/pi32v2/asr.shk). Check.lean compares both compilations
 byte for byte. The first four tests fix the data flow. The last accepts
 the exact sum or a full word of sign fill when the sum reaches 32. -/
 def rule : Shikaku.Expr .flag :=
@@ -216,7 +216,7 @@ def captured (a b c : Asr) : Pattern.Captures where
      (250, b.imm.val.toUInt64), (251, b.dst.val.toUInt64), (252, b.src.val.toUInt64),
      (253, a.imm.val.toUInt64), (254, a.dst.val.toUInt64), (255, a.src.val.toUInt64)]
 
-/-- The bindings in [pi32v2-asr.shk](../../examples/pi32v2-asr.shk)
+/-- The bindings in [asr-bytes.shk](../../../superoptimize/pi32v2/asr-bytes.shk)
 are allocated downwards from 255. Counts 253, 250, and 247 are raw
 five-bit fields. Zero means a full-width shift. -/
 def body : Expr .flag :=

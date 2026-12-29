@@ -143,34 +143,63 @@ jobs:
           nanoda_bin tools/nanoda.json
       - name: Reproduce the Shikaku cost and disclosure policy
         run: |
-          lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/superoptimize.shk .lake/policy.rs
+          lake env lean -DwarningAsError=true --run Main.lean bindings ../superoptimize/policy.shk .lake/policy.rs
           cmp .lake/policy.rs ../rust/superoptimize/src/policy.rs
-      - name: Replay saturation and shift proofs and reproduce the shift checkers
-        working-directory: tests/superoptimize
+      - name: Check the optimizer policies, machine code, and proofs
+        working-directory: lean/superoptimize
         run: |
           lake build
           lake env lean -DwarningAsError=true --run Check.lean
+          lake env lean -DwarningAsError=true --run Images.lean
           # CheckPatterns.lean emitted the ASR program for both Rust test suites.
-          cargo +stable test --locked --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Saturation Superoptimize
-          LEAN_ABORT_ON_PANIC=1 lake env leanexport Superoptimize -- \
+          cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Policy Probe Saturation \
+            aarch64.Negate pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
+            Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
+            Superoptimize.Policy.optimal > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Probe -- Superoptimize.Probe.sound > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport aarch64.Negate -- \
+            Superoptimize.AArch64.negate_correct > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Arithmetic -- \
+            Superoptimize.Schedule.mix_image Superoptimize.Schedule.gain_image > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Shift -- \
             Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
             Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
             Superoptimize.carry_matters Superoptimize.Raw.accepts_iff \
             Superoptimize.Raw.minimum > .lake/proofs.ndjson
-          nanoda_bin ../../lean/tools/nanoda.json
+          nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Abs -- \
             Superoptimize.Abs.signed_max \
             Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct \
             Superoptimize.Neg.xor_correct Superoptimize.Neg.add_correct > .lake/proofs.ndjson
-          nanoda_bin ../../lean/tools/nanoda.json
+          nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Saturation -- \
             Superoptimize.Saturation.add_xor Superoptimize.Saturation.add_blend \
             Superoptimize.Saturation.narrow_xor Superoptimize.Saturation.narrow_blend \
             Superoptimize.Saturation.gain_fits Superoptimize.Saturation.gain_xor \
             Superoptimize.Saturation.gain_blend Superoptimize.Saturation.split_exact \
             Superoptimize.Saturation.split_xor Superoptimize.Saturation.split_blend > .lake/proofs.ndjson
-          nanoda_bin ../../lean/tools/nanoda.json
+          nanoda_bin ../tools/nanoda.json
+      - name: Check the AArch64 negation probe against the proved bytes
+        working-directory: lean/superoptimize
+        env:
+          RUSTUP_TOOLCHAIN: 1.101.0
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-unknown-none
+          cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
+            --lib --target aarch64-unknown-none -- \
+            -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
+            --emit=obj="$PWD/.lake/probes.o"
+          bin="$(rustc --print target-libdir)/../bin"
+          symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
+          "$bin/rust-lld" -flavor gnu --gc-sections -e "$symbol" .lake/probes.o -o .lake/negate.elf
+          "$bin/rust-objcopy" --dump-section .text=.lake/negate.bin .lake/negate.elf /dev/null
+          lake env lean -DwarningAsError=true --run Images.lean aarch64/negate .lake/negate.bin
       - name: Check byte contracts, admission, and interface identity
         run: |
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk

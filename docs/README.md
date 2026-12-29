@@ -86,7 +86,7 @@ Pick one question and follow it across that boundary.
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L40) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`Emits`, `build`, and `emit`](../lean/Shikaku/Compiler.lean#L97) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Does the compiler still generate the same instructions? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Comparison with the previous emitter](../lean/Shikaku/ScalarReference.lean) |
-| Which equivalent expression costs less? | [Cost and disclosure](../examples/superoptimize.shk) and [search proof](../tests/superoptimize/) | [Rust attribute](../rust/superoptimize/) and [measurements](../tests/superoptimize/probes/) |
+| Which equivalent expression costs less? | [Shikaku policies and instruction patterns](../superoptimize/) and [Lean proofs](../lean/superoptimize/) | [Rust attribute](../rust/superoptimize/) and [measurements](../tests/superoptimize/probes/) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
 | Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |
 | Why can scalar validation run without inputs? | [`validation_iff`](../lean/Shikaku/Validation.lean#L210) | [`Program::validate`](../rust/src/lib.rs) and [VM tests](../rust/tests/vm.rs) |

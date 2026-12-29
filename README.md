@@ -85,12 +85,12 @@ that let Lean [derive a reusable procedure](docs/WITNESSES.md#from-one-witness-t
 before the first request arrives.
 
 Can we shorten a program while preserving everything a caller can
-observe? [`superoptimize`](rust/superoptimize/) searches for cheaper
-integer expressions at compile time. [Shikaku](examples/superoptimize.shk)
-checks the cost and which inputs the candidate can expose. Compare
-[the emitted instructions](tests/superoptimize/probes/) on seven targets,
-then [try a rewrite](tests/superoptimize/) that preserves the result
-but changes what a later branch can observe.
+observe? Our experimental [`superoptimize`](rust/superoptimize/) macro
+searches for cheaper integer expressions at compile time. [Shikaku](superoptimize/)
+checks cost and disclosure limits. See [what we have proved](rust/superoptimize/#what-have-we-proved)
+and compare [the emitted instructions](tests/superoptimize/probes/) on
+seven targets. Then [try a rewrite](lean/superoptimize/#what-must-the-replacement-preserve)
+that preserves the result but changes what a later branch can observe.
 
 [Shikaku's design philosophy](docs/PHILOSOPHY.md) starts with a quota
 and asks what changes when we leave the request, the limit, or the

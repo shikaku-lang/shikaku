@@ -1,8 +1,58 @@
 # superoptimize
 
-Search for a cheaper way to compute the same integer result at compile
-time. The attribute runs on the build host and emits ordinary Rust for
-the caller. It works with `no_std` and requires no local Lean installation.
+![DANGER: EXPERIMENTAL](https://raw.githubusercontent.com/shikaku-lang/shikaku/main/art/danger-experimental.svg)
+
+> Beware of bugs in the above code; I have only proved it correct,
+> not tried it.
+>
+> [Donald E. Knuth, 1977](https://www-cs-faculty.stanford.edu/~knuth/faq.html)
+
+**`superoptimize` is experimental and still in early development.
+Do not use it in production, especially for cryptography.**
+
+We're working toward a proof that the optimizer is sound. In the
+meantime, we want to see how it performs in a few toy applications.
+
+The `superoptimize` attribute searches for a cheaper way to compute
+the same integer result at compile time. It runs on the build host
+and emits ordinary Rust for the caller. It works with `no_std` and
+requires no local Lean installation.
+
+## What have we proved?
+
+Suppose a mixer adds one to `i32::MAX`. A wrapping add returns
+`i32::MIN`. A saturating add must return `i32::MAX`. If the wrapping
+add costs less, a search based on price alone will choose it.
+
+We use [Lean](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
+to answer three separate questions.
+
+- **Is the rewrite valid?** We prove arithmetic identities for every
+  input. What counts as the same result depends on the caller. For
+  example, two shifts can agree on every result bit and disagree on
+  the processor's carry flag.
+- **Does the search choose a minimum?** We prove that the Shikaku VM
+  model running [`fits`](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk)
+  accepts exactly the candidates that meet the cost and disclosure
+  limits. CI checks that compiling the source produces the bytecode
+  in the proof. The [search model](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Policy.lean)
+  picks a permitted candidate of minimum cost from the supplied list, or
+  reports that none qualifies. The host supplies the list, costs,
+  and trace classifications.
+- **What did the compiler emit?** We use Shikaku
+  [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
+  to check three isolated functions. For the exact bytes of AArch64
+  negation and pi32v2 gain and mixing, we prove the return value for
+  every input under small, instruction-specific models.
+
+We still need to connect the Rust macro's parsing, search, and code
+generation to these proofs. We also rely on the Rust VM, the compiler,
+and the accuracy of the instruction models. Inlining alone can change
+the bytes in your application.
+
+**A correct result can still leak a secret.** `constant_time` filters
+candidates using a model of control flow and memory addresses. The
+value proofs say nothing about execution time on your hardware.
 
 ## How much does one exceptional input cost?
 
@@ -36,7 +86,7 @@ assert_eq!(corrected(i32::MIN), i32::MAX);
 XOR with zero preserves the magnitude. XOR with all ones complements
 `0x8000_0000` to `0x7fff_ffff`. Another candidate adds the same mask
 with wrapping arithmetic. Adding -1 to the minimum wraps to the maximum.
-The [proof](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/Abs.lean)
+The [proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Abs.lean)
 checks both identities for all 32-bit inputs.
 
 The search considers XOR, wrapping addition, and the original expression
@@ -135,7 +185,7 @@ differ, bit 31 tells us which limit to return. For example, both
 `i32::MAX + 1` in a wider accumulator and `i32::MIN` have low word
 `0x8000_0000`. Their extra bits are zero and one, respectively. Only
 the first value needs clipping. The
-[proofs](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/Saturation.lean)
+[proofs](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Saturation.lean)
 check the arithmetic for every input pair.
 
 ## What can I annotate?
@@ -282,7 +332,7 @@ assert_eq!(sign_mask(0x4000_0000), 0);
 assert_eq!(sign_mask(-1), -1);
 ```
 
-The [Lean model and proofs](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize)
+The [Lean model and proofs](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
 compare all registers and four flags across the two instruction sequences.
 For `0x4000_0000`, bit 30 is set and bit 31 is clear. A shift by 31
 returns zero and puts bit 30 in carry. Shifting once more still returns
@@ -295,12 +345,12 @@ largest legal shift count for an `i32`.
 ## Where does Shikaku run?
 
 The build host enumerates candidates. For each profile the Shikaku VM
-checks a [cost and disclosure predicate](https://github.com/shikaku-lang/shikaku/blob/main/examples/superoptimize.shk)
+checks a [cost and disclosure predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk)
 on each proposal. The host supplies costs and observations. The predicate
 never receives the application input. The scan tightens its cost bound
 after each success. No search or interpreter ships in the target code.
 
-For shifts, a second [predicate](https://github.com/shikaku-lang/shikaku/blob/main/examples/asr.shk)
+For shifts, a second [predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/pi32v2/asr.shk)
 checks which of the 32 count fields preserves the machine state. The
 macro runs its generated Rust evaluator. The repository tests compare
 that evaluator with the development VM on both decoded instructions

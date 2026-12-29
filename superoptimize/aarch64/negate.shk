@@ -1,0 +1,38 @@
+// Does the entire negate_ct probe match the A64 sequence in Negate.lean?
+// Each four-byte word arrives little-endian. Within a byte, bits reads
+// from the most significant bit. See Arm DDI 0602, SUB, AND, and EOR
+// (shifted register), and RET.
+struct Probe {
+    code: [u8; 16],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // NEG W8, W0 is SUB W8, WZR, W0. Rn = 31 spans two bytes.
+        7: uint<3>, opposite: uint<5>, 3: u8, 0: u8, 75: u8,
+
+        // AND W9, W0, W8 keeps the shared sign bit at i32::MIN.
+        0: uint<3>, both: uint<5>, 0: u8,
+        0: uint<3>, and_rhs: uint<5>, 10: u8,
+
+        // EOR W0, W8, W9, ASR #31. The low three bits of Rn are
+        // zero. Its high two bits follow imm6 in the second byte.
+        0: u8, amount: uint<6>, 1: uint<2>,
+        4: uint<3>, xor_rhs: uint<5>, 74: u8,
+
+        // RET X30. No trailing instructions are allowed.
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    // Both uses of W8 must read the opposite. The shifted operand
+    // must be W9, and only a shift by 31 broadcasts just its sign.
+    require opposite == 8;
+    require and_rhs == opposite;
+    require both == 9;
+    require xor_rhs == both;
+    require amount == 31;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

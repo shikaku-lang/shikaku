@@ -1,7 +1,7 @@
 # Can the compiled code reveal which input needs saturation?
 
 Both saturating absolute value and saturating negation need a correction
-at `i32::MIN`. A compiler could return the [proved value](../Abs.lean)
+at `i32::MIN`. A compiler could return the [proved value](../../../lean/superoptimize/Abs.lean)
 for every input and still branch on that one case. Use BINSEC's
 `checkct` plugin to check the control flow and data addresses of the
 [compiled functions](../probes/magnitude.rs). Addition and gain also

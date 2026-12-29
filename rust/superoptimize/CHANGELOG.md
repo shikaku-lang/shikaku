@@ -4,6 +4,9 @@
 
 ### Added
 
+- Prove the cost and disclosure policy and the minimum over a supplied
+  candidate list in Lean. Check the return values of the recorded
+  AArch64 negation and pi32v2 gain and mixing instructions.
 - Optimize `i32::saturating_add` and a widened `i32` times `u8` gain
   followed by a seven-bit shift and saturation to `i32`. Both operations
   accept `constant_time` with either or both inputs marked `#[public]`.
@@ -12,6 +15,8 @@
 
 ### Changed
 
+- Warn against production use, especially for cryptography, and
+  explain which parts of the optimizer the Lean proofs cover.
 - Select the winning expression per target when costs differ. In
   particular, Thumbv7E-M can keep its native saturating subtraction.
 

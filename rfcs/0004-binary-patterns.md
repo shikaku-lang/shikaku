@@ -827,7 +827,7 @@ five-bit count n encodes values 1 through 31 directly and 32 as zero.
 The three fixed bits 101 have decimal value 5.
 
 Give the checker two original ASRs in `before` and one proposed ASR
-in `after`. Here is the [runnable policy](../examples/pi32v2-asr.shk).
+in `after`. Here is the [runnable policy](../superoptimize/pi32v2/asr-bytes.shk).
 
 ```rust
 struct Rewrite {

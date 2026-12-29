@@ -1,0 +1,51 @@
+// Does add_ct still mix two signed counts with a mask on pi32v2?
+// The host supplies all eleven instructions, ending at the return.
+// Check this particular straight-line encoding, including the chosen
+// registers. The shorter predicated implementation has a different
+// length. This check alone gives no timing guarantee.
+struct Mix {
+    code: [u8; 22],
+}
+
+predicate mix(m: Mix) {
+    // Read decimal bytes in memory order. For both scalar arithmetic
+    // shifts, use the register and count fields of asr-bytes.shk.
+    let bits [
+        // Keep the wrapping sum in r2. Its sign differs from both
+        // input signs exactly on overflow. Each XOR compares one pair
+        // of signs, so the AND leaves that condition in bit 31 of r0.
+        18: u8, 28: u8,                         // r2 = r1 + r0
+        40: u8, 25: u8,                         // r0 ^= r2
+        41: u8, 25: u8,                         // r1 ^= r2
+        144: u8, 25: u8,                        // r0 &= r1
+
+        // On overflow the wrapped sign is reversed. Replicate that
+        // sign and flip its top bit to select the saturation limit.
+        // XOR with the sum gives the bits that need to change.
+        1: uint<1>, sum: uint<3>, 1: uint<1>, sign: uint<3>,
+        5: uint<3>, amount: uint<5>,             // r1 = r2 >>> 31
+        41: u8, 25: u8,                         // r1 ^= r2
+        57: u8, 63: u8,                         // r1 ^= 0x80000000
+
+        // Expand the overflow bit to a mask and apply the correction.
+        1: uint<1>, overflow: uint<3>, 1: uint<1>, mask: uint<3>,
+        5: uint<3>, spread: uint<5>,             // r0 = r0 >>> 31
+        144: u8, 25: u8,                        // r0 &= r1
+        40: u8, 25: u8,                         // r0 ^= r2
+        128: u8, 0: u8,                         // rts
+    ] = m.code;
+
+    // The first shift must read r2 and write r1. The second must
+    // overwrite r0 in place. Changing 88 BF to 88 BE still decodes
+    // as ASR but copies bit 30 into the mask as well as the sign.
+    require sum == 2;
+    require sign == 1;
+    require amount == 31;
+    require overflow == 0;
+    require mask == overflow;
+    require spread == amount;
+}
+
+entry mix {
+    m.code = bytes:0;
+}
