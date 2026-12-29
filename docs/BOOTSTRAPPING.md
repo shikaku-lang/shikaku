@@ -182,9 +182,12 @@ of the expression for all total fact tables and initial stacks.
 particular file and states the time interval in arithmetic.
 
 `within_iff` proves the comparison rule for decoded instructions.
-The runs above test the compiled checker on concrete files. A proof
-connecting them would also have to cover decoding, [pattern lowering,
-and execution](AUDIT.md#check-binary-patterns).
+The runs above test the compiled checker on concrete files. The
+[byte compiler proof](AUDIT.md#check-binary-patterns) now connects
+a checked entry to the Lean VM, including failed matches. To close
+the loop for this checker, we still need to show that its entry
+decodes the intended instructions and checks exactly the relation
+in `within_iff`.
 
 For a general scalar checker, prove in Lean that for every admitted tree,
 continuation, and candidate list, **the checker accepts exactly when

@@ -265,9 +265,12 @@ The proof separates three questions.
   and encoder, `source_eq` proves agreement on bytes and errors for
   every input string. By `driver_agrees`, every scalar success gives
   the same bytes through the [compiler driver](../lean/Shikaku/ByteFrontend.lean).
-  Both the scalar path and scalar fragments in marker 02 now use
-  `build` through `emit`. The reference emitter stays outside the CLI.
-  Parsing, the rest of byte lowering, and Rust implementation correctness
+  Both byte formats also use `build` through `emit` for scalar fragments.
+  [`lower_correct`](../lean/Shikaku/ByteLower.lean) brings the other
+  instructions back to the same rules. Once we resolve byte operations
+  against an admitted snapshot, the resulting list is exactly what
+  `emit` produces for the specialized tree. The [driver proofs](../lean/Shikaku/ByteCorrect.lean)
+  cover both decisions and errors. Parsing and the Rust interpreter
   remain separate questions.
 
 ### What would an optimizer choose?

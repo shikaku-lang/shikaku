@@ -82,6 +82,19 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.Pattern.compiled_patterns
 #check Shikaku.Pattern.compile_named
 #check Shikaku.Pattern.compile_core
+#check Shikaku.Bytes.decode_encode_of_valid
+#check Shikaku.Bytes.validate_encoded
+#check Shikaku.Bytes.Validated.run_of_evaluate
+#check Shikaku.Bytes.emitPlan_correct
+#check Shikaku.Bytes.lower_correct
+#check Shikaku.Surface.eval_views
+#check Shikaku.Bytes.assemble_correct
+#check Shikaku.Pattern.check_length
+#check Shikaku.Pattern.recognize_keys
+#check Shikaku.Pattern.recognize_lengths
+#check Shikaku.Pattern.assemble_correct
+#check Shikaku.compileProgram_named_bytes
+#check Shikaku.compileProgram_core_bytes
 #check Shikaku.compileProgram_scalar
 #check Shikaku.Op.roundtrip
 #check Shikaku.decoded_size
@@ -192,6 +205,19 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.Pattern.compiled_patterns
 #print axioms Shikaku.Pattern.compile_named
 #print axioms Shikaku.Pattern.compile_core
+#print axioms Shikaku.Bytes.decode_encode_of_valid
+#print axioms Shikaku.Bytes.validate_encoded
+#print axioms Shikaku.Bytes.Validated.run_of_evaluate
+#print axioms Shikaku.Bytes.emitPlan_correct
+#print axioms Shikaku.Bytes.lower_correct
+#print axioms Shikaku.Surface.eval_views
+#print axioms Shikaku.Bytes.assemble_correct
+#print axioms Shikaku.Pattern.check_length
+#print axioms Shikaku.Pattern.recognize_keys
+#print axioms Shikaku.Pattern.recognize_lengths
+#print axioms Shikaku.Pattern.assemble_correct
+#print axioms Shikaku.compileProgram_named_bytes
+#print axioms Shikaku.compileProgram_core_bytes
 #print axioms Shikaku.compileProgram_scalar
 #print axioms Shikaku.Op.roundtrip
 #print axioms Shikaku.decoded_size

@@ -93,6 +93,7 @@ Pick one question and follow it across that boundary.
 | How many scalar inputs suffice? | [`requiredInputs`](../lean/Shikaku/Codegen.lean) | [`preparation_iff`](../lean/Shikaku/Preparation.lean) and [`Program::evaluate`](../rust/src/lib.rs) |
 | Where is a scalar opcode implemented? | [`step` in Lean](../lean/Shikaku/Compiler.lean#L55) | [`step` in Rust](../rust/src/lib.rs) |
 | How does a byte comparison reach the VM? | [Byte compiler](../lean/Shikaku/ByteCompile.lean) and [encoding](../lean/Shikaku/ByteWire.lean) | [Rust VM](../rust/src/bytes.rs) and [boundary tests](../rust/tests/byte_inputs.rs) |
+| Does a byte program decide what its checked entry says? | [Instruction equality](../lean/Shikaku/ByteLower.lean) and [captured views](../lean/Shikaku/PatternKeys.lean) | [Named and core compiler proofs](../lean/Shikaku/ByteCorrect.lean) |
 | When can the VM compare two views? | [Admission proof](../lean/Shikaku/ByteVM.lean) | [Comparison budget](ARITHMETIC.md#byte-lengths) and [checked sum](../lean/Shikaku/ByteCost.lean) |
 | Can a new policy use the installed bindings? | [Interface descriptor](INTERFACE.md) | [Encoder](../lean/Shikaku/Interface.lean) and [test vector](../lean/CheckInterface.lean) |
 | Can an instruction panic? | [Argument and scope](AUDIT.md#check-one-rust-instruction) | [Kani harnesses](../rust/src/proofs.rs) |

@@ -332,9 +332,12 @@ with the previous emitter, down to the order of the operands.
 
 For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
 predicts the peak stack depth and when an invocation yields a decision.
-For [binary patterns](docs/AUDIT.md#check-binary-patterns), Lean also
-checks that compilation preserves the checked splits and their bindings.
-Proving the byte compiler preserves the source decision remains open.
+For both byte formats, [the compiler proof](lean/Shikaku/ByteCorrect.lean)
+starts with a successfully compiled, checked entry. On every call the
+Lean VM checks its budgets and scalar inputs first. The remaining
+result agrees with the entry, including missing byte inputs, invalid
+lengths, and failed [binary patterns](docs/AUDIT.md#check-binary-patterns).
+
 The [ShellGuard proof](lean/Shikaku/Status.lean)
 also compares reader-visible reply bytes across different private histories.
 

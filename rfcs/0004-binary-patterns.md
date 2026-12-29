@@ -607,8 +607,10 @@ assembly, and account for admission, recognition, and the decision.
 [Frontend tests](../lean/CheckNamedPatterns.lean) cover generic
 substitutions, inactive arms, and unused bindings. Compare the [compiled
 examples](../lean/CheckPatterns.lean) with the [Rust cases](../rust/tests/binary_patterns.rs).
-General proofs of elaboration, lowering the Boolean body, and Rust
-equivalence remain open.
+The [byte compiler proof](../lean/Shikaku/ByteCorrect.lean) connects
+the checked Boolean body to the Lean VM, including the guards and
+captured views. General proofs of elaboration and Rust equivalence
+remain open.
 
 ## Drawbacks
 

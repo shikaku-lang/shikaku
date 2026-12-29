@@ -61,7 +61,7 @@ private theorem testAt_iff (s : Selector) (n : Nat) (f : Facts) (fits : n < s.ca
 
 /-- Pair each body in a suffix with its test. Start at `base` so that
 removing a head never renumbers the bodies that follow it. -/
-private def numberArms (s : Selector) (base : Nat) : List (Expr .flag) → List Guarded
+def numberArms (s : Selector) (base : Nat) : List (Expr .flag) → List Guarded
   | [] => []
   | body :: rest => (testAt s base, body) :: numberArms s (base + 1) rest
 
