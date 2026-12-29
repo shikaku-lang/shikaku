@@ -1,0 +1,40 @@
+// Does RV32I negate the sample in a0 while saturating i32::MIN?
+// Each instruction takes four bytes in little-endian memory order.
+// The host supplies the entire body of negate_ct, including its return.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // NEG a1, a0 expands to SUB x11, x0, x10. The low bit of
+        // the destination sits above the seven-bit opcode. The next
+        // byte supplies its upper four bits, so x11 is 2 * 5 + 1.
+        179: u8, 5: u8, sample: uint<4>, 0: uint<4>, 64: u8,
+
+        // AND x10, x10, x11 keeps the sign bit only at MIN. Bits
+        // 24..20 name the second source. Bit 24 is fixed at zero.
+        51: u8, 117: u8, and_rhs: uint<4>, 5: uint<4>, 0: u8,
+
+        // SRAI x10, x10, 31 spreads that sign bit through the word.
+        // The high bit of the shift distance is bit 24, the low bit
+        // of the fourth byte. The third byte supplies its low nibble.
+        19: u8, 85: u8, shift_lo: uint<4>, 5: uint<4>, 65: u8,
+
+        // XOR x10, x10, x11 applies the correction to the opposite.
+        // RET expands to JALR x0, 0(x1).
+        51: u8, 69: u8, xor_rhs: uint<4>, 5: uint<4>, 0: u8,
+        103: u8, 128: u8, 0: u8, 0: u8,
+    ] = p.code;
+
+    // Both operations must read the same wrapping opposite. Shifting
+    // by 16 + 14 would also propagate bit 30 into the correction.
+    require sample == 10;
+    require and_rhs == 11;
+    require xor_rhs == and_rhs;
+    require shift_lo == 15;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

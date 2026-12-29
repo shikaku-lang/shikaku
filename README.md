@@ -89,7 +89,7 @@ observe? Our experimental [`superoptimize`](rust/superoptimize/) macro
 searches for cheaper integer expressions at compile time. [Shikaku](superoptimize/)
 checks cost and disclosure limits. See [what we have proved](rust/superoptimize/#what-have-we-proved)
 and compare [the emitted instructions](tests/superoptimize/probes/) on
-seven targets. Then [try a rewrite](lean/superoptimize/#what-must-the-replacement-preserve)
+eleven targets. Then [try a rewrite](lean/superoptimize/#what-must-the-replacement-preserve)
 that preserves the result but changes what a later branch can observe.
 
 [Shikaku's design philosophy](docs/PHILOSOPHY.md) starts with a quota

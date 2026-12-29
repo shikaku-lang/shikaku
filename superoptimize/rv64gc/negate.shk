@@ -1,0 +1,40 @@
+// Does RV64GC correct a signed 32-bit opposite in a 64-bit register?
+// The host supplies the entire negate_ct body in memory order. The
+// word instructions truncate to 32 bits and sign-extend the result.
+struct Probe {
+    code: [u8; 14],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // NEGW a1, a0 expands to SUBW x11, x0, x10. Its first byte
+        // is 187. Changing it to 179 selects full-register SUB, which
+        // would negate a sign-extended i32::MIN to positive 2^31.
+        187: u8, 5: u8, sample: uint<4>, 0: uint<4>, 64: u8,
+
+        // C.AND a0, a1 keeps the shared sign bit of the low words.
+        // Bits 4..2 select the second register relative to x8.
+        0: uint<1>, 3: uint<2>, and_rhs: uint<3>, 1: uint<2>, 141: u8,
+
+        // SRAIW a0, a0, 31 discards the high half before shifting.
+        // Bit 24 in the fourth byte contributes 16 to the distance.
+        // The mask therefore depends only on bit 31 of the AND.
+        27: u8, 85: u8, shift_lo: uint<4>, 5: uint<4>, 65: u8,
+
+        // Both the mask and the opposite are sign-extended. C.XOR
+        // therefore returns a sign-extended word before C.JR ra.
+        0: uint<1>, 1: uint<2>, xor_rhs: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    // a0 is x10, and both compressed operations need a1 (x8 + 3).
+    // A low shift nibble of 14 would broadcast one extra bit.
+    require sample == 10;
+    require and_rhs == 3;
+    require xor_rhs == and_rhs;
+    require shift_lo == 15;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

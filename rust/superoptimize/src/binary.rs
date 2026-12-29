@@ -86,7 +86,7 @@ pub(super) fn guards(op: Operation, y: &Ident, body: &Block) -> impl ToTokens {
 /// otherwise. See lean/superoptimize/Saturation.lean for both proofs.
 pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> impl ToTokens {
     let setup = match op {
-        Operation::Sum => {
+        Operation::Sum if recipe != Recipe::Wide => {
             // Overflow requires equal input signs and a different sum
             // sign. AND the two changes of sign, then broadcast bit 31.
             quote! {
@@ -95,11 +95,23 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
                 let #x = #x.0;
             }
         }
-        Operation::Scale => {
-            // At most 2^31 * 255 < 2^39 in magnitude before the shift,
-            // so the quotient fits in 33 signed bits. The high word is
-            // its sign extension. Overflow means bit 31 differs from it.
-            let quotient = if recipe == Recipe::Split {
+        Operation::Sum | Operation::Scale => {
+            // Two i32 values sum to a signed 33-bit result. Gain has
+            // magnitude at most 2^31 * 255 < 2^39 before the shift,
+            // so its quotient fits too. In either case the high word
+            // repeats bit 32. Overflow means bit 31 differs from it.
+            let wide = if recipe == Recipe::Wide {
+                // On Cortex-M3 LLVM predicates the wrapped-sum correction.
+                // Widen first to get the exact sum, then use the same
+                // 33-bit clipping rule as gain. Both casts widen and are
+                // available in const functions, unlike i64::from.
+                // Bind core locally so a caller cannot redirect either cast.
+                quote! {{
+                    extern crate core as __superoptimize_core;
+                    (#x as __superoptimize_core::primitive::i64)
+                        + (#y as __superoptimize_core::primitive::i64)
+                }}
+            } else if recipe == Recipe::Split {
                 // Avoid a wide multiply on Thumbv6-M. Write x = 256a + b
                 // with 0 <= b <= 255. Then floor(xy/128) is exactly
                 // 2ay + floor(by/128). Both products fit in i32 because
@@ -115,7 +127,7 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
             // narrowing conversion. The byte order is explicit on both
             // sides and the index bounds follow from the eight-byte word.
             quote! {
-                let #x = (#quotient).to_le_bytes();
+                let #x = (#wide).to_le_bytes();
                 let #y = i32::from_le_bytes([#x[4], #x[5], #x[6], #x[7]]);
                 let #x = i32::from_le_bytes([#x[0], #x[1], #x[2], #x[3]]);
                 let #y = #y ^ (#x >> 31);
@@ -129,7 +141,9 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
     // giving MIN. LLVM can predicate a blend while retaining the explicit
     // XOR correction as straight-line arithmetic on the same target.
     let result = match recipe {
-        Recipe::Xor | Recipe::Split => quote!(#x ^ (#y & (#x ^ (#x >> 31) ^ i32::MIN))),
+        Recipe::Xor | Recipe::Split | Recipe::Wide => {
+            quote!(#x ^ (#y & (#x ^ (#x >> 31) ^ i32::MIN)))
+        }
         Recipe::Blend => quote!((#x & !#y) ^ (#y & ((#x >> 31) ^ i32::MIN))),
         _ => unreachable!("expected a saturation correction"),
     };

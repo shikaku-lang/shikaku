@@ -148,6 +148,34 @@ The host owns trust decisions and effects.
   one Rust step or a fixed program, concrete tests, and host obligations.
   General equivalence of the Rust and Lean VMs remains open.
 
+## Superoptimizer target parity
+
+Every new [superoptimizer](rust/superoptimize/) feature must cover the
+same target families in the same change. Exercise ARM32 in A32 mode,
+AArch64, Thumb-1 (Armv6-M), Thumb-2 (both Armv7-M and Armv7E-M), x86,
+x86-64, RV32 (both RV32I and RV32IMAC), RV64GC, and pi32v2. Keep the
+[measured triples](tests/superoptimize/probes/) explicit. A portable
+fallback or a matching `cfg` alone does not establish coverage.
+
+- Compare the original and candidate code on each target for both
+  `size` and `speed`. Record bytes and static instructions separately.
+  Keeping the original is a valid outcome. Test which recipe wins.
+- Design for `constant_time` from the start. Treat every argument as
+  secret by default. Test each relevant `#[public]` combination, including
+  mixed inputs. Check control flow, predication, and memory addresses.
+  Reject unknown traces and requests without an admissible candidate.
+  Exercise those rejections explicitly. Document gaps and never count
+  a rejected request as a working constant-time implementation.
+- Check emitted instructions with [Shikaku](superoptimize/) `bits`
+  patterns and prove the observed result in [Lean](lean/superoptimize/).
+  Group both by architecture and name files for the operation. Share
+  rules where the semantics agree. Include a passing probe and changes
+  to an opcode and an operand that must fail.
+- Rebuild the probes and replay the proofs in CI. For toolchains outside
+  CI, record the exact build and check the resulting bytes locally.
+  Run [BINSEC](tests/superoptimize/binsec/) where supported. Distinguish
+  arithmetic correctness, modeled trace checks, and hardware timing.
+
 ## Syntax parity
 
 Every policy expressible in the low-level core syntax must also be

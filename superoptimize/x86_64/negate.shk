@@ -1,0 +1,44 @@
+// Does negate_ct take the signed input in EDI and return its
+// saturated opposite in EAX? Check all 12 bytes, including RET.
+// The ModR/M byte has two mode bits, three bits for a source or
+// opcode extension, and three for the destination. Mode 3 selects
+// a register, so no memory operand or displacement follows.
+struct Probe {
+    code: [u8; 12],
+}
+
+predicate negate(p: Probe) {
+    let bits [
+        // Copy the input, then negate the copy. F7 /3 is NEG.
+        137: u8, 3: uint<2>, input: uint<3>, copy: uint<3>,
+        247: u8, 3: uint<2>, 3: uint<3>, opposite: uint<3>,
+
+        // Keep the sign shared by input and opposite. C1 /7 is
+        // SAR with an immediate count, so it consumes a third byte.
+        33: u8, 3: uint<2>, rhs: uint<3>, both: uint<3>,
+        193: u8, 3: uint<2>, 7: uint<3>, mask: uint<3>, amount: u8,
+
+        // XOR the mask into the opposite, then return.
+        49: u8, 3: uint<2>, correction: uint<3>, result: uint<3>,
+        195: u8,
+    ] = p.code;
+
+    // EDI is register 7 and EAX is register 0. All uses of the
+    // wrapping opposite must agree on the same register.
+    require input == 7;
+    require copy == 0;
+    require opposite == copy;
+    require rhs == opposite;
+    require result == opposite;
+
+    // AND overwrites EDI. A shift by 30 would let bit 30 affect
+    // the mask even for a value whose opposite fits.
+    require both == input;
+    require mask == both;
+    require amount == 31;
+    require correction == mask;
+}
+
+entry negate {
+    p.code = bytes:0;
+}

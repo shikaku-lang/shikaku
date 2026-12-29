@@ -151,18 +151,25 @@ jobs:
           lake build
           lake env lean -DwarningAsError=true --run Check.lean
           lake env lean -DwarningAsError=true --run Images.lean
-          # CheckPatterns.lean emitted the ASR program for both Rust test suites.
+          # Replay the ASR program and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
           LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Policy Probe Saturation \
-            aarch64.Negate pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
+            Arm arm.Negate aarch64.Negate thumbv6m.Negate thumbv7m.Negate thumbv7m.Mix thumbv7em.Negate \
+            x86.WordOps x86.Negate x86_64.Negate riscv.Negate pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
             Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
             Superoptimize.Policy.optimal > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Probe -- Superoptimize.Probe.sound > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
-          LEAN_ABORT_ON_PANIC=1 lake env leanexport aarch64.Negate -- \
-            Superoptimize.AArch64.negate_correct > .lake/proofs.ndjson
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Images -- \
+            Superoptimize.Arm.negate_correct Superoptimize.AArch64.negate_correct \
+            Superoptimize.Thumbv6m.negate_correct Superoptimize.Thumbv7m.negate_correct \
+            Superoptimize.Thumbv7m.mix_correct \
+            Superoptimize.Thumbv7em.negate_correct Superoptimize.X86.negate_correct \
+            Superoptimize.X86_64.negate_correct Superoptimize.RiscV.rv32i_correct \
+            Superoptimize.RiscV.rv32imac_correct Superoptimize.RiscV.rv64gc_correct \
+            Superoptimize.Schedule.negate_image > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Arithmetic -- \
             Superoptimize.Schedule.mix_image Superoptimize.Schedule.gain_image > .lake/proofs.ndjson
@@ -180,26 +187,64 @@ jobs:
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Saturation -- \
             Superoptimize.Saturation.add_xor Superoptimize.Saturation.add_blend \
+            Superoptimize.Saturation.wide_add \
             Superoptimize.Saturation.narrow_xor Superoptimize.Saturation.narrow_blend \
             Superoptimize.Saturation.gain_fits Superoptimize.Saturation.gain_xor \
             Superoptimize.Saturation.gain_blend Superoptimize.Saturation.split_exact \
             Superoptimize.Saturation.split_xor Superoptimize.Saturation.split_blend > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
-      - name: Check the AArch64 negation probe against the proved bytes
+      - name: Compare the compiled probes with the proved instructions
         working-directory: lean/superoptimize
         env:
           RUSTUP_TOOLCHAIN: 1.101.0
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-unknown-none
-          cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
-            --lib --target aarch64-unknown-none -- \
-            -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
-            --emit=obj="$PWD/.lake/probes.o"
+          set -o pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bin="$(rustc --print target-libdir)/../bin"
-          symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
-          "$bin/rust-lld" -flavor gnu --gc-sections -e "$symbol" .lake/probes.o -o .lake/negate.elf
-          "$bin/rust-objcopy" --dump-section .text=.lake/negate.bin .lake/negate.elf /dev/null
-          lake env lean -DwarningAsError=true --run Images.lean aarch64/negate .lake/negate.bin
+          lake env lean -DwarningAsError=true --run Images.lean --targets > .lake/negations
+          test "$(sort -u .lake/negations | wc -l)" -eq 11
+          while read -r target probe <&3; do
+            # pi32v2 needs the out-of-tree compiler. Images.lean also checks
+            # its recorded function, which we rebuild locally with that fork.
+            if [[ "$target" == pi32v2-unknown-none ]]; then continue; fi
+            rustup target add "$target"
+            object="$PWD/.lake/$target.o"
+            cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
+              --lib --target "$target" -- \
+              -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
+              --emit=obj="$object"
+            # LLVM may alias identical functions. Retain just the requested
+            # entry point, even when its section bears another symbol's name.
+            entries=(negate_ct negate_public negate_size)
+            if [[ "$target" == thumbv7m-none-eabi ]]; then
+              entries+=(add_ct add_mixed add_left_public)
+            fi
+            for entry in "${entries[@]}"; do
+              symbol=$(nm -jg --defined-only "$object" | grep "[0-9]$entry")
+              "$bin/rust-lld" -flavor gnu --gc-sections -e "$symbol" "$object" -o .lake/probe.elf
+              "$bin/rust-objcopy" --dump-section ".text=.lake/$entry.bin" .lake/probe.elf /dev/null
+            done
+            cmp .lake/negate_ct.bin .lake/negate_public.bin
+            cmp .lake/negate_ct.bin .lake/negate_size.bin
+            lake env lean -DwarningAsError=true --run Images.lean "$probe" .lake/negate_ct.bin
+            if [[ "$target" == thumbv7m-none-eabi ]]; then
+              cmp .lake/add_ct.bin .lake/add_mixed.bin
+              cmp .lake/add_ct.bin .lake/add_left_public.bin
+              lake env lean -DwarningAsError=true --run Images.lean thumbv7m/mix .lake/add_ct.bin
+            fi
+            # Require the policy diagnostic. A failed build for another reason
+            # cannot establish rejection of a secret magnitude or RV32I gain.
+            case "$target" in
+              armv7a-*|thumbv7m-*|thumbv7em-*|riscv32i-*)
+                if cargo rustc --color never --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
+                  --lib --target "$target" -- --cfg probe_rejection 2> .lake/rejection.log; then
+                  echo "Unexpected constant_time acceptance on $target"
+                  exit 1
+                fi
+                grep -F 'error: no constant_time recipe for this target and input policy' .lake/rejection.log
+                ;;
+            esac
+          done 3< .lake/negations
       - name: Check byte contracts, admission, and interface identity
         run: |
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
@@ -357,10 +402,12 @@ jobs:
           cargo +stable fmt --all --check
           cargo +stable clippy --locked --all-targets -- -D warnings
           cargo +stable test --locked
-      - name: Cross-compile the same caller on standard embedded targets
+      - name: Cross-compile the same caller with stable Rust
         working-directory: tests/superoptimize
         run: |
-          for target in aarch64-unknown-none thumbv6m-none-eabi thumbv7em-none-eabihf riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf; do
+          for target in armv7a-none-eabi aarch64-unknown-none thumbv6m-none-eabi \
+              thumbv7m-none-eabi thumbv7em-none-eabihf i686-unknown-linux-gnu \
+              riscv32i-unknown-none-elf riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf; do
             rustup target add --toolchain stable "$target"
             cargo +stable build --locked --release --target "$target"
           done

@@ -18,4 +18,7 @@ name = "vm"
 path = "vm.rs"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_arch, values("pi32v2"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(target_arch, values("pi32v2"))',
+    'cfg(probe_rejection)',
+] }

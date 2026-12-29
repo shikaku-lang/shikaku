@@ -1,0 +1,61 @@
+// Does the Thumb-2 add_ct probe still form a signed double-word sum
+// and clip it with a mask? Arm DDI 0403 names the two halfwords of
+// each 32-bit instruction in fetch order. Each halfword is little-endian.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate mix(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and MOV r7, sp.
+        128: u8, 181: u8, 111: u8, 70: u8,
+
+        // ASRS r2, r1, #31 sign-extends y. ADDS r1, r1, r0 leaves
+        // the carry from the low word for ADC.W r0, r2, r0, ASR #31.
+        3: uint<2>, y: uint<3>, sign_y: uint<3>, 23: u8,
+        0: uint<2>, add_y: uint<3>, low: uint<3>, 24: u8,
+        8: uint<5>, adc_y: uint<3>, 235: u8,
+        28: uint<5>, x: uint<3>, 14: uint<5>, high: uint<3>,
+
+        // EOR.W builds the distance to the clipping endpoint and
+        // the overflow mask. Both shift the low word by 31.
+        16: uint<5>, value: uint<3>, 234: u8,
+        28: uint<5>, sign_low: uint<3>, 14: uint<5>, delta: uint<3>,
+        16: uint<5>, upper: uint<3>, 234: u8,
+        28: uint<5>, expected: uint<3>, 14: uint<5>, mask: uint<3>,
+
+        // EOR (immediate) flips bit 31 of the distance. Apply the
+        // mask with AND, then XOR the correction into the low word.
+        16: uint<5>, diff: uint<3>, 240: u8,
+        0: u8, 8: uint<5>, adjust: uint<3>,
+        0: uint<2>, bits_to_flip: uint<3>, masked: uint<3>, 64: u8,
+        1: uint<2>, original: uint<3>, result: uint<3>, 64: u8,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require y == 1;
+    require sign_y == 2;
+    require add_y == y;
+    require low == y;
+    require adc_y == sign_y;
+    require high == x;
+
+    require value == low;
+    require sign_low == low;
+    require delta == sign_y;
+    require upper == high;
+    require expected == low;
+    require mask == high;
+
+    require diff == delta;
+    require adjust == delta;
+    require bits_to_flip == adjust;
+    require masked == mask;
+    require original == low;
+    require result == masked;
+}
+
+entry mix {
+    p.code = bytes:0;
+}

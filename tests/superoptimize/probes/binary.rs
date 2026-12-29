@@ -30,6 +30,12 @@ fn narrow(q: i64) -> i32 {
     z ^ (m & (z ^ (z >> 31) ^ i32::MIN))
 }
 
+/// Armv7-M predicates both corrections based on a wrapping sum.
+/// Widen before adding to retain bit 32 for a branch-free mask.
+pub fn sum_wide(x: i32, y: i32) -> i32 {
+    narrow(i64::from(x) + i64::from(y))
+}
+
 /// The product needs 40 signed bits. Discard seven before clipping.
 pub fn scale_xor(x: i32, level: u8) -> i32 {
     narrow((i64::from(x) * i64::from(level)) >> 7)
@@ -50,6 +56,7 @@ fn compare_candidates_with_the_source() {
             let expected = super::add_baseline(x, y);
             assert_eq!(sum_xor(x, y), expected);
             assert_eq!(sum_blend(x, y), expected);
+            assert_eq!(sum_wide(x, y), expected);
         }
         // The two signs and all 256 remainders exercise the split even
         // on hosts whose compiler can multiply full words directly.
