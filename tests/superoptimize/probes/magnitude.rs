@@ -1,4 +1,4 @@
-//! How cheaply can we compute a saturating magnitude or negation?
+//! How cheaply can we saturate a signed result?
 //!
 //! Both `baseline(-7)` and `optimized(-7)` must return 7. At `i32::MIN`
 //! even a wrapping absolute value is negative. Compare the machine code
@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 use superoptimize::superoptimize;
+
+pub mod binary;
 
 /// The ordinary Rust implementation defines the required result at MIN.
 #[superoptimize(none)]
@@ -18,6 +20,30 @@ pub fn baseline(x: i32) -> i32 {
 #[superoptimize(size)]
 pub fn optimized(x: i32) -> i32 {
     x.saturating_abs()
+}
+
+/// Keep the original sum next to the size winner.
+#[superoptimize(none)]
+pub fn add_baseline(x: i32, y: i32) -> i32 {
+    x.saturating_add(y)
+}
+
+#[superoptimize(size)]
+pub fn add_size(x: i32, y: i32) -> i32 {
+    x.saturating_add(y)
+}
+
+/// The intermediate retains all 40 signed bits until rescaling.
+#[superoptimize(none)]
+pub fn gain_baseline(count: i32, level: u8) -> i32 {
+    let shifted = (i64::from(count) * i64::from(level)) >> 7;
+    i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
+}
+
+#[superoptimize(size)]
+pub fn gain_size(count: i32, level: u8) -> i32 {
+    let shifted = (i64::from(count) * i64::from(level)) >> 7;
+    i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
 }
 
 /// Exercise constant-time requests on the targets with modeled traces.
@@ -64,6 +90,31 @@ pub fn optimized(x: i32) -> i32 {
 pub mod traces {
     use super::*;
 
+    /// Each of these probes has two independent secret inputs.
+    #[superoptimize(speed, constant_time)]
+    pub fn add_ct(x: i32, y: i32) -> i32 {
+        x.saturating_add(y)
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn gain_ct(count: i32, level: u8) -> i32 {
+        let shifted = (i64::from(count) * i64::from(level)) >> 7;
+        i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+            .expect("clamped to i32")
+    }
+
+    /// A conditional sum can disclose both signs. Making only one
+    /// operand public must still rule that implementation out.
+    #[superoptimize(size, constant_time)]
+    pub fn add_mixed(x: i32, #[public] y: i32) -> i32 {
+        x.saturating_add(y)
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn add_public(#[public] x: i32, #[public] y: i32) -> i32 {
+        x.saturating_add(y)
+    }
+
     /// Request a fixed trace for every supported target, including Thumbv7E-M.
     #[superoptimize(speed, constant_time)]
     pub fn negate_ct(x: i32) -> i32 {
@@ -71,7 +122,7 @@ pub mod traces {
     }
 
     /// Thumbv7E-M uses predication for magnitude, so only public inputs
-    /// are allowed. The pi32v2 model covers negation alone.
+    /// are allowed. The pi32v2 magnitude trace is unknown.
     #[cfg(not(any(
         target_arch = "pi32v2",
         all(target_arch = "arm", target_abi = "eabihf")
@@ -92,6 +143,15 @@ pub mod traces {
     fn trace_boundary_inputs() {
         for x in INPUTS {
             assert_eq!(negate_ct(x), negate_baseline(x));
+            for y in INPUTS {
+                let sum = add_baseline(x, y);
+                assert_eq!(add_ct(x, y), sum);
+                assert_eq!(add_mixed(x, y), sum);
+                assert_eq!(add_public(x, y), sum);
+            }
+            for level in 0..=u8::MAX {
+                assert_eq!(gain_ct(x, level), gain_baseline(x, level));
+            }
             #[cfg(not(any(
                 target_arch = "pi32v2",
                 all(target_arch = "arm", target_abi = "eabihf")
@@ -175,6 +235,12 @@ fn boundary_inputs() {
         assert_eq!(negate_size(x), inverse);
         assert_eq!(negate_xor(x), inverse);
         assert_eq!(negate_add(x), inverse);
+        for y in INPUTS {
+            assert_eq!(add_size(x, y), add_baseline(x, y));
+        }
+        for level in 0..=u8::MAX {
+            assert_eq!(gain_size(x, level), gain_baseline(x, level));
+        }
         assert_eq!(rescale(x), shift_pair(x));
         assert_eq!(sign_mask(x), x >> 31);
     }

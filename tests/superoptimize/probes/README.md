@@ -70,6 +70,65 @@ saving one instruction over either correction. AArch64 folds the sign
 shift into `eor`, tying the original. The search visits XOR first and
 keeps it on a tie.
 
+## How does a second input change the choice?
+
+The two inputs can push a sum past either limit. Compare
+`add_baseline` with `sum_xor` and `sum_blend` in [binary.rs](binary.rs).
+Both corrections compute the wrapping sum and test whether its sign
+differs from **both** inputs. XOR changes only the bits that differ
+from the desired saturated result. The blend selects whole words with
+complementary masks. [Saturation.lean](../Saturation.lean) proves both.
+
+As above, the costs are bytes / static instructions. The last two
+columns give the winners for `add_size` and `add_ct`, respectively.
+The latter minimizes instructions with two secret arguments. A tie
+for either binary operation keeps the original expression.
+
+| Target | Original | XOR | Blend | Size | Speed, constant time |
+| --- | ---: | ---: | ---: | --- | --- |
+| x86-64 | 17 / 6 | 29 / 12 | 23 / 9 | Original | Original |
+| AArch64 | 20 / 5 | 36 / 9 | 32 / 8 | Original | Original |
+| Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 19 | Original | XOR |
+| Thumbv7E-M | 10 / 4 | 26 / 11 | 26 / 11 | Original | Original |
+| RV32IMAC | 24 / 9 | 30 / 12 | 24 / 10 | Original | XOR |
+| RV64GC | 22 / 8 | 32 / 12 | 26 / 10 | Original | XOR |
+| pi32v2 | 34 / 15 | 22 / 11 | 20 / 9 | Blend | XOR |
+
+Thumbv7E-M already uses an unconditional `qadd`. On pi32v2 the blend
+uses conditional execution. Since the condition depends on both
+operands, `add_mixed` needs the XOR correction even with a public
+second input. Only `add_public` permits the blend under `constant_time`.
+
+## Can a wide product avoid two wide comparisons?
+
+The `gain_baseline` probe widens a signed count and a gain byte before
+multiplying. Shifting right by seven leaves at most 33 signed bits.
+In `scale_xor`, compare the upper word with the sign extension of the
+lower word. Their XOR is zero for a value that fits and all ones for
+either overflow. This gives the same correction mask as for a sum.
+
+Compare `gain_size` with `gain_ct`. Both minimize bytes. The latter
+also requires a fixed trace for two secret inputs.
+
+| Target | Original | XOR | Size | Size, constant time |
+| --- | ---: | ---: | --- | --- |
+| x86-64 | 50 / 11 | 41 / 14 | XOR | XOR |
+| AArch64 | 40 / 10 | 44 / 11 | Original | Original |
+| Thumbv6-M | 76 / 34 | 42 / 20 | XOR | Split (52 / 26) |
+| Thumbv7E-M | 52 / 18 | 40 / 14 | XOR | XOR |
+| RV32IMAC | 74 / 27 | 38 / 14 | XOR | XOR |
+| RV64GC | 36 / 12 | 30 / 11 | XOR | XOR |
+| pi32v2 | 82 / 27 | 26 / 10 | XOR | XOR |
+
+On x86-64 the original wins for `speed`, saving three instructions
+at the cost of nine bytes. On Thumbv6-M both wide implementations call
+`__aeabi_lmul`. The counts include the call once and exclude the
+body of the helper. Its trace is unknown. Only this profile considers
+`scale_split`, which computes two smaller products in registers.
+Writing the count as `256a + b` with `0 <= b < 256` gives
+`floor((256a + b)y / 128) = 2ay + floor(by / 128)`. This holds even
+for negative counts because the first term is an integer.
+
 ## What does the secret input change?
 
 On x86-64 and AArch64, `magnitude_ct` treats the input as secret and
@@ -78,8 +137,8 @@ baseline branches on the sign of the input. Declaring the input public
 admits that branch, but the XOR candidate still wins on instruction
 count. LLVM emits the same code for both functions on each target,
 using a conditional move on x86-64 and a conditional negation on AArch64.
-[The BINSEC checks](../binsec/) test the compiled `magnitude_ct` and
-`negate_ct` for secret-dependent control flow and memory addresses on
+[The BINSEC checks](../binsec/) test `magnitude_ct`, `negate_ct`,
+`add_ct`, and `gain_ct` for secret-dependent control flow and memory addresses on
 both targets.
 
 Thumbv7E-M shows why the distinction matters. Both the baseline and
@@ -90,10 +149,11 @@ and rejects a secret one.
 
 ## Inspect pi32v2
 
-Use [pi32v2 Rust](https://github.com/tidelands/pi32v2-rust) 1.100.1-3
-(`41f5fa6bd`) and the matching pi32v2 LLVM tools. Both Rust compilers
-use LLVM 23.1.8. Set `RUSTC` for the whole Cargo invocation so the host
-macro and target use the same compiler.
+Use [pi32v2 Rust](https://github.com/tidelands/pi32v2-rust) 1.100.1-4
+(`ed3fc0aee`) and the matching pi32v2 LLVM tools. The earlier unary
+measurements used 1.100.1-3 (`41f5fa6bd`). Both use LLVM 23.1.8. Set
+`RUSTC` for the whole Cargo invocation so the host macro and target
+use the same compiler.
 
 ```sh
 RUSTC=/path/to/pi32v2/bin/rustc cargo rustc --release --locked --lib \
@@ -133,3 +193,22 @@ rts
 
 Both shift probes emit `88 b7` and a return. [The carry example](../README.md)
 explains why `sign_mask` can emit `88 bf` when only the returned word matters.
+
+In `gain_size`, the multiply and arithmetic shift operate on the
+register pair `r1_r0`. The next two instructions compare the sign
+extension in `r2` with the upper word in `r1`. The resulting mask in
+`r3` controls the correction, with no stack traffic or conditional
+execution in this build.
+
+```text
+r1 = r1.b0 (u)
+r1_r0 = r1 * r0 (s)
+r1_r0 >>>= 7
+r2 = r0 >>> 31
+r3 = r2 ^ r1
+r2 ^= r0
+r2 ^= 2147483648
+r2 &= r3
+r0 ^= r2
+rts
+```

@@ -3,8 +3,9 @@
 Both saturating absolute value and saturating negation need a correction
 at `i32::MIN`. A compiler could return the [proved value](../Abs.lean)
 for every input and still branch on that one case. Use BINSEC's
-`checkct` plugin to check the control flow and data addresses of
-[`magnitude_ct` and `negate_ct`](../probes/magnitude.rs) independently.
+`checkct` plugin to check the control flow and data addresses of the
+[compiled functions](../probes/magnitude.rs). Addition and gain also
+depend on a second input. Can either argument change the trace?
 
 Run from `tests/superoptimize` with Rust, GNU `nm`, and
 [BINSEC](https://github.com/binsec/binsec/releases/tag/0.11.2) with `checkct` enabled.
@@ -19,6 +20,9 @@ work=$(mktemp -d)
 cargo rustc --release --locked --lib --target "$target" -- \
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
   --emit=obj="$work/probes.o"
+rustc --target "$target" --edition=2024 --crate-type=lib \
+  -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
+  --emit=obj="$work/control.o" binsec/control.rs
 lld="$(rustc --print target-libdir)/../bin/rust-lld"
 ```
 
@@ -28,15 +32,30 @@ name in a Rust symbol ends its length prefix. Match that digit so that
 `baseline` won't also select `negate_baseline`.
 
 The [x86-64](x86_64.binsec) and [AArch64](aarch64.binsec) entry states
-mark the 32-bit argument
-(`edi` or `w0`) secret and supply a fixed return address. Exploration
-stops on return to that address.
+mark both argument registers (`edi` and `esi`, or `w0` and `w1`) as
+independent secrets. Addition uses both 32-bit words. The gain byte
+occupies the low eight bits of the second word. Varying all 32 bits
+includes every valid byte and makes the check independent of any
+assumption about the upper bits. Unary functions ignore the second
+register. Exploration stops on return to a fixed address.
+
+## Would the same check catch a leak?
+
+The [negative controls](control.rs) each branch on one argument.
+`branch` uses the first word's minimum value. `level_branch` returns
+the same sample for every gain but takes a different path for zero.
+Both use `black_box` to encourage LLVM to keep the branch. Check for
+both leaks because a compiler change could remove either one.
 
 ```sh
-for entry in magnitude_ct negate_ct; do
-  symbol=$(nm -jg --defined-only "$work/probes.o" | grep "[0-9]$entry")
+for entry in magnitude_ct negate_ct add_ct gain_ct branch level_branch; do
+  case "$entry" in
+    branch|level_branch) object="$work/control.o" ;;
+    *) object="$work/probes.o" ;;
+  esac
+  symbol=$(nm -jg --defined-only "$object" | grep "[0-9]$entry")
   "$lld" -flavor gnu --gc-sections --defsym="probe=$symbol" -e probe \
-    "$work/probes.o" -o "$work/$entry"
+    "$object" -o "$work/$entry"
   binsec -sse -checkct -checkct-features control-flow,memory-access \
     -sse-script "binsec/$arch.binsec" -sse-depth 64 -sse-timeout 30 \
     "$work/$entry" > "$work/$entry.log" 2>&1
@@ -45,49 +64,34 @@ for entry in magnitude_ct negate_ct; do
 done
 ```
 
-## Would the same check catch a leak?
-
-The [negative control](control.rs) also computes the saturating magnitude.
-It passes the result through `black_box` only when the input is `i32::MIN`.
-That encourages LLVM to retain a secret-dependent branch. Check for that
-branch on every run because compiler changes can remove it.
-
-```sh
-rustc --target "$target" --edition=2024 --crate-type=lib \
-  -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
-  --emit=obj="$work/control.o" binsec/control.rs
-symbol=$(nm -jg --defined-only "$work/control.o" | grep branch)
-"$lld" -flavor gnu --gc-sections --defsym="probe=$symbol" -e probe \
-  "$work/control.o" -o "$work/control"
-binsec -sse -checkct -checkct-features control-flow,memory-access \
-  -sse-script "binsec/$arch.binsec" -sse-depth 64 -sse-timeout 30 \
-  "$work/control" > "$work/control.log" 2>&1
-grep -F 'reached address 0xffff0000' "$work/control.log"
-grep -F 'has control flow leak' "$work/control.log"
-grep -F '[checkct:result] Program status is : insecure' "$work/control.log"
-```
-
 ## Results
 
 These runs used rustc 1.101.0, LLVM 23.1.8, and BINSEC 0.11.2
-(`dfe4739`). To check ordinary Rust expressions too, replace
-`magnitude_ct negate_ct` in the loop with `baseline negate_baseline`.
+(`dfe4739`). To check ordinary Rust expressions too, include
+`baseline negate_baseline add_baseline gain_baseline` in the loop.
 
 | Probe | x86-64 | AArch64 |
 | --- | --- | --- |
 | `magnitude_ct` | Secure, 1 path | Secure, 1 path |
 | `negate_ct` | Secure, 1 path | Secure, 1 path |
-| Negative control | Branch leak, 2 paths | Branch leak, 2 paths |
+| `add_ct` | Secure, 1 path | Secure, 1 path |
+| `gain_ct` | Secure, 1 path | Secure, 1 path |
+| `branch` | Branch leak, 2 paths | Branch leak, 2 paths |
+| `level_branch` | Branch leak, 2 paths | Branch leak, 2 paths |
 | `baseline` | Branch leak, 2 paths | Secure, 1 path |
 | `negate_baseline` | Secure, 1 path | Secure, 1 path |
+| `add_baseline` | Secure, 1 path | Secure, 1 path |
+| `gain_baseline` | Secure, 1 path | Secure, 1 path |
 
 The x86-64 magnitude rewrite eliminates a secret-dependent branch.
-The negation baseline already passed on both targets. Its replacement
-[uses fewer bytes on x86-64](../probes/) while preserving that verdict.
+The other three baselines already passed on both targets. For example,
+the negation rewrite [uses fewer bytes on x86-64](../probes/) while
+preserving that verdict.
 
 BINSEC can exit successfully when it finds a leak. [CI](../../../.github/workflows/superoptimize.yml)
 requires a secure verdict for each attributed function, a reported control
-flow leak in the negative control, and a return on every path. Baselines
+flow leak in each negative control, and a return on every path. Baselines
 are optional comparisons. These results cover control flow and data addresses
-in these linked functions. Instruction latencies, speculative execution,
-callers, and other builds remain outside the scope of this check.
+in these linked functions. Instruction latencies, including the gain
+multiply, speculative execution, callers, and other builds remain
+outside the scope of this check.

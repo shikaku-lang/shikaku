@@ -146,7 +146,7 @@ jobs:
           lake env lean -DwarningAsError=true --run Check.lean
           # CheckPatterns.lean emitted the ASR program for both Rust test suites.
           cargo +stable test --locked --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Superoptimize
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Fold Saturation Superoptimize
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Superoptimize -- \
             Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
             Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
@@ -157,6 +157,13 @@ jobs:
             Superoptimize.Abs.signed_max \
             Superoptimize.Abs.xor_correct Superoptimize.Abs.add_correct \
             Superoptimize.Neg.xor_correct Superoptimize.Neg.add_correct > .lake/proofs.ndjson
+          nanoda_bin ../../lean/tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Saturation -- \
+            Superoptimize.Saturation.add_xor Superoptimize.Saturation.add_blend \
+            Superoptimize.Saturation.narrow_xor Superoptimize.Saturation.narrow_blend \
+            Superoptimize.Saturation.gain_fits Superoptimize.Saturation.gain_xor \
+            Superoptimize.Saturation.gain_blend Superoptimize.Saturation.split_exact \
+            Superoptimize.Saturation.split_xor Superoptimize.Saturation.split_blend > .lake/proofs.ndjson
           nanoda_bin ../../lean/tools/nanoda.json
       - name: Check byte contracts, admission, and interface identity
         run: |
