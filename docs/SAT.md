@@ -153,15 +153,11 @@ also requires comparing the grant with every viable alternative across
 the specified uses. A timeout or a missed alternative can never justify
 that claim. Prefer a directly compiled builder whenever one exists.
 
-**A bootstrap compiler.** The same distinction applies if the witness
-is bytecode. Start with a host that checks an emission relation and
-lets Lean supply hard steps. Replace one step at a time with checked
-Shikaku code or a Rust extension. Persistent lists, a map represented
-by key-value pairs, and a traversal that threads state through subtrees
-are plausible starting points. An optimized map could implement the
-same operations. Aeneas could help prove a Rust implementation agrees
-with a Lean specification. A chain of checked builds would still depend
-on the initial specification, bootstrap, and checker.
+**A [bootstrap compiler](BOOTSTRAPPING.md).** When the witness is
+bytecode, a compiler host could ask Lean or a Rust solver to supply
+a difficult step. Check the proposed translation against the source.
+For scalar emission, the rules already determine every instruction
+and we can construct the list without search.
 
 None of those proposals adds a search opcode. A decision allowance
 bounds guesses only. Clause scans, propagation, learned clauses, proof

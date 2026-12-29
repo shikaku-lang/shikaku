@@ -328,6 +328,7 @@ build the instruction list and prove it follows the rules. The rules
 determine a unique program for every tree and continuation. A separate
 [comparison](lean/Shikaku/ScalarReference.lean) proves exact agreement
 with the previous emitter, down to the order of the operands.
+[Could Shikaku check its own compilation?](docs/BOOTSTRAPPING.md)
 
 For programs with byte inputs, the [Lean validator](lean/Shikaku/ByteVM.lean)
 predicts the peak stack depth and when an invocation yields a decision.
