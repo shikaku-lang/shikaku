@@ -986,13 +986,10 @@ observe and how to compare resource costs. In particular, a program
 that uses less budget can succeed where its predecessor ran out.
 Check the [exact artifact the host installs](BACKENDS.md#validate-each-translation).
 
-Self-hosting would be a further experiment. Could Shikaku express a
-bounded checker for its own translations, and could the same witness
-machinery then produce a compiler? Keep Lean as the compiler unless
-the language developed for policies can do this on its own merits.
-A chain of checked builds would still need an independently reviewed
-starting point and a meaningful translation theorem. Reproducing the
-previous compiler's output alone would also reproduce its mistakes.
+[Could Shikaku compile itself?](BOOTSTRAPPING.md) Start with a predicate
+that checks a proposed translation. Leave the instructions blank and
+try to derive the emitter. The grant example shows why two programs
+can pass VM validation even though only one follows the rules.
 
 [comfusy]: https://lara.epfl.ch/~kuncak/papers/KuncakETAL10Comfusy.pdf#page=3
 [two-qbf]: https://satassociation.org/proceedings/SAT11/papers/SAT2011-page-225.pdf#page=5

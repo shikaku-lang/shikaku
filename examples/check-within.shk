@@ -1,0 +1,34 @@
+// Can Shikaku spot a compiler that swapped two operands? Start with
+// (within word:0 word:1 word:2) from grant.shk. The source supplies
+// the slot numbers 0, 1, and 2. We never need to know the time.
+struct Translation {
+    start_slot: u8,
+    width_slot: u8,
+    now_slot: u8,
+    // Four header bytes and four two-byte instructions. An extra
+    // instruction would change the program, so require the whole file.
+    code: [u8; 12],
+}
+
+predicate check_within(t: Translation) {
+    // In decimal, 83 72 75 spells SHK and 1 selects the scalar format.
+    // Each word load (2) carries a slot. The final within (12) has a
+    // reserved zero operand. A different shape fails recognition.
+    let [83, 72, 75, 1, 2, start, 2, width, 2, now, 12, 0] = t.code;
+
+    // A swap still has the right shape. Compare the captured operands
+    // with the slots in the original expression, in source order.
+    require start == t.start_slot;
+    require width == t.width_slot;
+    require now == t.now_slot;
+}
+
+entry check_within {
+    // The host reads these three indices from the source independently
+    // of the candidate. Reading them back from code would make the
+    // comparisons succeed even for the very swap we want to catch.
+    t.start_slot = word:0;
+    t.width_slot = word:1;
+    t.now_slot = word:2;
+    t.code = bytes:0;
+}

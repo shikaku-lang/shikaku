@@ -52,6 +52,9 @@ These guides distinguish proposed features from the experiments you can run toda
   Try [synthesizing a formula with SAT](WITNESSES.md#can-sat-find-a-program).
   Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
   and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).
+- [Could Shikaku compile itself?](BOOTSTRAPPING.md) Catch a compiler
+  that swaps two loads, [derive a bounded tree traversal](BOOTSTRAPPING.md#can-we-derive-a-bounded-traversal),
+  and ask how little of the language a bootstrap compiler would need.
 - [Why fork a SAT solver?](SAT.md) Compare the Rust solvers, reproduce a
   six-line certificate, and see what Lean proves about the shorter program.
 - [Which permissions are unavoidable?](LEAST_AUTHORITY.md) Prove when

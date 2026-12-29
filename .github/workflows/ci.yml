@@ -53,6 +53,12 @@ jobs:
           sed -n '/^```lean$/,/^```$/p' ../docs/LEAST_AUTHORITY.md |
             grep -v '^```' |
             lake env lean -DwarningAsError=true --stdin
+      - name: Check the grant translations and bounded traversal in the bootstrapping guide
+        run: |
+          set -o pipefail
+          sed -n '/^```lean$/,/^```$/p' ../docs/BOOTSTRAPPING.md |
+            grep -v '^```' |
+            lake env lean -DwarningAsError=true --stdin
       - name: Check the offline comparison rewrite in the witness guide
         run: |
           set -o pipefail
