@@ -20,9 +20,12 @@ code under review.
 | Do the instructions implement saturating addition and fixed-point scaling? | [All eleven targets](#how-do-the-targets-add-and-scale) | [Shared arithmetic](../lean/superoptimize/Saturation.lean) |
 | Which signed fractional products overflow? | [Q15 and Q31 patterns](#how-do-the-targets-multiply-by-signed-fractions) | [Product bounds and correction](../lean/superoptimize/Product.lean) |
 
-The [Rust macro](../rust/superoptimize/) runs `fits` on the build host
-and uses a generated evaluator for the decoded shift rule. We run the
-binary patterns separately against [compiler output](../tests/superoptimize/probes/).
+The [Rust macro](../rust/superoptimize/) calls two predicates that
+Shikaku compiles to Rust ahead of time. Read the [cost decision](../rust/superoptimize-core/src/policy.rs)
+and [decoded shift rule](../rust/superoptimize-core/src/checker.rs) in
+the core crate. [The tests](../tests/superoptimize/vm.rs) run the same
+policies in the VM and compare decisions. We run the binary patterns
+separately against [compiler output](../tests/superoptimize/probes/).
 The [compiler proof](../lean/superoptimize/Source.lean) connects the
 decision of the Lean VM to the checked source of each pattern.
 A pattern can recognize the intended instructions even if our model of

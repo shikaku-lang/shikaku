@@ -2,7 +2,7 @@
 //! attribute disabled? Exercise the public API through the facade so a
 //! dependency enabling `derive` cannot change this program's meaning.
 
-use superoptimize::{Goal, Operation, Optimizer, Recipe, Request, Target, targets};
+use superoptimize::{Error, Goal, Operation, Optimizer, Recipe, Request, Target, targets};
 
 const SECRET: Request = Request {
     operation: Operation::Sum,
@@ -26,11 +26,18 @@ const _: () = {
 
 #[test]
 fn same_search_with_or_without_derive() {
-    let optimizer = Optimizer::new().unwrap();
+    // Compiling the predicates ahead of time removes interpreter state.
+    // Callers can still share an optimizer and use the same error type.
+    fn shared<T: Send + Sync>() {}
+    shared::<Optimizer>();
+    let new: fn() -> Result<Optimizer, Error> = Optimizer::new;
+    let search: fn(&Optimizer, Target, Request) -> Result<Option<Recipe>, Error> =
+        Optimizer::search;
+    let optimizer = new().unwrap();
     let check: fn(Request, Target, Recipe) -> bool = Request::verify;
     for target in targets() {
         for request in [SECRET, PUBLIC] {
-            let winner = optimizer.search(target, request).unwrap().unwrap();
+            let winner = search(&optimizer, target, request).unwrap().unwrap();
             assert!(check(request, target, winner));
         }
     }

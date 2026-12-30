@@ -15,20 +15,21 @@ Start with three separate questions.
    for just one input pair.
 2. Which candidate has the lowest cost for this request?
    [The host](../../rust/superoptimize-core/src/search.rs) supplies measured
-   costs and trace classifications. The published Shikaku VM checks
-   [`fits`](../../superoptimize/policy.shk). Each success lowers the
-   next limit to one less than the winning cost. A tie keeps the first
-   choice. If no candidate qualifies, the request fails.
+   costs and trace classifications. It checks [`fits`](../../superoptimize/policy.shk)
+   using [generated Rust](../../rust/superoptimize-core/src/policy.rs).
+   Each success lowers the next limit to one less than the winning
+   cost. A tie keeps the first choice. If no candidate qualifies,
+   the request fails.
 3. Does the build support the model? [Measure the object](../../tests/superoptimize/probes/)
    and [check the compiled traces with BINSEC](../../tests/superoptimize/binsec/) on x86-64 and
    AArch64. Changing the compiler or its flags can change both cost
    and observable behavior.
 
-The published VM can check `fits`. The shift rule below also uses
-bounded sums, and the binary version needs pattern matching. To keep
-the macro independently publishable it runs the generated scalar
-evaluator for shifts. The repository checks both forms on the newer
-interpreter in [rust/](../../rust/).
+Shikaku compiles both scalar rules to Rust ahead of time. Read the
+named fields directly in `Inputs::fits` and [`Inputs::replaces`](../../rust/superoptimize-core/src/checker.rs).
+The optimizer ships those functions. [The tests](../../tests/superoptimize/vm.rs)
+run the bytecode in the [Rust interpreter](../../rust/) and compare its
+decisions with the same files the optimizer compiles.
 
 ## Does the cheapest candidate qualify?
 
@@ -56,7 +57,10 @@ know the cheaper implementation cannot win a constant-time request?
 
 [Check.lean](Check.lean) compiles the named predicate and compares
 its bytes to the program in `decision`. CI also regenerates the Rust
-bindings. We still rely on the host to enumerate equivalent candidates,
+predicate and checks it against the committed file. The VM comparison
+exercises all 32 flag assignments and 125 combinations of the two costs
+and the inclusive limit, including zero and the largest 64-bit word.
+We still rely on the host to enumerate equivalent candidates,
 supply accurate costs, classify traces, and perform the modeled search.
 A missing candidate or a wrong classification can change the answer.
 
@@ -65,9 +69,11 @@ emits the request, target, and proposed recipe in a `const` assertion
 alongside the selected expression. The [core checker](../../rust/superoptimize-core/src/search.rs)
 looks up the proposal's score and checks the entire table with that
 fixed bound. Any eligible cheaper recipe or earlier equal-cost recipe
-invalidates the certificate. The VM search and the constant checker
-share the table and the packing of inputs. Rust checks the decision at
-each expansion. The host still has to emit the arithmetic it named.
+invalidates the certificate. The scan and the constant checker share
+the table and generated predicate, so a mistake in that predicate could
+affect both. The VM comparison builds the input tables independently.
+Rust checks the decision at each expansion. The host still has to emit
+the arithmetic it named.
 
 ## Can any two gates detect signed overflow?
 
@@ -370,7 +376,7 @@ recognizer, macro parser, and Rust compiler are outside that proof.
 The [Lake manifest](lake-manifest.json) pins the ISA model and uses the
 local Shikaku compiler. [Check.lean](Check.lean) compares the compiled
 cost and shift policies with their Lean definitions. It also checks
-both generated Rust evaluators and their included opcode listings.
+both generated Rust predicates and the separate test listings.
 
 The [binary pattern checks](../CheckPatterns.lean) generate
 `pi32v2-asr.shkc` at the repository root. Both the [interpreter
@@ -395,16 +401,16 @@ cargo test --locked --manifest-path ../../rust/Cargo.toml -p superoptimize-core 
 ```
 
 Without Lean, run `cargo test --locked` from `tests/superoptimize/`
-for the scalar comparison and the Rust probes. Cargo skips the raw
+for both scalar comparisons and the Rust probes. Cargo skips the raw
 comparisons by default. With `--include-ignored` the tests fail if
 their inputs are missing.
 
-Run `lake env lean --run Check.lean --write` to regenerate both adapters
-and the [shift](../../rust/superoptimize-core/src/checker_program.rs) and
-[cost](../../rust/superoptimize-core/src/policy_program.rs) listings.
+Run `lake env lean --run Check.lean --write` to regenerate both predicates
+and the [shift](../../tests/superoptimize/checker_program.rs) and
+[cost](../../tests/superoptimize/policy_program.rs) listings.
 Each line lists an opcode and its operands. Load comments give the
-field names from the entry's slot map. Rust's `include!` puts each
-listing in the corresponding adapter. Rerun the checks after a change.
+field names from the entry's slot map. Only the comparison tests
+compile these listings. Rerun the checks after a change.
 [CI](../../.github/workflows/ci.yml) replays the proofs with Lean
 and checks the exported declarations with Nanoda. Cargo consumers need
 neither this checkout nor a Lean installation.

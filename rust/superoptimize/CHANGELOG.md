@@ -39,8 +39,10 @@
 
 ### Changed
 
-- Separate `superoptimize-core` and `superoptimize-derive`. The core
-  includes readable Rust opcode listings for both Shikaku programs.
+- Separate `superoptimize-core` and `superoptimize-derive`. Compile the
+  cost and shift predicates ahead of time to readable Rust. Use the
+  generated predicates for search and certificate checking. Keep the
+  opcode listings in the VM comparison tests.
 - Document the risks of production use, especially for cryptography,
   and explain which parts of the optimizer the Lean proofs cover.
 - Select the winning expression per target when costs differ. In

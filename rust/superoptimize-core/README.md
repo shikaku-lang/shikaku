@@ -24,7 +24,9 @@ const _: () = assert!(ADD.verify(Target::Pi32v2, Recipe::Xor));
 const _: () = assert!(!ADD.verify(Target::Pi32v2, Recipe::Blend));
 ```
 
-The caller chooses a target explicitly. The search uses the Shikaku VM to evaluate cost and disclosure. The constant checker uses generated Rust to check the winner against the full table for the same request. Costs count encoded bytes or static instructions. The first eligible recipe wins a tie. An absent winner and an error evaluating the policy are distinct outcomes.
+The caller chooses a target explicitly. Shikaku compiles the [cost and disclosure rule](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk) ahead of time to [a Rust predicate](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/policy.rs). The search tightens the cost bound after each success. The constant checker fixes that bound at the proposed winner's cost and checks the entire table with the same predicate. Costs count encoded bytes or static instructions. The first eligible recipe wins a tie.
+
+An absent winner gives `Ok(None)`. Both methods retain their original `Result` types, including the published `shikaku::Error` type. The optimizer has no interpreter state and no bytecode to validate. The [comparison tests](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/vm.rs) run the VM separately.
 
 The shift predicate runs as generated Rust in both paths. Its effective count preserves the carry flag. A shift by 31 alone gives the correct Rust result for this pair, but the proposed machine instruction would leave bit 30 in carry. The second shift should leave bit 31 there.
 

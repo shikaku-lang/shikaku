@@ -201,7 +201,7 @@ pub(super) fn select<T: ToTokens>(
     emit: impl Fn(Recipe) -> T,
 ) -> syn::Result<impl ToTokens> {
     let error = |msg| syn::Error::new(param.span(), msg);
-    let optimizer = Optimizer::new().map_err(|_| error("invalid Shikaku program"))?;
+    let optimizer = Optimizer::new().map_err(|_| error("could not initialize optimizer"))?;
     let library = library()?;
     let mut selectors = Vec::new();
     let mut bodies = Vec::new();

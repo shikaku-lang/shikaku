@@ -1,13 +1,12 @@
 //! How do we check a winner without repeating the search?
 //!
-//! For a secret sum on pi32v2 the host proposes XOR. The Shikaku VM
-//! found it by tightening a cost bound after each success. The constant
+//! For a secret sum on pi32v2 the host proposes XOR. The search
+//! finds it by tightening a cost bound after each success. The constant
 //! checker instead fixes the bound at the proposed cost and looks for
-//! any admissible challenger that would win. The two paths share only
-//! public information about the request, measurements, and policy.
+//! any admissible challenger that would win. Both paths call the same
+//! generated Rust predicates on the same public measurements.
 
 use crate::{Goal, Operation, Recipe, Request, Target, checker, policy};
-use shikaku::{Facts, Program};
 
 /// A fixed trace has input-independent control flow and memory addresses.
 /// Treat Arm and pi32v2 predication as observations too. For binary
@@ -500,24 +499,23 @@ impl Saturation {
     }
 }
 
-/// Search the measured implementations using the Shikaku VM, without
-/// allocating. The same optimizer can serve many requests and profiles.
+/// Search the measured implementations without allocating. Shikaku
+/// compiles the policies to Rust ahead of time, so the optimizer
+/// needs no interpreter state.
 pub struct Optimizer {
-    policy: Program<'static>,
+    _private: (),
 }
 
 impl Optimizer {
-    /// Validate the embedded cost and disclosure policy. An invalid program
-    /// returns a VM error before any candidate is evaluated.
+    /// Create a stateless optimizer. This always succeeds. Both public
+    /// methods retain their original `Result` types for existing callers.
     pub fn new() -> Result<Self, shikaku::Error> {
-        Ok(Self {
-            policy: Program::validate(policy::PROGRAM)?,
-        })
+        Ok(Self { _private: () })
     }
 
     /// Find the first cheapest admissible implementation. An invalid source
     /// shift or a profile without an admitted recipe gives `Ok(None)`.
-    /// An error evaluating the policy propagates to the caller.
+    /// Evaluating either generated predicate is infallible.
     pub fn search(
         &self,
         target: Target,
@@ -539,37 +537,22 @@ impl Optimizer {
                 let Some(count) = witness(first, second) else {
                     return Ok(None);
                 };
-                return self.best(request, &[(Recipe::Shift(count), profile.shift)]);
+                return Ok(self.best(request, &[(Recipe::Shift(count), profile.shift)]));
             }
         };
-        self.best(request, candidates)
+        Ok(self.best(request, candidates))
     }
 
     /// Tighten an inclusive bound after each success. Costs are positive,
     /// so subtracting one admits only strict improvements. The first of
     /// several equal minima wins, independent of the order of evaluation
     /// of any runtime argument.
-    fn best(
-        &self,
-        request: Request,
-        candidates: &[(Recipe, Cost)],
-    ) -> Result<Option<Recipe>, shikaku::Error> {
+    fn best(&self, request: Request, candidates: &[(Recipe, Cost)]) -> Option<Recipe> {
         let mut limit = u64::MAX;
         let mut winner = None;
         for &(recipe, cost) in candidates {
             let inputs = request.inputs(cost, limit);
-            let (flags, words, ids) = inputs.pack();
-            let facts = Facts {
-                flags: &flags,
-                words: &words,
-                ids: &ids,
-            };
-            let fits = self
-                .policy
-                .evaluate(facts, self.policy.instruction_count())?;
-            #[cfg(test)]
-            assert_eq!(fits, inputs.allowed());
-            if fits {
+            if inputs.fits() {
                 winner = Some(recipe);
                 let score = if inputs.r.speed {
                     inputs.c.instructions
@@ -582,17 +565,16 @@ impl Optimizer {
                 limit = next;
             }
         }
-        Ok(winner)
+        winner
     }
 }
 
-// The shift predicate compares widened sums, which the published 0.1
-// VM cannot evaluate. Use the generated predicate on each decoded count,
-// starting with encoded field zero, meaning 32 effective shifts.
+// Test each decoded count in encoding order. Field zero means 32
+// effective shifts, so sign fill is the first candidate we try.
 fn witness(first: u8, second: u8) -> Option<u8> {
     core::iter::once(32)
         .chain(1..32)
-        .find(|&count| shift_inputs(first, second, count).allowed())
+        .find(|&count| shift_inputs(first, second, count).replaces())
 }
 
 // Rust uses nonzero counts less than the word width. The replacement
@@ -641,7 +623,7 @@ impl Request {
                 let Recipe::Shift(count) = recipe else {
                     return false;
                 };
-                self.verify_shift(count) && self.inputs(profile.shift, u64::MAX).allowed()
+                self.verify_shift(count) && self.inputs(profile.shift, u64::MAX).fits()
             }
         }
     }
@@ -656,11 +638,11 @@ impl Request {
         valid_shifts(first, second)
             && count > 0
             && count <= 32
-            && shift_inputs(first, second, count).allowed()
+            && shift_inputs(first, second, count).replaces()
     }
 
-    // Translate the profile once for both backends. All integer casts
-    // widen byte counts to the policy's 64-bit unsigned word slots.
+    // Search and certificate checking use the same named fields. Both
+    // integer casts widen the measurements to the policy's 64-bit words.
     const fn inputs(self, cost: Cost, limit: u64) -> policy::Inputs {
         policy::Inputs {
             c: policy::Cost {
@@ -690,7 +672,7 @@ impl Request {
         }
         let winner = candidates[index].1;
         let limit = self.score(winner) as u64;
-        if !self.inputs(winner, limit).allowed() {
+        if !self.inputs(winner, limit).fits() {
             return false;
         }
 
@@ -699,7 +681,7 @@ impl Request {
         let mut i = 0;
         while i < candidates.len() {
             let other = candidates[i].1;
-            if self.inputs(other, limit).allowed()
+            if self.inputs(other, limit).fits()
                 && (i < index || self.score(other) < self.score(winner))
             {
                 return false;
@@ -738,9 +720,9 @@ impl Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checker::{Inputs, PROGRAM, Shift};
+    use crate::checker::{Inputs, Shift};
 
-    // Check the VM against the expected winner, then offer the const
+    // Check the scan against the expected winner, then offer the const
     // checker every possible recipe. Missing entries, worse costs, later
     // ties and inadmissible traces must fail even when no winner exists.
     fn check(optimizer: &Optimizer, target: Target, request: Request, expected: Option<Recipe>) {
@@ -865,25 +847,28 @@ mod tests {
 
     #[test]
     fn disclosure_and_cost_bounds_match_the_written_policy() {
-        let vm = Program::validate(policy::PROGRAM).unwrap();
         // Exercise every assignment of the five flags. Place one cost
         // on each side of the limit, including equality at both ends.
         for mask in 0..32_u8 {
             let [speed, ct, public, known, observes] = [1, 2, 4, 8, 16].map(|bit| mask & bit != 0);
             for limit in 1..=4 {
-                let flags = [speed, ct, public, known, observes];
-                let words = [4, 2, limit];
-                let facts = Facts {
-                    flags: &flags,
-                    words: &words,
-                    ..Facts::default()
+                let inputs = policy::Inputs {
+                    c: policy::Cost {
+                        bytes: 4,
+                        instructions: 2,
+                        known,
+                        observes_input: observes,
+                    },
+                    r: policy::Request {
+                        speed,
+                        constant_time: ct,
+                        public_input: public,
+                        limit,
+                    },
                 };
                 let cost = if speed { 2 } else { 4 };
                 let admitted = !ct || (known && (public || !observes));
-                assert_eq!(
-                    vm.evaluate(facts, vm.instruction_count()),
-                    Ok(admitted && cost <= limit)
-                );
+                assert_eq!(inputs.fits(), admitted && cost <= limit);
             }
         }
     }
@@ -906,10 +891,10 @@ mod tests {
             public_input: true,
             ..secret
         };
-        assert_eq!(optimizer.best(secret, &candidates), Ok(Some(Recipe::Xor)));
-        assert_eq!(optimizer.best(public, &candidates), Ok(Some(Recipe::Add)));
-        assert_eq!(optimizer.best(secret, &candidates[..2]), Ok(None));
-        assert_eq!(optimizer.best(public, &candidates[..1]), Ok(None));
+        assert_eq!(optimizer.best(secret, &candidates), Some(Recipe::Xor));
+        assert_eq!(optimizer.best(public, &candidates), Some(Recipe::Add));
+        assert_eq!(optimizer.best(secret, &candidates[..2]), None);
+        assert_eq!(optimizer.best(public, &candidates[..1]), None);
     }
 
     #[test]
@@ -927,7 +912,7 @@ mod tests {
                 constant_time: false,
                 public_input: false,
             };
-            assert_eq!(optimizer.best(request, &candidates), Ok(Some(winner)));
+            assert_eq!(optimizer.best(request, &candidates), Some(winner));
             assert!(request.minimum(winner, &candidates));
             assert!(!request.minimum(Recipe::Add, &candidates));
             assert!(!request.minimum(winner, &[]));
@@ -987,22 +972,13 @@ mod tests {
     }
 
     #[test]
-    fn named_inputs_follow_the_proved_layout() {
-        // Four header bytes precede 30 two-byte instructions in this rule.
-        assert_eq!(PROGRAM.len(), 4 + 30 * 2);
-        let inputs = pair(7, 1, 8);
-        assert_eq!(inputs.pack().1, [0, 3, 7, 3, 3, 1, 0, 3, 8]);
-        assert!(inputs.allowed());
-    }
-
-    #[test]
     fn one_accepted_count_for_every_decoded_pair() {
         for a in 1..=32 {
             for b in 1..=32 {
                 let expected = (a + b).min(32);
                 assert_eq!(witness(a, b), Some(expected));
                 for c in 1..=32 {
-                    assert_eq!(pair(a, b, c).allowed(), c == expected);
+                    assert_eq!(pair(a, b, c).replaces(), c == expected);
                 }
             }
         }
@@ -1012,15 +988,15 @@ mod tests {
     fn wrong_register_bindings_are_rejected() {
         let mut source = pair(7, 1, 8);
         source.b.src = 0;
-        assert!(!source.allowed());
+        assert!(!source.replaces());
         let mut live = pair(7, 1, 8);
         live.b.dst = 4;
-        assert!(!live.allowed());
+        assert!(!live.replaces());
         let mut input = pair(7, 1, 8);
         input.c.src = 1;
-        assert!(!input.allowed());
+        assert!(!input.replaces());
         let mut output = pair(7, 1, 8);
         output.c.dst = 4;
-        assert!(!output.allowed());
+        assert!(!output.replaces());
     }
 }

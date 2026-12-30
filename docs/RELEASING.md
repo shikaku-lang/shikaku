@@ -45,8 +45,9 @@ heading for the next change.
 
 - For [shikaku](../rust/CHANGELOG.md), update the local interpreter's
   version in `tests/wasm/Cargo.lock` and `tests/superoptimize/Cargo.lock`.
-  The latter also contains the published VM used by the macro. Keep
-  that dependency separate. Check both drivers from `rust/` and keep
+  The latter also pins the published crate whose `Error` type appears
+  in the optimizer API. Keep that dependency separate from the local
+  interpreter used for testing. Check both drivers from `rust/` and keep
   the changelog's release comparison links current.
 
   ```sh
@@ -63,9 +64,10 @@ heading for the next change.
   `tests/superoptimize/Cargo.lock`. Review the
   [proofs](../lean/superoptimize/), [target measurements](../tests/superoptimize/probes/),
   and [BINSEC checks](../tests/superoptimize/binsec/). Check both licenses
-  in each archive and both generated adapters and their included
-  `*_program.rs` files in `superoptimize-core/src/`. From `rust/`, verify the three archives
-  together before any of the new versions is available on crates.io.
+  in each archive and the generated `policy.rs` and `checker.rs` in
+  `superoptimize-core/src/`. The bytecode listings belong only in
+  `tests/superoptimize/`. From `rust/`, verify the three archives together
+  before any of the new versions is available on crates.io.
 
   ```sh
   cargo +stable package --locked -p superoptimize-core -p superoptimize-derive -p superoptimize
