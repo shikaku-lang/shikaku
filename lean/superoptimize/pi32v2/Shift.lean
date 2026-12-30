@@ -1,5 +1,6 @@
 import Abs
 import pi32v2.Fold
+import ShiftRule
 import Shikaku.ByteFrontend
 import Shikaku.Wire
 
@@ -15,18 +16,6 @@ prove what accepting means. The search needs no sample inputs.
 
 namespace Superoptimize
 open Pi32v2
-
-/-- The typed tree for [asr.shk](../../../superoptimize/pi32v2/asr.shk). Check.lean compares both compilations
-byte for byte. The first four tests fix the data flow. The last accepts
-the exact sum or a full word of sign fill when the sum reaches 32. -/
-def rule : Shikaku.Expr .flag :=
-  .and (.eqWord (.word 3) (.word 1))
-  (.and (.eqWord (.word 4) (.word 1))
-  (.and (.eqWord (.word 6) (.word 0))
-  (.and (.eqWord (.word 7) (.word 1))
-  (.or (.sumCmp .eq (.word 2) (.word 5) (.word 8))
-       (.and (.eqWord (.word 8) (.lit 32))
-             (.not (.sumCmp .lt (.word 2) (.word 5) (.lit 32))))))))
 
 /-- Derive all nine words from instructions. The decoder supplies
 the register and count bounds, so an arbitrary table is not a witness. -/

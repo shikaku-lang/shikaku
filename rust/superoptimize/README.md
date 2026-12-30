@@ -163,7 +163,7 @@ for all eleven profiles.
 ## What have we proved?
 
 We use [Lean](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
-to answer three separate questions.
+to answer four separate questions.
 
 - **Is the rewrite valid?** We prove arithmetic identities for every
   input. What counts as the same result depends on the caller. For
@@ -178,6 +178,13 @@ to answer three separate questions.
   reports that none qualifies. In the model, a successful certificate
   check implies the scan would pick the same entry, including on ties.
   The host supplies the list, costs, and trace classifications.
+- **Does the generated Rust agree with Shikaku?** Charon and Aeneas
+  translate the two Rust modules that Cargo compiles. The
+  [proofs](https://github.com/shikaku-lang/shikaku/blob/main/tests/aeneas/OptimizerProof.lean)
+  show that `fits` and `replaces` return normally and give the finite
+  VM's decision for every assignment to their input records. The
+  comparison includes field selection, short-circuiting, and widening
+  before addition. CI repeats it on each generated module.
 - **What did the compiler emit?** We use Shikaku
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
   to check isolated functions for saturating negation, saturating
@@ -203,8 +210,8 @@ no gates.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Shikaku frontend,
-the generated predicates, the Rust compiler, and the accuracy of
-the instruction models. Inlining alone can change the bytes in your
+rustc, Charon, Aeneas, and the accuracy of the Rust and instruction
+models. Inlining alone can change the bytes in your
 application.
 
 **A correct result can still leak a secret.** `constant_time` filters
