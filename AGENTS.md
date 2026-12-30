@@ -37,11 +37,18 @@ The host owns trust decisions and effects.
   state which behavior must be preserved and which costs may change.
   Try [changing only the comparison](docs/WITNESSES.md#can-the-ordering-be-a-predicate).
   Distinguish a tie, incomparable alternatives, and an empty viable set.
-- **Smart compiler, deliberately simple VM.** Lean can delegate search to
-  an [offline Rust solver](docs/SAT.md). Check a model against the original
-  predicate or check a refutation against clauses derived from it in Lean.
-  An interrupted search leaves the question open. Emit only direct,
-  statically bounded work for the Rust VM.
+- **[Let search do the hard work](docs/PHILOSOPHY.md#let-search-do-the-hard-work).**
+  Keep witnesses cheap to check. Make claims of optimality independently
+  verifiable. Check the witness against the original predicate. State
+  what counts as better and hold the inputs fixed. To rule out every
+  strictly better answer, supply separate evidence. For example, have
+  Lean derive the clauses for a better answer and check the
+  [solver's refutation](docs/SAT.md) against them.
+  An interrupted search leaves optimality open. Report the cost of
+  checking the witness and the cost of checking optimality separately.
+- **Smart compiler, deliberately simple VM.** Lean can delegate search
+  to an offline Rust solver. Emit only direct, statically bounded work
+  for the Rust VM.
   Show the cost of the whole generated program as inputs grow. Hiding
   a quadratic search in one instruction or unrolling it into straight-line
   code defeats the goal. See the [possible VM boundary](docs/WITNESSES.md#could-the-vm-return-a-witness).
@@ -104,6 +111,12 @@ The host owns trust decisions and effects.
   order, including inputs added after a derivation. Follow the
   [replay instructions](lean/lrat/README.md#replay-and-regenerate)
   after changing search or proof output.
+- Keep [shikaku-extensions](rust/shikaku-extensions/) optional and
+  independent of the interpreter. Preserve the allocation-free `graph`
+  checker when enabling `sat`. Check proposed orders against the original
+  graph. When changing scheduling, [compare both clause lists, replay
+  the certificate, and regenerate it](docs/EXTENSIONS.md#reproduce-the-experiment).
+  Keep the direct Lean proof independent of the solver and its encoding.
 - Review changes to source typing, opcodes, wire bytes, costs, and stack
   limits together. Version incompatible changes. Check both interpreters,
   examples, and fixtures. Explain the invariant above each nontrivial

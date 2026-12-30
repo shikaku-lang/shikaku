@@ -113,13 +113,33 @@ Construction is a [design preference](WITNESSES.md#evaluating-a-language-feature
 A useful check can stand on its own. A failed search can leave the
 question open. A claim that no solution exists needs its own evidence.
 
+### Let search do the hard work
+
+**Keep witnesses cheap to check. Make claims of optimality independently
+verifiable.**
+
+A compiler changes the order in which it evaluates a graph of
+expressions and cuts the peak from four live values to three. Each
+node runs once. A result can reuse an input's slot at its last use.
+We can check the proposed order without trying any others. Walk it
+once to check that each input is ready and record its last use. Walk
+it again to count how many results must stay live after each step.
+
+**Three slots suffice. Are three necessary?** The order answers the
+first question. For the second, ask whether *any* legal order for the
+same graph can fit in two slots under the same rules for reusing
+storage. A [SAT solver](SAT.md) can supply a proof that we can check
+independently. If the search runs out of time, we still have a useful
+[improvement](WITNESSES.md#how-should-we-order-witnesses). Whether
+we can do better remains open.
+
 ## Smart compiler, deliberately simple VM
 
-Keep difficult search in Lean. When we can solve a problem ahead of
-time, send the host a direct procedure. When the hard work depends on
-fresh facts, keep it in the producer and supply the candidate to the
-ordinary Boolean check. Hiding an expensive search inside one opcode
-would still make every evaluator pay for it.
+Lean can delegate search to an offline solver. When we can solve a
+problem ahead of time, send the host a direct procedure. When the hard
+work depends on fresh facts, keep it in the producer and supply the
+candidate to the ordinary Boolean check. Hiding an expensive search
+inside one opcode would still make every evaluator pay for it.
 
 ### Extend the language before extending the VM
 

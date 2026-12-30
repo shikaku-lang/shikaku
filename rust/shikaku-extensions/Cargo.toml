@@ -1,0 +1,24 @@
+[package]
+name = "shikaku-extensions"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+description = "Experimental native predicates and witness builders for Shikaku"
+repository = "https://github.com/shikaku-lang/shikaku"
+license = "MIT OR Apache-2.0"
+categories = ["algorithms", "no-std"]
+
+[features]
+default = []
+graph = []
+sat = ["graph", "dep:shikaku-sat"]
+
+[dependencies]
+shikaku-sat = { path = "../shikaku-sat", version = "0.1", optional = true }
+
+[[example]]
+name = "schedule"
+required-features = ["sat"]
+
+[package.metadata.docs.rs]
+all-features = true

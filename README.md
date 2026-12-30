@@ -74,6 +74,9 @@ One [experiment](docs/SAT.md) asks a Rust SAT solver to find two words
 that distinguish a proposed optimization from the original comparison.
 When no such pair exists, a proof can tell us why. Lean checks it.
 The separate [`shikaku-sat` crate](rust/shikaku-sat/) runs offline.
+In a [scheduling experiment](docs/EXTENSIONS.md), the same solver
+finds an order that needs only three live values and explains why
+two cannot suffice. A caller can check the order without the solver.
 
 If the issuer can choose the role, [which permissions are unavoidable?](docs/LEAST_AUTHORITY.md)
 
