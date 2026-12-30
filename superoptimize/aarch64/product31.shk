@@ -1,0 +1,38 @@
+// Does the A64 probe use all 32 bits of the signed coefficient?
+// Arm DDI 0602. The ASR count distinguishes the two product scales.
+struct Probe {
+    code: [u8; 24],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // SMULL X8, W1, W0 multiplies two signed words and adds XZR.
+        1: uint<3>, product: uint<5>, 124: u8, 1: uint<3>, x: uint<5>, 155: u8,
+
+        // ASR X8, X8, #31 divides by 2^31 and rounds down.
+        // LSR X9, X8, #32 moves the high word to W9.
+        0: uint<3>, scaled: uint<5>, 253: u8, 1: uint<2>, shift: uint<6>, 147: u8,
+        0: uint<3>, high: uint<5>, 253: u8, 1: uint<2>, split: uint<6>, 211: u8,
+
+        // XOR the two halves in W9, then fold in the sign of W8.
+        1: uint<3>, delta: uint<5>, 1: u8, 0: uint<3>, low: uint<5>, 74: u8,
+        1: uint<3>, result: uint<5>, 31: uint<6>, 1: uint<2>,
+        4: uint<3>, sign: uint<5>, 74: u8,
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    require x == 0;
+    require product == 8;
+    require scaled == product;
+    require shift == 31;
+    require high == 9;
+    require split == 32;
+    require delta == high;
+    require low == scaled;
+    require sign == low;
+    require result == x;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

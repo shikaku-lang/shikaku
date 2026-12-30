@@ -63,6 +63,10 @@ pub enum Operation {
     Difference,
     /// Multiply by a byte, divide by 128 rounding down, and saturate.
     Scale,
+    /// Multiply by an i16, divide by 2^15 rounding down, and saturate.
+    Product15,
+    /// Multiply by an i32, divide by 2^31 rounding down, and saturate.
+    Product31,
     /// Two consecutive arithmetic right shifts on the same word.
     Shift {
         /// Inner Rust shift count in 1..=31.
@@ -88,7 +92,7 @@ pub enum Recipe {
     Split,
     /// Widen before adding or subtracting and compare the high word with the sign mask.
     Wide,
-    /// Scale using seven signed averages and a saturating addition.
+    /// Scale using signed averages and a saturating addition or subtraction.
     Halve,
     /// Effective count in 1..=32. At 32 the modeled instruction also
     /// shifts the sign bit into carry. Rust can observe only the result

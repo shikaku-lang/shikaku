@@ -191,9 +191,8 @@ baseline branches on the sign of the input. Declaring the input public
 admits that branch, but the XOR candidate still wins on instruction
 count. LLVM emits the same code for both functions on each target,
 using a conditional move on x86-64 and a conditional negation on AArch64.
-[The BINSEC checks](../binsec/) test `magnitude_ct`, `negate_ct`,
-`add_ct`, and `scale_ct` for secret-dependent control flow and memory addresses on
-both targets.
+[The BINSEC checks](../binsec/) look for secret-dependent control flow
+and memory addresses in these and the two-input probes on both targets.
 
 On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
 uses conditional execution. The [cost model](../../../rust/superoptimize-core/src/search.rs)
@@ -231,6 +230,77 @@ same predication. With either input secret, the left-associated XOR
 keeps the trace fixed at 24 bytes. Armv7-M instead uses a widened
 difference to avoid conditional execution. See [the patterns](../../../superoptimize/#how-do-the-targets-add-and-scale)
 for the exact bytes checked on each target.
+
+## Which signed product can overflow?
+
+The [signed product probes](product.rs) multiply an `i32` by a signed
+fraction. Q15 uses an `i16` coefficient divided by 2^15. Q31 uses an
+`i32` coefficient divided by 2^31. In both cases, widen before multiplying
+and round down with an arithmetic shift. For example, scaling -3 by
+one half gives -2, using either 16384 in Q15 or 1073741824 in Q31.
+
+The multiplier ranges from -1 inclusive to 1 exclusive. The largest
+possible magnitude is therefore 2^31, attained only at `i32::MIN` times
+-1. The [proof](../../../lean/superoptimize/Product.lean) shows why
+the correction needs just two XORs. For a representable result, the
+high word equals 32 copies of the low word's sign. Their XOR is zero.
+At +2^31, the high word is zero and the low word is `i32::MIN`. Their
+signs disagree, so XOR with the resulting all-ones mask gives `i32::MAX`.
+
+Compare `product15_baseline` with `product15_xor` and `product15_ct`,
+then repeat with `product31`. Each cell counts bytes / static instructions.
+The secret columns show `size, constant_time` with two secret arguments.
+
+| Target | Q15 original | Q15 XOR | Q15 secret | Q31 original | Q31 XOR | Q31 secret |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Armv7-A (A32) | 48 / 12 | 40 / 10 | 40 / 10 | 44 / 11 | 32 / 8 | 32 / 8 |
+| AArch64 | 28 / 7 | 28 / 7 | 28 / 7 | 24 / 6 | 24 / 6 | 24 / 6 |
+| Thumbv6-M | 44 / 19 | 32 / 15 | 90 / 45 | 44 / 19 | 32 / 15 | 88 / 44 |
+| Thumbv7-M | 34 / 13 | 28 / 10 | 28 / 10 | 32 / 12 | 24 / 8 | 24 / 8 |
+| Thumbv7E-M | 34 / 13 | 28 / 10 | 28 / 10 | 32 / 12 | 24 / 8 | 24 / 8 |
+| x86 | 33 / 9 | 24 / 8 | 24 / 8 | 32 / 9 | 20 / 7 | 20 / 7 |
+| x86-64 | 32 / 8 | 30 / 10 | 30 / 10 | 31 / 8 | 29 / 10 | 29 / 10 |
+| RV32I | 100 / 25 | 76 / 19 | 120 / 30 | 100 / 25 | 72 / 18 | 116 / 29 |
+| RV32IMAC | 50 / 16 | 26 / 10 | 26 / 10 | 50 / 16 | 24 / 9 | 24 / 9 |
+| RV64GC | 20 / 7 | 20 / 7 | 20 / 7 | 20 / 7 | 22 / 8 | 22 / 8 |
+| pi32v2 | 44 / 15 | 18 / 7 | 18 / 7 | 42 / 14 | 16 / 6 | 16 / 6 |
+
+Without a trace constraint, `size` selects XOR except for Q31 on RV64GC.
+The search visits XOR first, breaking ties on AArch64 and on RV64GC for
+Q15. The `speed` choices differ only on x86-64, where both originals save
+two instructions at the cost of two bytes. That tradeoff survives
+`constant_time` because the originals use conditional moves.
+
+Compare the [disclosure probes](magnitude.rs) with suffixes `_left_public`
+(public input word), `_mixed` (public coefficient), and `_public` (both).
+Each mixed case keeps the secret choice. On RV64GC the shorter Q31
+original branches on the product, so only two public arguments permit
+it under `constant_time`. That is the only row where declaring both
+arguments public changes the constant-time winner.
+
+## How many times does the averaging loop run?
+
+Thumbv6-M and RV32I call `__aeabi_lmul` and `__muldi3`, respectively,
+for both wide candidates. The table counts each call once and excludes
+the helper body. Its trace is unknown even for two public inputs.
+With `constant_time`, both goals select `product15_halves` or
+`product31_halves` on these targets.
+
+Shift a Q15 coefficient left by 16 to put its sign in bit 31.
+This leaves the multiplier unchanged because 2^16 / 2^31 = 1 / 2^15.
+Now both formats use 31 averages, starting with the least significant
+bit. The sign bit contributes -1 when set. Finish with a saturating
+subtraction of either the input or zero.
+
+The [Thumbv6-M loop](../../../lean/superoptimize/thumbv6m/Product.lean)
+computes two averages on each of 15 passes and one on the last.
+The [RV32I loop](../../../lean/superoptimize/riscv/ProductLoop.lean)
+computes one per pass. Both loops branch on a rotating counter.
+For example, the 29 static instructions on RV32I for Q31 comprise
+three setup instructions, a 13-instruction loop, and a 13-instruction
+finish. That gives 3 + 31 x 13 + 13 = 419 executed instructions.
+The loop proofs cover the result and iteration count. Neither count
+measures cycles or establishes hardware timing.
 
 ## Inspect pi32v2
 
@@ -295,6 +365,20 @@ r3 = r2 ^ r1
 r2 ^= r0
 r2 ^= 2147483648
 r2 &= r3
+r0 ^= r2
+rts
+```
+
+For `product31_ct` the quotient has only one possible overflow.
+The [pattern](../../../superoptimize/pi32v2/product31.shk) checks
+the full six-instruction body. Here `r2` broadcasts the low word's
+sign, and the two XORs apply the correction directly.
+
+```text
+r1_r0 = r1 * r0 (s)
+r1_r0 >>>= 31
+r2 = r0 >>> 31
+r0 ^= r1
 r0 ^= r2
 rts
 ```

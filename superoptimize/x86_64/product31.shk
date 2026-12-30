@@ -1,0 +1,30 @@
+// Sign-extend EDI and ESI to use a single 64-bit IMUL. An arithmetic
+// shift rounds the product down before SHR extracts the high word.
+struct Probe {
+    code: [u8; 29],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        72: u8, 99: u8, 207: u8,                   // MOVSXD RCX,EDI
+        72: u8, 99: u8, 198: u8,                   // MOVSXD RAX,ESI
+        72: u8, 15: u8, 175: u8, 3: uint<2>, dst: uint<3>, src: uint<3>,
+        72: u8, 193: u8, 248: u8, count: u8,       // SAR RAX,31
+
+        // Combine both halves before overwriting EAX with its sign.
+        72: u8, 137: u8, 193: u8,                  // MOV RCX,RAX
+        72: u8, 193: u8, 233: u8, upper: u8,       // SHR RCX,32
+        49: u8, 193: u8,                           // XOR ECX,EAX
+        193: u8, 248: u8, sign: u8,                // SAR EAX,31
+        49: u8, 200: u8, 195: u8,                  // XOR EAX,ECX and RET
+    ] = p.code;
+    require dst == 0;
+    require src == 1;
+    require count == 31;
+    require upper == 32;
+    require sign == 31;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

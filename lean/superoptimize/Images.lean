@@ -1,4 +1,14 @@
 import Source
+import arm.Product
+import aarch64.Product
+import thumbv6m.Product
+import thumbv7m.Product
+import thumbv7em.Product
+import x86.Product
+import x86_64.Product
+import riscv.Product
+import pi32v2.Product
+import riscv.ProductLoop
 import arm.Subtract
 import aarch64.Subtract
 import thumbv6m.Subtract
@@ -61,33 +71,46 @@ private structure Profile where
   add : Probe
   scale : Probe
   subtract : Probe
+  product15 : Probe
+  product31 : Probe
 
 private def profiles : List Profile :=
   [⟨"armv7a-none-eabi",
-     Arm.negateProbe, Arm.addProbe, Arm.scaleProbe, Arm.subtractProbe⟩,
+     Arm.negateProbe, Arm.addProbe, Arm.scaleProbe, Arm.subtractProbe,
+     Arm.product15Probe, Arm.product31Probe⟩,
    ⟨"aarch64-unknown-none",
-     AArch64.negateProbe, AArch64.addProbe, AArch64.scaleProbe, AArch64.subtractProbe⟩,
+     AArch64.negateProbe, AArch64.addProbe, AArch64.scaleProbe, AArch64.subtractProbe,
+     AArch64.product15Probe, AArch64.product31Probe⟩,
    ⟨"thumbv6m-none-eabi",
-     Thumbv6m.negateProbe, Thumbv6m.addProbe, Thumbv6m.scaleProbe, Thumbv6m.subtractProbe⟩,
+     Thumbv6m.negateProbe, Thumbv6m.addProbe, Thumbv6m.scaleProbe, Thumbv6m.subtractProbe,
+     Thumbv6m.product15Probe, Thumbv6m.product31Probe⟩,
    ⟨"thumbv7m-none-eabi",
-     Thumbv7m.negateProbe, Thumbv7m.addProbe, Thumbv7m.scaleProbe, Thumbv7m.subtractProbe⟩,
+     Thumbv7m.negateProbe, Thumbv7m.addProbe, Thumbv7m.scaleProbe, Thumbv7m.subtractProbe,
+     Thumbv7m.product15Probe, Thumbv7m.product31Probe⟩,
    ⟨"thumbv7em-none-eabihf",
-     Thumbv7em.negateProbe, Thumbv7em.addProbe, Thumbv7em.scaleProbe, Thumbv7em.subtractProbe⟩,
+     Thumbv7em.negateProbe, Thumbv7em.addProbe, Thumbv7em.scaleProbe, Thumbv7em.subtractProbe,
+     Thumbv7em.product15Probe, Thumbv7em.product31Probe⟩,
    ⟨"i686-unknown-linux-gnu",
-     X86.negateProbe, X86.addProbe, X86.scaleProbe, X86.subtractProbe⟩,
+     X86.negateProbe, X86.addProbe, X86.scaleProbe, X86.subtractProbe,
+     X86.product15Probe, X86.product31Probe⟩,
    ⟨"x86_64-unknown-linux-gnu",
-     X86_64.negateProbe, X86_64.addProbe, X86_64.scaleProbe, X86_64.subtractProbe⟩,
+     X86_64.negateProbe, X86_64.addProbe, X86_64.scaleProbe, X86_64.subtractProbe,
+     X86_64.product15Probe, X86_64.product31Probe⟩,
    ⟨"riscv32i-unknown-none-elf",
-     RiscV.rv32iProbe, RiscV.rv32iAddProbe, RiscV.rv32iScaleProbe, RiscV.rv32iSubtractProbe⟩,
+     RiscV.rv32iProbe, RiscV.rv32iAddProbe, RiscV.rv32iScaleProbe, RiscV.rv32iSubtractProbe,
+     RiscV.rv32iProduct15Probe, RiscV.rv32iProduct31Probe⟩,
    ⟨"riscv32imac-unknown-none-elf",
-     RiscV.rv32imacProbe, RiscV.rv32imacAddProbe, RiscV.rv32imacScaleProbe, RiscV.rv32imacSubtractProbe⟩,
+     RiscV.rv32imacProbe, RiscV.rv32imacAddProbe, RiscV.rv32imacScaleProbe, RiscV.rv32imacSubtractProbe,
+     RiscV.rv32imacProduct15Probe, RiscV.rv32imacProduct31Probe⟩,
    ⟨"riscv64gc-unknown-none-elf",
-     RiscV.rv64gcProbe, RiscV.rv64gcAddProbe, RiscV.rv64gcScaleProbe, RiscV.rv64gcSubtractProbe⟩,
+     RiscV.rv64gcProbe, RiscV.rv64gcAddProbe, RiscV.rv64gcScaleProbe, RiscV.rv64gcSubtractProbe,
+     RiscV.rv64gcProduct15Probe, RiscV.rv64gcProduct31Probe⟩,
    ⟨"pi32v2-unknown-none",
-     Schedule.negateProbe, Schedule.addProbe, Schedule.scaleProbe, Schedule.subtractProbe⟩]
+     Schedule.negateProbe, Schedule.addProbe, Schedule.scaleProbe, Schedule.subtractProbe,
+     Schedule.product15Probe, Schedule.product31Probe⟩]
 
 private def probes : List Probe :=
-  profiles.flatMap fun p => [p.negate, p.add, p.scale, p.subtract]
+  profiles.flatMap fun p => [p.negate, p.add, p.scale, p.subtract, p.product15, p.product31]
 
 private def load (probe : Probe) : IO ((source : String) × CompiledPattern source) := do
   let source ← IO.FS.readFile ("../../superoptimize/" ++ probe.name ++ ".shk")
@@ -173,6 +196,8 @@ def main (args : List String) : IO Unit := do
     checkFile p.add (dir / "add_ct.bin")
     checkFile p.scale (dir / "scale_ct.bin")
     checkFile p.subtract (dir / "subtract_ct.bin")
+    checkFile p.product15 (dir / "product15_ct.bin")
+    checkFile p.product31 (dir / "product31_ct.bin")
   | [name, path] =>
     let some probe := probes.find? (·.name == name)
       | throw <| IO.userError s!"unknown probe {name}"

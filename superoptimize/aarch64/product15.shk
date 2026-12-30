@@ -1,0 +1,41 @@
+// Does A64 read a signed halfword and truncate only after scaling?
+// Arm DDI 0602. Words appear in little-endian byte order.
+struct Probe {
+    code: [u8; 28],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        // SXTH X8, W1 sign-extends the low 16 bits. SMULL then
+        // multiplies the signed low word of X8 by W0.
+        1: uint<3>, factor: uint<5>, 60: u8, 64: u8, 147: u8,
+        0: uint<3>, product: uint<5>, 125: u8, 1: uint<3>, x: uint<5>, 155: u8,
+
+        // ASR X8, X8, #15 keeps the sign. LSR X9, X8, #32
+        // copies the high word of the resulting quotient to W9.
+        0: uint<3>, scaled: uint<5>, 253: u8, 1: uint<2>, shift: uint<6>, 147: u8,
+        0: uint<3>, high: uint<5>, 253: u8, 1: uint<2>, split: uint<6>, 211: u8,
+
+        // EOR W9, W9, W8 followed by EOR W0, W9, W8, ASR #31.
+        1: uint<3>, delta: uint<5>, 1: u8, 0: uint<3>, low: uint<5>, 74: u8,
+        1: uint<3>, result: uint<5>, 31: uint<6>, 1: uint<2>,
+        4: uint<3>, sign: uint<5>, 74: u8,
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    require factor == 8;
+    require x == 0;
+    require product == factor;
+    require scaled == product;
+    require shift == 15;
+    require high == 9;
+    require split == 32;
+    require delta == high;
+    require low == scaled;
+    require sign == low;
+    require result == x;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

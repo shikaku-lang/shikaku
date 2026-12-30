@@ -1,0 +1,48 @@
+// Does Armv7-M compare bits 31 and 30 of the high product word?
+// Arm DDI 0403. The two EORs apply the sign mismatch correction.
+struct Probe {
+    code: [u8; 24],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // PUSH, MOV, and SMULL r0, r1, r1, r0.
+        128: u8, 181: u8, 111: u8, 70: u8,
+        16: uint<5>, y: uint<3>, 251: u8, 0: uint<5>, x: uint<3>,
+        0: uint<1>, low: uint<3>, 0: uint<1>, high: uint<3>,
+
+        // LSRS #31 puts the top bit of r0 in bit zero. ORR
+        // with LSL #1 fills the other 31 positions from r1.
+        3: uint<2>, low_in: uint<3>, lower: uint<3>, 15: u8,
+        8: uint<5>, lower_in: uint<3>, 234: u8,
+        8: uint<5>, upper: uint<3>, 0: uint<5>, scaled: uint<3>,
+
+        // EOR r1, r1, r1, LSL #1 compares each pair of bits.
+        // EOR with ASR #31 broadcasts the top comparison.
+        16: uint<5>, high_in: uint<3>, 234: u8,
+        8: uint<5>, upper_in: uint<3>, 0: uint<5>, delta: uint<3>,
+        16: uint<5>, value: uint<3>, 234: u8,
+        28: uint<5>, sign: uint<3>, 14: uint<5>, result: uint<3>,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require y == 1;
+    require low == x;
+    require high == y;
+    require low_in == low;
+    require lower == low;
+    require lower_in == lower;
+    require upper == high;
+    require scaled == low;
+    require high_in == high;
+    require upper_in == high;
+    require delta == high;
+    require value == scaled;
+    require sign == delta;
+    require result == x;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

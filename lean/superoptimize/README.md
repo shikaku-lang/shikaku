@@ -8,9 +8,11 @@ Start with three separate questions.
 
 1. Does each correction return the right value for every input?
    [Abs.lean](Abs.lean) proves the XOR and addition corrections for
-   magnitude and negation. [Saturation.lean](Saturation.lean) proves
-   the sum and rescaled product fit in 33 signed bits, then checks
-   how to clip them to the signed 32-bit range.
+   magnitude and negation. [Saturation.lean](Saturation.lean) and
+   [Subtract.lean](Subtract.lean) check how to clip a sum, difference,
+   or rescaled product to the signed 32-bit range. [Product.lean](Product.lean)
+   shows why signed fractional multiplication needs a correction
+   for just one input pair.
 2. Which candidate has the lowest cost for this request?
    [The host](../../rust/superoptimize-core/src/search.rs) supplies measured
    costs and trace classifications. The published Shikaku VM checks
@@ -18,7 +20,7 @@ Start with three separate questions.
    next limit to one less than the winning cost. A tie keeps the first
    choice. If no candidate qualifies, the request fails.
 3. Does the build support the model? [Measure the object](../../tests/superoptimize/probes/)
-   and [check the four operations with BINSEC](../../tests/superoptimize/binsec/) on x86-64 and
+   and [check the compiled traces with BINSEC](../../tests/superoptimize/binsec/) on x86-64 and
    AArch64. Changing the compiler or its flags can change both cost
    and observable behavior.
 
@@ -121,6 +123,48 @@ actual inputs and result of `z - y` modulo 2^32. Its overflow bit reports
 exactly the overflow of the original addition. [The relabeling proof](Overflow.lean)
 preserves the number of gates and reuses the checked refutation above.
 
+## Why do the loops take different numbers of passes?
+
+On RV32I and Thumbv6-M a wide multiply can call a helper whose trace
+we have not classified. The [fractional product probes](../../tests/superoptimize/probes/product.rs)
+can use 31 averages instead. Let `x` be a signed 32-bit word and
+`y` a signed Q31 coefficient representing `y / 2^31`. For Q15, shift
+the signed halfword left by 16 first. This preserves the ratio since
+`2^16 / 2^31 = 1 / 2^15`.
+
+Start `part` at zero. Each low bit of `y` selects `x` or zero as
+the next `term`. In their sum, the bits shared by `term` and `part`
+count twice and the differing bits count once. Halving the latter
+gives the rounded-down average without overflowing a signed word.
+
+```rust
+let term = x & -(y & 1);
+part = (term & part).wrapping_add((term ^ part) >> 1);
+y >>= 1;
+```
+
+Each average halves the weight of every earlier term. After 31
+averages, a set bit at position `i` contributes `x * 2^i / 2^31`
+before rounding. Rounding down at each step gives the same result
+as rounding down once. For any integer `t` and real `p`,
+`floor((t + floor(p)) / 2) = floor((t + p) / 2)`. The sign bit has
+weight -1, so a final [saturating subtraction](Subtract.lean) takes
+away `x` for negative coefficients and zero otherwise. The shared
+[halving proof](riscv/Halving.lean) establishes both formulas.
+
+The two compiled loops test a counter that starts at 1, independently
+of both operands. They differ in where they test it.
+
+* [RV32I](riscv/ProductLoop.lean) computes one average per pass.
+  The counter advances one bit left. `BNE` branches back until the
+  saved counter equals `2^30`, on pass 31.
+* [Thumbv6-M](thumbv6m/Product.lean) tests after the first of two
+  averages. Rotating right by 30 advances the counter two bits left.
+  On pass 16, `BEQ` skips the second average, giving `15 * 2 + 1 = 31`.
+
+Both models check the pass count and the returned value for all
+inputs. Neither measures hardware timing.
+
 ## What do the measured instructions compute?
 
 The A32 addition and AArch64 negation functions both occupy 16 bytes.
@@ -150,15 +194,17 @@ This argument starts at the checked entry. It assumes the parser and
 type checker captured the intended policy. It covers the Lean VM.
 The separate Rust VM tests below check agreement on concrete examples.
 
-Each [profile](Images.lean) supplies all four probes. In each case
-the observation is the signed `i32` that the caller receives.
+Each of the eleven [profiles](Images.lean) supplies six probes, for 66
+in all. Each checks the signed `i32` that the caller receives.
 
 | Function | Required result | Shikaku patterns and Lean proofs |
 | --- | --- | --- |
 | `negate_ct(x)` | Clip the opposite of x to the signed word range. | [Negation](../../superoptimize/#what-does-saturating-negation-look-like) |
 | `add_ct(x, y)` | Clip the exact sum of the two signed integers. | [Saturating addition](../../superoptimize/#how-do-the-targets-add-and-scale) |
-| `subtract_ct(x, y)` | Clip the exact difference of two signed words. | [Saturating subtraction](Subtract.lean) |
+| `subtract_ct(x, y)` | Clip the exact difference of two signed words. | [Saturating subtraction](../../superoptimize/#how-do-the-targets-add-and-scale) |
 | `scale_ct(x, factor)` | Multiply `x` by the unsigned byte `factor`, divide by 128, round down, then clip. | [Fixed-point scaling](../../superoptimize/#how-do-the-targets-add-and-scale) |
+| `product15_ct(x, y)` | Multiply `x` by the signed halfword `y`, divide by 2^15, round down, then clip. | [Q15](../../superoptimize/#how-do-the-targets-multiply-by-signed-fractions) |
+| `product31_ct(x, y)` | Multiply `x` by the signed word `y`, divide by 2^31, round down, then clip. | [Q31](../../superoptimize/#how-do-the-targets-multiply-by-signed-fractions) |
 
 The input model matters. On [i686](x86/Scale.lean) the two arguments
 occupy stack slots at ESP + 4 and ESP + 8. On [RISC-V](riscv/Scale.lean)
@@ -198,17 +244,18 @@ symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
 lake env lean --run Images.lean aarch64/negate .lake/negate.bin
 ```
 
-CI rebuilds all four operations on the ten standard targets. It
+CI rebuilds all six operations on the ten standard targets. It
 compares negation across the ordinary, public, and secret builds.
-For addition and subtraction it compares both builds with one public input to the
-build with two secret inputs. A public sum can take a different path,
-as on Thumbv7-M. For scaling all four disclosure policies currently
-produce the same code.
+For addition, subtraction, and both signed fractional products, it
+compares each build with one public input to the build with two secret
+inputs. A public sum can take a different path, as on Thumbv7-M.
+For scaling all four disclosure policies currently produce the same code.
 
-With the four isolated functions in one directory, use
+With the six isolated functions in one directory, use
 `lake env lean --run Images.lean --target TRIPLE DIRECTORY`. The checker
-expects `negate_ct.bin`, `add_ct.bin`, `subtract_ct.bin`, and `scale_ct.bin`. CI exercises the
-recorded pi32v2 functions too. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
+expects `negate_ct.bin`, `add_ct.bin`, `subtract_ct.bin`, `scale_ct.bin`,
+`product15_ct.bin`, and `product31_ct.bin`. CI exercises the recorded
+pi32v2 functions too. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
 Set `RUSTC` to its Rust compiler and put its `ld.lld` on `PATH`.
 
 ```sh
@@ -220,10 +267,14 @@ negate=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]negate_ct')
 add=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
 subtract=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]subtract_ct')
 scale=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]scale_ct')
+product15=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]product15_ct')
+product31=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]product31_ct')
 ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate_ct.bin
 ld.lld --gc-sections -e "$add" --oformat=binary .lake/pi.o -o .lake/add_ct.bin
 ld.lld --gc-sections -e "$subtract" --oformat=binary .lake/pi.o -o .lake/subtract_ct.bin
 ld.lld --gc-sections -e "$scale" --oformat=binary .lake/pi.o -o .lake/scale_ct.bin
+ld.lld --gc-sections -e "$product15" --oformat=binary .lake/pi.o -o .lake/product15_ct.bin
+ld.lld --gc-sections -e "$product31" --oformat=binary .lake/pi.o -o .lake/product31_ct.bin
 lake env lean --run Images.lean --target pi32v2-unknown-none .lake
 ```
 

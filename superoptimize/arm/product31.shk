@@ -1,0 +1,50 @@
+// Can the A32 probe compare both signs with a single shifted EOR?
+// Arm DDI 0406. Read each A1 instruction low byte first.
+struct Probe {
+    code: [u8; 32],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // PUSH, MOV r11, sp, and SMULL r0, r1, r1, r0.
+        0: u8, 72: u8, 45: u8, 233: u8,
+        13: u8, 176: u8, 160: u8, 225: u8,
+        9: uint<4>, y: uint<4>, low: uint<4>, x: uint<4>,
+        12: uint<4>, high: uint<4>, 224: u8,
+
+        // LSR #31 retains one low bit. ORR with LSL #1
+        // fills bits 31..1 from the high word.
+        10: uint<4>, low_in: uint<4>, lower: uint<4>, shift_hi: uint<4>, 160: u8, 225: u8,
+        8: uint<4>, upper: uint<4>, scaled: uint<4>, 0: uint<4>,
+        8: uint<4>, lower_in: uint<4>, 225: u8,
+
+        // EOR r1, r1, r1, LSL #1 places bit 31 XOR bit 30 at
+        // bit 31. EOR with ASR #31 applies it to the whole result.
+        8: uint<4>, upper_in: uint<4>, delta: uint<4>, 0: uint<4>,
+        2: uint<4>, value: uint<4>, 224: u8,
+        12: uint<4>, sign: uint<4>, result: uint<4>, 15: uint<4>,
+        2: uint<4>, scaled_in: uint<4>, 224: u8,
+        0: u8, 136: u8, 189: u8, 232: u8,
+    ] = p.code;
+
+    require x == 0;
+    require y == 1;
+    require low == x;
+    require high == y;
+    require low_in == low;
+    require lower == low;
+    require shift_hi == 15;
+    require upper == high;
+    require lower_in == lower;
+    require scaled == low;
+    require upper_in == high;
+    require value == high;
+    require delta == high;
+    require sign == delta;
+    require scaled_in == scaled;
+    require result == x;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

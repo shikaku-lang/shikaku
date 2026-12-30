@@ -43,6 +43,8 @@ struct Profile {
     sum: &'static [(Recipe, Cost)],
     difference: &'static [(Recipe, Cost)],
     scale: &'static [(Recipe, Cost)],
+    product15: &'static [(Recipe, Cost)],
+    product31: &'static [(Recipe, Cost)],
     shift: Cost,
 }
 
@@ -57,14 +59,23 @@ struct Saturation {
 // Whole-function bytes and static instruction counts, including returns.
 // See tests/superoptimize/probes for the inputs and compiler settings.
 // Shift costs use the rescaling probe as a proxy for all immediate counts.
-// A tie for a binary operation retains the original. Count instructions
+// Signed products try the mask first on a tie. Count instructions
 // at each call site but leave helpers outside the trace model. Thumbv6-M
 // can avoid __aeabi_lmul with two small products. On RV32I even a word
 // multiply calls a helper. Use seven signed averages and a final sum
-// to get a fixed trace there.
+// to get a fixed trace there. Signed coefficients use 31 rounds and
+// a final difference on both helper targets. Count the loop body once.
 const PROFILES: &[Profile] = &[
     Profile {
         arch: Target::X86,
+        product15: &[
+            (Recipe::Xor, cost(24, 8, Fixed)),
+            (Recipe::Original, cost(33, 9, Fixed)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(20, 7, Fixed)),
+            (Recipe::Original, cost(32, 9, Fixed)),
+        ],
         difference: &[
             (Recipe::Original, cost(27, 9, Fixed)),
             (Recipe::Xor, cost(43, 18, Fixed)),
@@ -93,6 +104,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::X86_64,
+        product15: &[
+            (Recipe::Xor, cost(30, 10, Fixed)),
+            (Recipe::Original, cost(32, 8, Fixed)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(29, 10, Fixed)),
+            (Recipe::Original, cost(31, 8, Fixed)),
+        ],
         difference: &[
             (Recipe::Original, cost(18, 7, Fixed)),
             (Recipe::Xor, cost(33, 14, Fixed)),
@@ -121,6 +140,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Arm,
+        product15: &[
+            (Recipe::Xor, cost(40, 10, Fixed)),
+            (Recipe::Original, cost(48, 12, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(32, 8, Fixed)),
+            (Recipe::Original, cost(44, 11, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(16, 4, Fixed)),
             (Recipe::Xor, cost(40, 10, Input)),
@@ -149,6 +176,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Aarch64,
+        product15: &[
+            (Recipe::Xor, cost(28, 7, Fixed)),
+            (Recipe::Original, cost(28, 7, Fixed)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(24, 6, Fixed)),
+            (Recipe::Original, cost(24, 6, Fixed)),
+        ],
         difference: &[
             (Recipe::Original, cost(20, 5, Fixed)),
             (Recipe::Xor, cost(36, 9, Fixed)),
@@ -177,6 +212,16 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv6m,
+        product15: &[
+            (Recipe::Xor, cost(32, 15, Unknown)),
+            (Recipe::Original, cost(44, 19, Unknown)),
+            (Recipe::Halve, cost(90, 45, Fixed)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(32, 15, Unknown)),
+            (Recipe::Original, cost(44, 19, Unknown)),
+            (Recipe::Halve, cost(88, 44, Fixed)),
+        ],
         difference: &[
             (Recipe::Original, cost(18, 9, Input)),
             (Recipe::Xor, cost(30, 15, Fixed)),
@@ -206,6 +251,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv7m,
+        product15: &[
+            (Recipe::Xor, cost(28, 10, Fixed)),
+            (Recipe::Original, cost(34, 13, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(24, 8, Fixed)),
+            (Recipe::Original, cost(32, 12, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(18, 7, Input)),
             (Recipe::Xor, cost(28, 11, Input)),
@@ -236,6 +289,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv7em,
+        product15: &[
+            (Recipe::Xor, cost(28, 10, Fixed)),
+            (Recipe::Original, cost(34, 13, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(24, 8, Fixed)),
+            (Recipe::Original, cost(32, 12, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(10, 4, Fixed)),
             (Recipe::Xor, cost(28, 11, Input)),
@@ -264,6 +325,16 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv32i,
+        product15: &[
+            (Recipe::Xor, cost(76, 19, Unknown)),
+            (Recipe::Original, cost(100, 25, Unknown)),
+            (Recipe::Halve, cost(120, 30, Fixed)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(72, 18, Unknown)),
+            (Recipe::Original, cost(100, 25, Unknown)),
+            (Recipe::Halve, cost(116, 29, Fixed)),
+        ],
         difference: &[
             (Recipe::Original, cost(36, 9, Input)),
             (Recipe::Xor, cost(48, 12, Fixed)),
@@ -293,6 +364,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv32imac,
+        product15: &[
+            (Recipe::Xor, cost(26, 10, Fixed)),
+            (Recipe::Original, cost(50, 16, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(24, 9, Fixed)),
+            (Recipe::Original, cost(50, 16, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(26, 9, Input)),
             (Recipe::Xor, cost(30, 12, Fixed)),
@@ -321,6 +400,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv64gc,
+        product15: &[
+            (Recipe::Xor, cost(20, 7, Fixed)),
+            (Recipe::Original, cost(20, 7, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(22, 8, Fixed)),
+            (Recipe::Original, cost(20, 7, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(22, 8, Input)),
             (Recipe::Xor, cost(32, 12, Fixed)),
@@ -349,6 +436,14 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Pi32v2,
+        product15: &[
+            (Recipe::Xor, cost(18, 7, Fixed)),
+            (Recipe::Original, cost(44, 15, Input)),
+        ],
+        product31: &[
+            (Recipe::Xor, cost(16, 6, Fixed)),
+            (Recipe::Original, cost(42, 14, Input)),
+        ],
         difference: &[
             (Recipe::Original, cost(28, 12, Input)),
             (Recipe::Xor, cost(24, 11, Fixed)),
@@ -435,6 +530,8 @@ impl Optimizer {
             Operation::Sum => profile.sum,
             Operation::Difference => profile.difference,
             Operation::Scale => profile.scale,
+            Operation::Product15 => profile.product15,
+            Operation::Product31 => profile.product31,
             Operation::Shift { first, second } => {
                 if !valid_shifts(first, second) {
                     return Ok(None);
@@ -536,6 +633,8 @@ impl Request {
             Operation::Sum => self.minimum(recipe, profile.sum),
             Operation::Difference => self.minimum(recipe, profile.difference),
             Operation::Scale => self.minimum(recipe, profile.scale),
+            Operation::Product15 => self.minimum(recipe, profile.product15),
+            Operation::Product31 => self.minimum(recipe, profile.product31),
             Operation::Shift { .. } => {
                 // Every immediate has the same modeled cost. Only the
                 // count preserving both the word and carry is eligible.
@@ -715,6 +814,18 @@ mod tests {
                     // on the winner, including the Armv7-M wide correction.
                     compare(Operation::Difference, Some(sum));
                     compare(Operation::Scale, Some(scale));
+
+                    for op in [Operation::Product15, Operation::Product31] {
+                        let winner = match target {
+                            Target::Thumbv6m | Target::Rv32i if constant_time => Recipe::Halve,
+                            Target::X86_64 if goal == Goal::Speed => Recipe::Original,
+                            Target::Rv64gc if op == Operation::Product31 && !secret => {
+                                Recipe::Original
+                            }
+                            _ => Recipe::Xor,
+                        };
+                        compare(op, Some(winner));
+                    }
 
                     // Armv7-A and Armv7E-M have a shorter saturating subtraction.
                     // Every other profile chooses XOR, including ties with ADD.

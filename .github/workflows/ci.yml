@@ -164,6 +164,9 @@ jobs:
           LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
             x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
+            Product riscv.ProductLoop \
+            arm.Product aarch64.Product thumbv6m.Product thumbv7m.Product thumbv7em.Product \
+            x86.Product x86_64.Product riscv.Product pi32v2.Product \
             Arm arm.Arithmetic arm.Negate arm.Add arm.Scale \
             aarch64.Negate aarch64.Add aarch64.Scale \
             thumbv6m.Arithmetic thumbv6m.Negate thumbv6m.Add thumbv6m.Scale \
@@ -182,6 +185,30 @@ jobs:
             Superoptimize.Saturation.sub_flag Superoptimize.Saturation.sub_overflow \
             Superoptimize.Saturation.sub_xor Superoptimize.Saturation.sub_blend \
             Superoptimize.Saturation.wide_sub > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Product -- \
+            Superoptimize.Saturation.product15_mask Superoptimize.Saturation.product31_mask \
+            Superoptimize.Saturation.product15_overflow Superoptimize.Saturation.product31_overflow \
+            Superoptimize.Saturation.product15_clamp Superoptimize.Saturation.product31_clamp \
+            > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport riscv.Halving -- \
+            Superoptimize.RiscV.Halving.signed15 Superoptimize.RiscV.Halving.signed31 \
+            > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Images -- \
+            Superoptimize.Arm.product15_correct Superoptimize.Arm.product31_correct \
+            Superoptimize.AArch64.product15_correct Superoptimize.AArch64.product31_correct \
+            Superoptimize.Thumbv6m.product15_correct Superoptimize.Thumbv6m.product31_correct \
+            Superoptimize.Thumbv7m.product15_correct Superoptimize.Thumbv7m.product31_correct \
+            Superoptimize.Thumbv7em.product15_correct Superoptimize.Thumbv7em.product31_correct \
+            Superoptimize.X86.product15_correct Superoptimize.X86.product31_correct \
+            Superoptimize.X86_64.product15_correct Superoptimize.X86_64.product31_correct \
+            Superoptimize.RiscV.rv32i_product15_correct Superoptimize.RiscV.rv32i_product31_correct \
+            Superoptimize.RiscV.rv32imac_product15_correct Superoptimize.RiscV.rv32imac_product31_correct \
+            Superoptimize.RiscV.rv64gc_product15_correct Superoptimize.RiscV.rv64gc_product31_correct \
+            Superoptimize.Schedule.product15_correct Superoptimize.Schedule.product31_correct \
+            > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
             Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
@@ -254,6 +281,8 @@ jobs:
             # entry point, even when its section bears another symbol's name.
             entries=(negate_ct negate_public negate_size add_ct add_mixed add_left_public
                      subtract_ct subtract_mixed subtract_left_public subtract_public subtract_size
+                     product15_ct product15_mixed product15_left_public product15_public
+                     product31_ct product31_mixed product31_left_public product31_public
                      scale_ct scale_x_public scale_factor_public scale_public)
             for entry in "${entries[@]}"; do
               symbol=$(nm -jg --defined-only "$object" | grep "[0-9]$entry")
@@ -267,6 +296,14 @@ jobs:
             cmp .lake/subtract_ct.bin .lake/subtract_mixed.bin
             cmp .lake/subtract_ct.bin .lake/subtract_left_public.bin
             cmp .lake/subtract_public.bin .lake/subtract_size.bin
+            for op in product15 product31; do
+              cmp ".lake/${op}_ct.bin" ".lake/${op}_mixed.bin"
+              cmp ".lake/${op}_ct.bin" ".lake/${op}_left_public.bin"
+              # Only the all-public RV64GC Q31 case keeps LLVM's branch.
+              if [[ "$target" != riscv64gc-* || "$op" != product31 ]]; then
+                cmp ".lake/${op}_ct.bin" ".lake/${op}_public.bin"
+              fi
+            done
             cmp .lake/scale_ct.bin .lake/scale_x_public.bin
             cmp .lake/scale_ct.bin .lake/scale_factor_public.bin
             cmp .lake/scale_ct.bin .lake/scale_public.bin

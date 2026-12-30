@@ -18,6 +18,7 @@ code under review.
 | Does the candidate meet the cost and disclosure limits? | [`fits`](policy.shk) | [Decision and minimum](../lean/superoptimize/Policy.lean) |
 | Can one shift replace two, preserving carry? | [Decoded fields](pi32v2/asr.shk) and [instruction bytes](pi32v2/asr-bytes.shk) | [Shift search](../lean/superoptimize/pi32v2/Shift.lean) |
 | Do the instructions implement saturating addition and fixed-point scaling? | [All eleven targets](#how-do-the-targets-add-and-scale) | [Shared arithmetic](../lean/superoptimize/Saturation.lean) |
+| Which signed fractional products overflow? | [Q15 and Q31 patterns](#how-do-the-targets-multiply-by-signed-fractions) | [Product bounds and correction](../lean/superoptimize/Product.lean) |
 
 The [Rust macro](../rust/superoptimize/) runs `fits` on the build host
 and uses a generated evaluator for the decoded shift rule. We run the
@@ -85,6 +86,50 @@ Each cell links to the pattern and the value proof for the complete
 | RV32IMAC | [30 bytes](rv32imac/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [38 bytes](rv32imac/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [30 bytes](rv32imac/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | RV64GC | [32 bytes](rv64gc/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [30 bytes](rv64gc/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [32 bytes](rv64gc/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [24 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
+
+## How do the targets multiply by signed fractions?
+
+The [Rust probes](../tests/superoptimize/probes/product.rs) multiply
+a signed 32-bit word by a coefficient in the range [-1, 1). In Q15
+the coefficient is an `i16` divided by 2^15. In Q31 it is an `i32`
+divided by 2^31. Both probes round down and saturate to `i32`.
+For example, multiplying -3 by one half gives -2 in both formats.
+
+The [pi32v2 Q31 pattern](pi32v2/product31.shk) checks a signed
+multiply and a shift of the register pair. Why do the following
+two XORs suffice? For a result that fits, the high word is the
+replicated sign of the low word. XOR cancels those two copies.
+At the only overflow, `i32::MIN` times -1, the high word is zero
+and the low word is `0x80000000`. XOR with its replicated sign
+gives `0x7fffffff`.
+
+Each cell below links to the complete `product15_ct` or `product31_ct`
+pattern for two secret operands. The [driver](../lean/superoptimize/Images.lean)
+checks these 22 functions alongside the 44 earlier probes, for a total
+of 66. Sizes include the return and count each loop body once.
+
+| Profile | Q15 | Q31 | Lean model |
+| --- | --- | --- | --- |
+| Armv7-A (A32) | [40 bytes](arm/product15.shk) | [32 bytes](arm/product31.shk) | [Long multiply](../lean/superoptimize/arm/Product.lean) |
+| AArch64 | [28 bytes](aarch64/product15.shk) | [24 bytes](aarch64/product31.shk) | [Wide shift](../lean/superoptimize/aarch64/Product.lean) |
+| Thumbv6-M | [90 bytes](thumbv6m/product15.shk) | [88 bytes](thumbv6m/product31.shk) | [Paired averages](../lean/superoptimize/thumbv6m/Product.lean) |
+| Thumbv7-M | [28 bytes](thumbv7m/product15.shk) | [24 bytes](thumbv7m/product31.shk) | [Long multiply](../lean/superoptimize/thumbv7m/Product.lean) |
+| Thumbv7E-M | [28 bytes](thumbv7em/product15.shk) | [24 bytes](thumbv7em/product31.shk) | [Shared Thumb-2 code](../lean/superoptimize/thumbv7em/Product.lean) |
+| x86 | [24 bytes](x86/product15.shk) | [20 bytes](x86/product31.shk) | [i686](../lean/superoptimize/x86/Product.lean) |
+| x86-64 | [30 bytes](x86_64/product15.shk) | [29 bytes](x86_64/product31.shk) | [x86-64](../lean/superoptimize/x86_64/Product.lean) |
+| RV32I | [120 bytes](rv32i/product15.shk) | [116 bytes](rv32i/product31.shk) | [Single averages](../lean/superoptimize/riscv/ProductLoop.lean) |
+| RV32IMAC | [26 bytes](rv32imac/product15.shk) | [24 bytes](rv32imac/product31.shk) | [Two multiply instructions](../lean/superoptimize/riscv/Product.lean) |
+| RV64GC | [20 bytes](rv64gc/product15.shk) | [22 bytes](rv64gc/product31.shk) | [One multiply instruction](../lean/superoptimize/riscv/Product.lean) |
+| pi32v2 | [18 bytes](pi32v2/product15.shk) | [16 bytes](pi32v2/product31.shk) | [Register pair](../lean/superoptimize/pi32v2/Product.lean) |
+
+Two targets normally call a helper for the wide multiplication.
+The trace model leaves these helpers unclassified. The constant-time
+probes use 31 averages and a saturating subtraction instead. Look at
+the [RV32I branch](rv32i/product31.shk) after each average and the
+[Thumb-1 branch](thumbv6m/product31.shk) between two averages. The
+[loop proofs](../lean/superoptimize/#why-do-the-loops-take-different-numbers-of-passes)
+explain how both branches can depend solely on a public counter even
+when the operands are secret.
 
 Keep shared predicates here. Put instruction patterns under the
 architecture name and use the operation as the filename. For example,

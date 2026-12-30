@@ -130,8 +130,12 @@ Only a final RTS can return a value. -/
 def result : List UInt8 → Regs → Option Int
   | [0x80, 0x00], r => some (r 0).toInt
   | 0xa1 :: 0xe0 :: 0 :: 0 :: rest, r => result rest (put r 1 (0 - r 0))
-  | 0xf8 :: 0xe1 :: 0x10 :: 0x10 :: 0xd0 :: 0xe1 :: 7 :: 0x0c :: rest, r =>
-    let q := ((r 1).signExtend 64 * (r 0).signExtend 64).sshiftRight 7
+  | 0xf8 :: 0xe1 :: 0x10 :: 0x10 :: 0xd0 :: 0xe1 :: a :: b :: rest, r => do
+    -- The pair shift splits its count across two bytes. Restrict the
+    -- decoder to the three immediates used by the measured products.
+    guard ((a = 7 ∧ b = 12) ∨ (a = 15 ∧ (b = 12 ∨ b = 13)))
+    let n := a.toNat + 16 * (b.toNat % 2)
+    let q := ((r 1).signExtend 64 * (r 0).signExtend 64).sshiftRight n
     result rest (put (put r 0 (q.setWidth 32)) 1 ((q.sshiftRight 32).setWidth 32))
   | 0x90 :: 0xe1 :: 0x21 :: 0x31 :: rest, r => result rest (put r 3 (r 2 ^^^ r 1))
   | 0x90 :: 0xe1 :: 0x21 :: 0x30 :: rest, r => result rest (put r 3 (r 2 ^^^ r 0))
@@ -141,6 +145,7 @@ def result : List UInt8 → Regs → Option Int
     -- the ISA model. Any other halfword fails to decode.
     let next ← match lo, hi with
       | 0x11, 0x17 => some (put r 1 (((r 1).setWidth 8).setWidth 32))
+      | 0x99, 0x17 => some (put r 1 (((r 1).setWidth 16).signExtend 32))
       | 0x12, 0x1c => some (put r 2 (r 1 + r 0))
       | 0x0a, 0x1e => some (put r 2 (r 0 - r 1))
       | 0xb0, 0x19 => some (put r 0 (r 0 &&& r 3))

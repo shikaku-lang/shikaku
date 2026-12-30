@@ -1,0 +1,83 @@
+// Does this RV32I product iterate over exactly 31 fractional bits?
+// The only branch compares the previous counter with 2^30. Read
+// complete little-endian words, including the signed correction.
+struct Probe {
+    code: [u8; 116],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // LI a2, 0 initializes the sum. LI a4, 1 and LUI a3, 0x40000
+        // set the first and final one-bit counters.
+        19: u8, 6: u8, 0: u8, 0: u8,
+        19: u8, 7: u8, start: uint<4>, 0: uint<4>, 0: u8,
+        183: u8, 6: u8, 0: u8, stop: u8,
+
+        // SLLI and SRAI broadcast the low bit of a1 to a5. Save
+        // the counter in a6 before reusing a4 for the common bits.
+        147: u8, 151: u8, select: uint<4>, 5: uint<4>, 1: u8,
+        147: u8, 215: u8, broadcast: uint<4>, 7: uint<4>, 65: u8,
+        19: u8, 8: u8, 7: u8, 0: u8,
+        179: u8, 247: u8, x: uint<4>, 7: uint<4>, 0: u8,
+
+        // AND and XOR split the common and differing bits. ADD the
+        // common bits to half the differences, rounding down.
+        51: u8, 247: u8, part: uint<4>, 7: uint<4>, 0: u8,
+        51: u8, 198: u8, previous: uint<4>, 7: uint<4>, 0: u8,
+        147: u8, 87: u8, top: uint<4>, 8: uint<4>, 1: u8,
+        19: u8, 86: u8, halve: uint<4>, 6: uint<4>, 64: u8,
+        51: u8, 6: u8, half: uint<4>, 7: uint<4>, 0: u8,
+
+        // SLLI and OR complete the rotation begun by SRLI above.
+        // Shift a1 and branch back 48 bytes if a6 differs from a3.
+        19: u8, 23: u8, advance: uint<4>, 8: uint<4>, 0: u8,
+        51: u8, 103: u8, wrap: uint<4>, 7: uint<4>, 0: u8,
+        147: u8, 213: u8, next: uint<4>, 5: uint<4>, 64: u8,
+        227: u8, 24: u8, limit: uint<4>, 8: uint<4>, 252: u8,
+
+        // AND selects x on a negative coefficient and zero otherwise.
+        // SUB a1, a2, a0. Compare both signs with that of a2.
+        51: u8, 245: u8, signed_x: uint<4>, 5: uint<4>, 0: u8,
+        179: u8, 5: u8, subtrahend: uint<4>, 6: uint<4>, 64: u8,
+        51: u8, 69: u8, lhs: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 198: u8, minuend: uint<4>, 5: uint<4>, 0: u8,
+
+        // Broadcast the overflow bit and XOR the masked correction
+        // into the wrapped difference before JALR x0, 0(ra).
+        183: u8, 6: u8, 0: u8, 128: u8,
+        51: u8, 117: u8, 166: u8, 0: u8,
+        19: u8, 214: u8, 245: u8, 65: u8,
+        179: u8, 198: u8, 213: u8, 0: u8,
+        51: u8, 198: u8, 198: u8, 0: u8,
+        19: u8, 85: u8, 245: u8, 65: u8,
+        51: u8, 117: u8, correction: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 69: u8, difference: uint<4>, 5: uint<4>, 0: u8,
+        103: u8, 128: u8, 0: u8, 0: u8,
+    ] = p.code;
+
+    require start == 1;
+    require stop == 64;
+    require limit == 13;
+    require advance == start;
+    require halve == start;
+    require next == start;
+    require select == 15;
+    require broadcast == select;
+    require top == select;
+    require wrap == 15;
+
+    require x == 10;
+    require part == 12;
+    require previous == part;
+    require half == part;
+    require signed_x == x;
+    require subtrahend == x;
+    require lhs == part;
+    require minuend == part;
+    require correction == part;
+    require difference == 11;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}
