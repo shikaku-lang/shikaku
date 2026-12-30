@@ -303,6 +303,8 @@ private def checkBindings : IO Unit := do
     let .ok checked := Surface.checkNamed source | throw <| IO.userError "invalid entry"
     if let .ok _ := Rust.bindings source then
       throw <| IO.userError s!"unexpected Rust support for {checked.inputs.name}"
+    if let .ok _ := Rust.aot source then
+      throw <| IO.userError s!"unexpected direct Rust support for {checked.inputs.name}"
     return checked.inputs
   let lease ← inspect (← IO.FS.readFile "../examples/lease.shk")
   let some (path, field) := lease.slot "id" 3 | throw <| IO.userError "missing unused ID"
@@ -333,6 +335,21 @@ private def checkBindings : IO Unit := do
       out != (← emit (change "a.type = word:255; b.type = word:1;")) &&
       out.contains "pub r#type: u64" && out.contains "[u64; 256]" do
     throw <| IO.userError "unstable or truncated Rust layout"
+
+  -- A slot swap can reorder the narrow guards. It must preserve
+  -- the named comparison, both guards, and the const signature.
+  for input in [source, change "a.type = word:255; b.type = word:1;"] do
+    let direct ← IO.ofExcept (Rust.aot input)
+    unless direct.contains "pub const fn ordered(" &&
+        direct.contains "self.a.r#type < self.b.r#type" &&
+        direct.contains "self.a.r#type <= 15u64" && direct.contains "self.b.r#type <= 15u64" &&
+        !direct.contains "PROGRAM" && !direct.contains "pack(" do
+      throw <| IO.userError "direct Rust retained a table layout or lost field identity"
+  let ids ← IO.ofExcept (Rust.aot (source.replace "a.type < b.type" "a.spare == b.spare"))
+  unless ids.contains "pub fn ordered(" do
+    throw <| IO.userError "ID comparison is unavailable in a Rust 1.85 constant"
+  if let .ok _ := Rust.aot (source.replace "ordered" "self") then
+    throw <| IO.userError "unsupported method name"
 
   -- A spare ID still appears in the record. Only comparing it needs
   -- array equality, which Rust 1.85 cannot call during constant evaluation.
@@ -368,6 +385,8 @@ private def checkBindings : IO Unit := do
   discard <| inspect ((source.replace "spare: id" "spare: [u8; 4]").replace "id:" "bytes:")
   discard <| inspect ("struct Inner { value: id } " ++
     ((source.replace "spare: id" "spare: Inner").replace ".spare =" ".spare.value ="))
+  if let .ok _ := Rust.aot (← IO.FS.readFile "../examples/status.core.shk") then
+    throw <| IO.userError "accepted unnamed inputs for direct Rust"
   if let .ok _ := Rust.bindings (← IO.FS.readFile "../examples/status.core.shk") then
     throw <| IO.userError "accepted unnamed inputs"
 

@@ -34,7 +34,7 @@ private def typeName (ty : TypeExpr) : Result String := do
 
 /-- Escape Rust keywords without changing the field's identity. The
 four path keywords and lone underscore cannot be raw identifiers. -/
-private def fieldName (key : String) : Result String := do
+def fieldName (key : String) : Result String := do
   if ["_", "self", "Self", "super", "crate"].contains key then
     throw s!"unsupported Rust field name '{key}'"
   if ["as", "async", "await", "break", "const", "continue", "dyn", "else",
@@ -86,6 +86,13 @@ private def declarations (host : Interface) : Result String := do
     out := out ++ "pub struct " ++ key ++ " {\n" ++ fields ++ "}\n\n"
   return out ++ "pub struct Inputs {\n" ++ params ++ "}\n\n"
 
+/-- Read a checked flat field, unwrapping a nominal type only where
+the expression needs its scalar representation. The direct backend and
+the table packer must use the same spelling for Rust keywords. -/
+def access (root part : String) (field : Field) : Result String := do
+  let unwrap := if field.ty == field.storage then "" else ".0"
+  return s!"self.{← fieldName root}.{← fieldName part}{unwrap}"
+
 /-- A read at 255 requires 256 slots, so count in Nat. Trailing
 unused fields stay in the records but need no space in the VM. -/
 private def packed (host : Interface) (table : String) (size : Nat) (pad : String) :
@@ -95,8 +102,7 @@ private def packed (host : Interface) (table : String) (size : Nat) (pad : Strin
     let some ((root, part), field) := host.slot table i | do
       items := items.push pad
       continue
-    let unwrap := if field.ty == field.storage then "" else ".0"
-    items := items.push s!"self.{← fieldName root}.{← fieldName part}{unwrap}"
+    items := items.push (← access root part field)
   if items.isEmpty then return "[]"
   let inline := "[" ++ String.intercalate ", " items.toList ++ "]"
   if inline.length ≤ 60 then return inline
@@ -185,10 +191,19 @@ private def listing (host : Interface) (ops : List Op) (bytes : List UInt8) : Re
     out := out ++ s!"    const {key}: u8 = {value};\n"
   return out ++ "\n    &[\n" ++ body ++ "    ]\n};\n"
 
-/-- Assemble once, then specialize those exact bytes. Take only source
-and an optional output file stem, so the caller cannot attach one
-checked layout to another program with the same input counts. -/
-private def generate (source : String) (stem : Option String) : Result (String × String) := do
+/-- Both Rust backends start with the same checked interface, bytes,
+and specialized expression. Keep the original tree for opcode listings. -/
+structure Prepared where
+  host : Interface
+  records : String
+  tree : Expr .flag
+  bytes : List UInt8
+  policy : Expr .flag
+  shape : InputShape
+
+/-- Assemble and specialize one checked entry. Verify that each
+remaining load can be resolved to a field of that same entry. -/
+def prepare (source : String) : Result Prepared := do
   let checked ← checkNamed source
   let tree ← checked.scalarPolicy
   let some bytes := assemble tree
@@ -201,7 +216,12 @@ private def generate (source : String) (stem : Option String) : Result (String �
   -- predicate. Reject an inconsistent layout before printing arrays.
   let ops := compile policy
   unless ops.all host.coversLoad do throw "unbound load in specialized entry"
-  let s := requiredInputs ops
+  return ⟨host, records, tree, bytes, policy, requiredInputs ops⟩
+
+/-- Print the table adapter and its bytecode, optionally splitting
+the instructions into a second file. -/
+private def generate (source : String) (stem : Option String) : Result (String × String) := do
+  let ⟨host, records, tree, bytes, policy, s⟩ ← prepare source
   let flags ← packed host "flag" s.flags "false"
   let words ← packed host "word" s.words "0"
   let ids ← packed host "id" s.ids "[0; 16]"

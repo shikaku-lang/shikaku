@@ -1,4 +1,4 @@
-import Shikaku.Bindings
+import Shikaku.Aot
 import Shikaku.ByteFrontend
 import Shikaku.Interface
 import Shikaku.Wasm
@@ -12,6 +12,7 @@ After `lake build`, run these commands from `lean/`.
 lake env lean --run Main.lean compile ../examples/grant.shk .lake/grant.shkc
 lake env lean --run Main.lean inspect .lake/grant.shkc
 lake env lean --run Main.lean specialize .lake/grant.shkc .lake/grant.rs
+lake env lean --run Main.lean aot ../examples/quota.shk .lake/quota_aot.rs
 lake env lean --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
 lake env lean --run Main.lean interface ../examples/status.shk .lake/status.shki
 lake env lean --run Main.lean wasm .lake/grant.shkc .lake/grant.wasm
@@ -195,7 +196,7 @@ private def writeBinary (input output : String)
   | .ok code => IO.FS.writeBinFile output ⟨code.toArray⟩
 
 /-- `check` validates named source without asking a backend to emit
-it. Both `bindings` and `interface` need named source to recover nominal
+it. `aot`, `bindings`, and `interface` need named source to recover nominal
 types. The compiler accepts either syntax. Inspection accepts all three
 formats, while Rust and Wasm specialization require marker 01. -/
 def main (args : List String) : IO Unit := do
@@ -204,6 +205,11 @@ def main (args : List String) : IO Unit := do
     match Surface.checkNamed (← readSource input) with
     | .error msg => throw <| IO.userError s!"{input}: {msg}"
     | .ok entry => IO.println s!"checked named policy: {entry.contracts.length} byte inputs"
+
+  | ["aot", input, output] =>
+    match Rust.aot (← readSource input) with
+    | .error msg => throw <| IO.userError s!"{input}: {msg}"
+    | .ok moduleText => IO.FS.writeFile output moduleText
 
   | ["bindings", input, output] =>
     match Rust.bindings (← readSource input) with
@@ -236,4 +242,4 @@ def main (args : List String) : IO Unit := do
 
   | _ =>
     throw <| IO.userError
-      "usage: lake env lean --run Main.lean (check INPUT | compile INPUT OUTPUT | interface INPUT OUTPUT | bindings INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"
+      "usage: lake env lean --run Main.lean (check INPUT | compile INPUT OUTPUT | interface INPUT OUTPUT | bindings INPUT OUTPUT | aot INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"

@@ -375,6 +375,12 @@ jobs:
           cmp .lake/quota.rs ../rust/tests/fixtures/quota.rs
           lake env lean -DwarningAsError=true --run Main.lean specialize ../narrow.shkc .lake/narrow.rs
           cmp .lake/narrow.rs ../rust/tests/fixtures/narrow.rs
+      - name: Regenerate the named Rust predicates
+        run: |
+          for name in quota narrow upload status; do
+            lake env lean -DwarningAsError=true --run Main.lean aot "../examples/$name.shk" ".lake/${name}_aot.rs"
+            cmp ".lake/${name}_aot.rs" "../rust/tests/fixtures/${name}_aot.rs"
+          done
       - name: Check typed Rust bindings and reject swapped clocks
         run: |
           lake env lean -DwarningAsError=true --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs

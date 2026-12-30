@@ -7,7 +7,7 @@ if the reader is still entitled to it. Where should that rule live?
 | Goal | Use Shikaku as | What you ship |
 | --- | --- | --- |
 | Load a different reviewed policy without rebuilding the host | [An embedded VM](#embed-the-vm) | The `shikaku` crate and selected bytecode |
-| Bake one rule into a binary | [A Rust code generator](#generate-typed-rust-bindings) | A compiled Rust function |
+| Bake one rule into a binary | [A Rust code generator](#generate-a-named-rust-predicate) | A compiled Rust function |
 | Check an existing implementation against a rule | [A model for Kani](#model-check-rust) | Your own code. The model can stay in tests. |
 
 These are separate choices. You can use the VM in a test harness, check
@@ -122,6 +122,62 @@ The application supplied attributes describing an action and used the
 answer to decide what to do. Here the [Rust application](../rust/examples/status.rs)
 owns the snapshot and the send decision. The VM sees only indexed values.
 For a smaller copyable integration, see the [Rust quick start](../rust/README.md#quick-start).
+
+## Generate a named Rust predicate
+
+When the policy is fixed at build time, generate a plain Rust module
+from its named source. From `lean/`, regenerate the checked-in example
+and compare it with the file that Cargo builds.
+
+```sh
+lake env lean --run Main.lean aot ../examples/status.shk .lake/status_aot.rs
+cmp .lake/status_aot.rs ../rust/tests/fixtures/status_aot.rs
+```
+
+Read [the result](../rust/tests/fixtures/status_aot.rs) alongside
+[the policy](../examples/status.shk). The entry name becomes a method
+on `Inputs`. The caller builds `grant`, `request`, and `facts` and calls
+`inputs.status()`. Follow the two clocks through the method. Their
+nominal wrappers keep a `Tick` distinct from a `Timestamp` until the
+comparison reads the underlying words.
+
+The compiler assembles and specializes the same scalar program as
+the VM path, then resolves each load back to its field. The module
+contains no slot arrays, bytecode, or interpreter. It works in
+`no_std` code without dependencies. The inputs must be complete and
+all computations are pure and total. Rust can therefore short-circuit
+a Boolean expression without hiding a missing input. This preserves
+the decision. The execution trace can differ.
+
+On Rust 1.85, comparing identifier arrays requires a runtime method.
+A rule that only reads flags and words can run during constant
+evaluation. For example, put [the generated quota](../rust/tests/fixtures/quota_aot.rs)
+in `quota.rs` next to this caller.
+
+```rust
+mod quota;
+
+const CHECK: bool = quota::Inputs {
+    q: quota::Quota {
+        used: u64::MAX,
+        request: 1,
+        limit: u64::MAX,
+    },
+}
+.fits();
+
+const _: () = assert!(!CHECK);
+```
+
+Widening both addends before adding rules out a wrap to zero. For
+[narrow inputs](../rust/tests/fixtures/narrow_aot.rs), the method also
+checks the full host words against the declared widths. Passing 16
+in a four-bit field still causes denial.
+
+Both named Rust modes currently require flat, non-generic records
+with scalar fields. They reject unsupported names, enum selectors,
+and binary patterns. Use `bindings` when the same host needs to run
+the VM, or `specialize` when only the serialized program is available.
 
 ## Generate typed Rust bindings
 

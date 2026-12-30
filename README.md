@@ -197,7 +197,7 @@ across hosts. Incompatible changes remain possible.
 | I want to... | Start here |
 | --- | --- |
 | Check existing Rust code against an executable rule | [Model checking with Kani](docs/THREE-WAYS.md#model-check-rust) |
-| Build a fixed policy into an application | [Generate typed Rust bindings](docs/THREE-WAYS.md#generate-typed-rust-bindings) from source or [a Rust function](docs/THREE-WAYS.md#generate-a-rust-function) from bytecode |
+| Build a fixed policy into an application | [Generate a named Rust predicate](docs/THREE-WAYS.md#generate-a-named-rust-predicate) directly from source or [specialize existing bytecode](docs/THREE-WAYS.md#generate-a-rust-function) |
 | Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
 | Compare borrowed byte inputs or check an upload range | [Use the Rust byte input API](rust/README.md#borrowed-byte-inputs) |

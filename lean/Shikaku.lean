@@ -1,3 +1,4 @@
+import Shikaku.Aot
 import Shikaku.Bindings
 import Shikaku.ByteCorrect
 import Shikaku.ByteFrontend
@@ -40,6 +41,8 @@ The names below give several ways to explore the language.
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
   [Bindings](Shikaku/Bindings.lean) also uses the named entry to keep
   `Tick` and `Timestamp` distinct when constructing the input tables.
+  [Aot](Shikaku/Aot.lean) emits a named Rust method that reads the
+  same fields directly, without constructing tables or shipping bytecode.
   [Wasm](Shikaku/Wasm.lean) compiles the same tree to a binary module.
 * Start with a type. [Inference](Shikaku/Surface/Infer.lean) checks
   that two leases agree on a resource type. [Lease](Shikaku/Lease.lean)

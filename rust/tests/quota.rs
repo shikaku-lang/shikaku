@@ -4,6 +4,8 @@
 
 use shikaku::{Error, Facts, Program, Requirements};
 
+#[path = "fixtures/quota_aot.rs"]
+mod direct;
 #[path = "fixtures/quota.rs"]
 mod generated;
 #[path = "fixtures/quota_cases.rs"]
@@ -52,6 +54,15 @@ fn comparison_agrees_with_wide_sum() {
         assert_eq!(strict.evaluate(facts, 4), Ok(total < limit), "{words:?}");
         assert_eq!(program.evaluate(facts, 4), Ok(expected), "{words:?}");
         assert_eq!(window.evaluate(facts, 9), Ok(expected), "{words:?}");
+        let [used, request, limit] = words;
+        let inputs = direct::Inputs {
+            q: direct::Quota {
+                used,
+                request,
+                limit,
+            },
+        };
+        assert_eq!(inputs.fits(), expected, "{words:?}");
         assert_eq!(generated::allowed([], words, []), expected, "{words:?}");
     });
 }
