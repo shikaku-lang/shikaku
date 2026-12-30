@@ -70,21 +70,21 @@ scaling expression. For `constant_time`, the
 multiply at all.
 
 Each cell links to the pattern and the value proof for the complete
-`add_ct` or `scale_ct` function. Sizes include the return.
+`add_ct`, `subtract_ct`, or `scale_ct` function. Sizes include the return.
 
-| Profile | Saturating addition | Fixed-point scaling |
-| --- | --- | --- |
-| Armv7-A (A32) | [16 bytes](arm/add.shk) ([proof](../lean/superoptimize/arm/Add.lean)) | [56 bytes](arm/scale.shk) ([proof](../lean/superoptimize/arm/Scale.lean)) |
-| AArch64 | [20 bytes](aarch64/add.shk) ([proof](../lean/superoptimize/aarch64/Add.lean)) | [40 bytes](aarch64/scale.shk) ([proof](../lean/superoptimize/aarch64/Scale.lean)) |
-| Thumbv6-M | [30 bytes](thumbv6m/add.shk) ([proof](../lean/superoptimize/thumbv6m/Add.lean)) | [52 bytes](thumbv6m/scale.shk) ([proof](../lean/superoptimize/thumbv6m/Scale.lean)) |
-| Thumbv7-M | [30 bytes](thumbv7m/add.shk) ([proof](../lean/superoptimize/thumbv7m/Add.lean)) | [40 bytes](thumbv7m/scale.shk) ([proof](../lean/superoptimize/thumbv7m/Scale.lean)) |
-| Thumbv7E-M | [10 bytes](thumbv7em/add.shk) ([proof](../lean/superoptimize/thumbv7em/Add.lean)) | [40 bytes](thumbv7em/scale.shk) ([proof](../lean/superoptimize/thumbv7em/Scale.lean)) |
-| x86 | [26 bytes](x86/add.shk) ([proof](../lean/superoptimize/x86/Add.lean)) | [36 bytes](x86/scale.shk) ([proof](../lean/superoptimize/x86/Scale.lean)) |
-| x86-64 | [17 bytes](x86_64/add.shk) ([proof](../lean/superoptimize/x86_64/Add.lean)) | [41 bytes](x86_64/scale.shk) ([proof](../lean/superoptimize/x86_64/Scale.lean)) |
-| RV32I | [48 bytes](rv32i/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [244 bytes](rv32i/scale.shk) ([proof](../lean/superoptimize/riscv/ScaleByte.lean)) |
-| RV32IMAC | [30 bytes](rv32imac/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [38 bytes](rv32imac/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) |
-| RV64GC | [32 bytes](rv64gc/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [30 bytes](rv64gc/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) |
-| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) |
+| Profile | Saturating addition | Fixed-point scaling | Saturating subtraction |
+| --- | --- | --- | --- |
+| Armv7-A (A32) | [16 bytes](arm/add.shk) ([proof](../lean/superoptimize/arm/Add.lean)) | [56 bytes](arm/scale.shk) ([proof](../lean/superoptimize/arm/Scale.lean)) | [16 bytes](arm/subtract.shk) ([proof](../lean/superoptimize/arm/Subtract.lean)) |
+| AArch64 | [20 bytes](aarch64/add.shk) ([proof](../lean/superoptimize/aarch64/Add.lean)) | [40 bytes](aarch64/scale.shk) ([proof](../lean/superoptimize/aarch64/Scale.lean)) | [20 bytes](aarch64/subtract.shk) ([proof](../lean/superoptimize/aarch64/Subtract.lean)) |
+| Thumbv6-M | [30 bytes](thumbv6m/add.shk) ([proof](../lean/superoptimize/thumbv6m/Add.lean)) | [52 bytes](thumbv6m/scale.shk) ([proof](../lean/superoptimize/thumbv6m/Scale.lean)) | [30 bytes](thumbv6m/subtract.shk) ([proof](../lean/superoptimize/thumbv6m/Subtract.lean)) |
+| Thumbv7-M | [30 bytes](thumbv7m/add.shk) ([proof](../lean/superoptimize/thumbv7m/Add.lean)) | [40 bytes](thumbv7m/scale.shk) ([proof](../lean/superoptimize/thumbv7m/Scale.lean)) | [30 bytes](thumbv7m/subtract.shk) ([proof](../lean/superoptimize/thumbv7m/Subtract.lean)) |
+| Thumbv7E-M | [10 bytes](thumbv7em/add.shk) ([proof](../lean/superoptimize/thumbv7em/Add.lean)) | [40 bytes](thumbv7em/scale.shk) ([proof](../lean/superoptimize/thumbv7em/Scale.lean)) | [10 bytes](thumbv7em/subtract.shk) ([proof](../lean/superoptimize/thumbv7em/Subtract.lean)) |
+| x86 | [26 bytes](x86/add.shk) ([proof](../lean/superoptimize/x86/Add.lean)) | [36 bytes](x86/scale.shk) ([proof](../lean/superoptimize/x86/Scale.lean)) | [27 bytes](x86/subtract.shk) ([proof](../lean/superoptimize/x86/Subtract.lean)) |
+| x86-64 | [17 bytes](x86_64/add.shk) ([proof](../lean/superoptimize/x86_64/Add.lean)) | [41 bytes](x86_64/scale.shk) ([proof](../lean/superoptimize/x86_64/Scale.lean)) | [18 bytes](x86_64/subtract.shk) ([proof](../lean/superoptimize/x86_64/Subtract.lean)) |
+| RV32I | [48 bytes](rv32i/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [244 bytes](rv32i/scale.shk) ([proof](../lean/superoptimize/riscv/ScaleByte.lean)) | [48 bytes](rv32i/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
+| RV32IMAC | [30 bytes](rv32imac/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [38 bytes](rv32imac/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [30 bytes](rv32imac/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
+| RV64GC | [32 bytes](rv64gc/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [30 bytes](rv64gc/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [32 bytes](rv64gc/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
+| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [24 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
 
 Keep shared predicates here. Put instruction patterns under the
 architecture name and use the operation as the filename. For example,

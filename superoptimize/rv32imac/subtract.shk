@@ -1,0 +1,47 @@
+// Does RV32IMAC test whether a1 and the difference both differ
+// in sign from a0? Compressed register indices start at x8.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // SUB a2, a0, a1. C.XOR compares a1 with a0, then a0 with a2.
+        51: u8, 6: u8, y: uint<4>, 5: uint<4>, 64: u8,
+        5: uint<3>, x: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, difference: uint<3>, 1: uint<2>, 141: u8,
+
+        // LUI loads MIN into a3. C.AND combines the comparisons.
+        // SRAI broadcasts the sign of a2.
+        183: u8, 6: u8, 0: u8, 128: u8,
+        3: uint<3>, other: uint<3>, 1: uint<2>, 141: u8,
+        147: u8, 85: u8, sign_shift: uint<4>, 6: uint<4>, 65: u8,
+
+        // Form the correction in a1 and the overflow mask in a0.
+        5: uint<3>, original: uint<3>, 1: uint<2>, 142: u8,
+        5: uint<3>, delta: uint<3>, 1: uint<2>, 141: u8,
+        0: uint<1>, mask_shift: uint<5>, 1: uint<2>, 133: u8,
+
+        // C.AND, C.XOR, and C.JR return the corrected difference.
+        3: uint<3>, correction: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, output: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require y == 11;
+    require x == 2;
+    require difference == 4;
+    require original == difference;
+    require output == difference;
+    require other == 3;
+    require delta == 5;
+    require correction == other;
+
+    // SRAI supplies a high bit of 16, C.SRAI the entire count.
+    require sign_shift == 15;
+    require mask_shift == 31;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

@@ -202,11 +202,42 @@ rejects a secret one. CI passes `--cfg probe_rejection` to the probe
 crate on these three targets and requires the policy diagnostic for
 secret magnitude. On RV32I the constant-time scaling request now succeeds.
 
+## Can subtraction reuse the same three gates?
+
+Compare the [subtraction probes](subtract.rs). For `z = x.wrapping_sub(y)`,
+overflow requires a sign change between x and z and opposite signs for
+x and y. The [proof](../../../lean/superoptimize/Subtract.lean) includes
+the case `y == i32::MIN`. Each cell below counts bytes / instructions.
+The last column is the measured `subtract_ct` function with two secrets.
+
+| Target | Original | XOR | Blend | Secret |
+| --- | ---: | ---: | ---: | ---: |
+| Armv7-A (A32) | 16 / 4 | 40 / 10 | 40 / 10 | 16 / 4 |
+| AArch64 | 20 / 5 | 36 / 9 | 32 / 8 | 20 / 5 |
+| Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 20 | 30 / 15 |
+| Thumbv7-M | 18 / 7 | 28 / 11 | 28 / 11 | Wide (30 / 11) |
+| Thumbv7E-M | 10 / 4 | 28 / 11 | 28 / 11 | 10 / 4 |
+| x86 | 27 / 9 | 43 / 18 | 36 / 15 | 27 / 9 |
+| x86-64 | 18 / 7 | 33 / 14 | 26 / 11 | 18 / 7 |
+| RV32I | 36 / 9 | 48 / 12 | 40 / 10 | 48 / 12 |
+| RV32IMAC | 26 / 9 | 30 / 12 | 26 / 10 | 30 / 12 |
+| RV64GC | 22 / 8 | 32 / 12 | 28 / 10 | 32 / 12 |
+| pi32v2 | 28 / 12 | 24 / 11 | 22 / 9 | 24 / 11 |
+
+Both objectives keep the original on every target except pi32v2 when
+the inputs are public. There the 22-byte blend uses predication. Naming
+the endpoint before the last XOR in `difference_regrouped` produces the
+same predication. With either input secret, the left-associated XOR
+keeps the trace fixed at 24 bytes. Armv7-M instead uses a widened
+difference to avoid conditional execution. See [the patterns](../../../superoptimize/#how-do-the-targets-add-and-scale)
+for the exact bytes checked on each target.
+
 ## Inspect pi32v2
 
-Use [pi32v2 Rust](https://github.com/tidelands/pi32v2-rust) 1.100.1-4
-(`ed3fc0aee`) and the matching pi32v2 LLVM tools. The earlier unary
-measurements used 1.100.1-3 (`41f5fa6bd`). Both use LLVM 23.1.8. Set
+Use [pi32v2 Rust](https://github.com/tidelands/pi32v2-rust) 1.101.0-1
+(`b06238ccd`) with its matching LLVM tools. This build reproduces
+the earlier probes measured with 1.100.1-4 (`ed3fc0aee`) and 1.100.1-3
+(`41f5fa6bd`). All three use LLVM 23.1.8. Set
 `RUSTC` for the whole Cargo invocation so the host macro and target
 use the same compiler.
 

@@ -1,0 +1,35 @@
+// Does the A64 probe keep the wrapped difference unless SUBS sets V?
+// Arm DDI 0602. Read each word in increasing address order.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // SUBS W8, W0, W1 sets the flags including signed overflow.
+        0: uint<3>, difference: uint<5>, 0: u8, 0: uint<3>, rhs: uint<5>, 107: u8,
+
+        // ASR W9, W8, #31 is SBFM with imms = 31.
+        0: uint<3>, sign: uint<5>, 31: uint<6>, 1: uint<2>,
+        0: uint<3>, shift: uint<5>, 19: u8,
+
+        // EOR W9, W9, #0x80000000 flips the sign bit.
+        1: uint<3>, limit: uint<5>, 1: u8, 1: u8, 82: u8,
+
+        // CSEL W0, W9, W8, VS and RET X30.
+        32: u8, condition: uint<4>, 1: uint<4>, 4: uint<3>, fallback: uint<5>, 26: u8,
+        192: u8, 3: u8, 95: u8, 214: u8,
+    ] = p.code;
+
+    require rhs == 1;
+    require difference == 8;
+    require fallback == difference;
+    require sign == 9;
+    require limit == sign;
+    require shift == 31;
+    require condition == 6;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

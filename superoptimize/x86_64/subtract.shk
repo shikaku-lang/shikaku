@@ -1,0 +1,30 @@
+// The limit starts in EAX. CMOVNO must copy the result from EDI
+// precisely when the subtraction fits, preserving EAX on overflow.
+struct Probe {
+    code: [u8; 18],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        49: u8, 192: u8,                   // XOR EAX,EAX
+        57: u8, 3: uint<2>, right: uint<3>, left: uint<3>,
+        15: u8, 153: u8, 192: u8,          // SETNS AL
+        5: u8, 255: u8, 255: u8, 255: u8, 127: u8,
+
+        // SUB must see the same registers as CMP. Changing F7 to
+        // FE exchanges the operands, reversing the sign of the result.
+        41: u8, 3: uint<2>, rhs: uint<3>, dst: uint<3>,
+        15: u8, 65: u8, 3: uint<2>, result: uint<3>, value: uint<3>,
+        195: u8,
+    ] = p.code;
+    require left == 7;
+    require right == 6;
+    require dst == left;
+    require rhs == right;
+    require value == dst;
+    require result == 0;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

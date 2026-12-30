@@ -4,6 +4,9 @@
 
 ### Added
 
+- Optimize `i32::saturating_sub` on all eleven profiles. Check secret
+  operands against the trace policy and prove that the three-gate
+  overflow minimum also applies to subtraction.
 - Run the allocation-free search directly through `Optimizer` and
   check a recipe with `Request::verify` in constant expressions.
   Disable default features to omit the procedural macro. Existing
@@ -27,7 +30,7 @@
   multiplication helpers with unknown traces.
 - Prove the cost and disclosure policy and the minimum over a supplied
   candidate list in Lean. Check isolated functions for negation,
-  addition, and scaling on all eleven profiles with Shikaku bit patterns
+  addition, subtraction, and scaling on all eleven profiles with Shikaku bit patterns
   and Lean return-value proofs. Prove that the compiled patterns
   agree with their checked source on every input byte string.
 

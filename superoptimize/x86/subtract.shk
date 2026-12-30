@@ -1,0 +1,36 @@
+// CMP computes the sign of x - y. SUB repeats the same subtraction
+// to set OF after preparing a limit in ECX. Compare the register
+// operands so a change from subtracting y to subtracting x is caught.
+struct Probe {
+    code: [u8; 27],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        139: u8, 68: u8, 36: u8, first: u8,   // MOV EAX,[ESP+4]
+        139: u8, 84: u8, 36: u8, second: u8,  // MOV EDX,[ESP+8]
+        49: u8, 201: u8,                      // XOR ECX,ECX
+        57: u8, 3: uint<2>, right: uint<3>, left: uint<3>,
+
+        // SETNS writes one for a nonnegative wrapped difference.
+        // Adding MAX then gives MIN, the negative overflow endpoint.
+        15: u8, 153: u8, 193: u8,
+        129: u8, 193: u8, 255: u8, 255: u8, 255: u8, 127: u8,
+
+        41: u8, 3: uint<2>, rhs: uint<3>, dst: uint<3>,
+        15: u8, 64: u8, 3: uint<2>, result: uint<3>, limit: uint<3>,
+        195: u8,                              // CMOVO EAX,ECX and RET
+    ] = p.code;
+    require first == 4;
+    require second == 8;
+    require left == 0;
+    require right == 2;
+    require dst == left;
+    require rhs == right;
+    require result == dst;
+    require limit == 1;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

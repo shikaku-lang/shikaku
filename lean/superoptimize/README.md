@@ -111,6 +111,16 @@ cargo run --quiet --locked --manifest-path ../../rust/Cargo.toml -p shikaku-sat 
 cmp overflow.lrat .lake/overflow.lrat
 ```
 
+### Can a smaller circuit detect subtraction overflow?
+
+[Subtract.lean](Subtract.lean) detects overflow when the operands have
+opposite signs and the wrapped difference changes the first sign.
+Suppose a smaller circuit could compute that predicate. For any wrapping
+sum `z = x + y`, give it the signs of `z`, `y`, and `x`. These are the
+actual inputs and result of `z - y` modulo 2^32. Its overflow bit reports
+exactly the overflow of the original addition. [The relabeling proof](Overflow.lean)
+preserves the number of gates and reuses the checked refutation above.
+
 ## What do the measured instructions compute?
 
 The A32 addition and AArch64 negation functions both occupy 16 bytes.
@@ -140,13 +150,14 @@ This argument starts at the checked entry. It assumes the parser and
 type checker captured the intended policy. It covers the Lean VM.
 The separate Rust VM tests below check agreement on concrete examples.
 
-Each [profile](Images.lean) supplies all three probes. In each case
+Each [profile](Images.lean) supplies all four probes. In each case
 the observation is the signed `i32` that the caller receives.
 
 | Function | Required result | Shikaku patterns and Lean proofs |
 | --- | --- | --- |
 | `negate_ct(x)` | Clip the opposite of x to the signed word range. | [Negation](../../superoptimize/#what-does-saturating-negation-look-like) |
 | `add_ct(x, y)` | Clip the exact sum of the two signed integers. | [Saturating addition](../../superoptimize/#how-do-the-targets-add-and-scale) |
+| `subtract_ct(x, y)` | Clip the exact difference of two signed words. | [Saturating subtraction](Subtract.lean) |
 | `scale_ct(x, factor)` | Multiply `x` by the unsigned byte `factor`, divide by 128, round down, then clip. | [Fixed-point scaling](../../superoptimize/#how-do-the-targets-add-and-scale) |
 
 The input model matters. On [i686](x86/Scale.lean) the two arguments
@@ -187,16 +198,16 @@ symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
 lake env lean --run Images.lean aarch64/negate .lake/negate.bin
 ```
 
-CI rebuilds all three operations on the ten standard targets. It
+CI rebuilds all four operations on the ten standard targets. It
 compares negation across the ordinary, public, and secret builds.
-For addition it compares both builds with one public input to the
+For addition and subtraction it compares both builds with one public input to the
 build with two secret inputs. A public sum can take a different path,
 as on Thumbv7-M. For scaling all four disclosure policies currently
 produce the same code.
 
-With the three isolated functions in one directory, use
+With the four isolated functions in one directory, use
 `lake env lean --run Images.lean --target TRIPLE DIRECTORY`. The checker
-expects `negate_ct.bin`, `add_ct.bin`, and `scale_ct.bin`. CI exercises the
+expects `negate_ct.bin`, `add_ct.bin`, `subtract_ct.bin`, and `scale_ct.bin`. CI exercises the
 recorded pi32v2 functions too. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
 Set `RUSTC` to its Rust compiler and put its `ld.lld` on `PATH`.
 
@@ -207,9 +218,11 @@ cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.t
   --emit=obj="$PWD/.lake/pi.o"
 negate=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]negate_ct')
 add=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
+subtract=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]subtract_ct')
 scale=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]scale_ct')
 ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate_ct.bin
 ld.lld --gc-sections -e "$add" --oformat=binary .lake/pi.o -o .lake/add_ct.bin
+ld.lld --gc-sections -e "$subtract" --oformat=binary .lake/pi.o -o .lake/subtract_ct.bin
 ld.lld --gc-sections -e "$scale" --oformat=binary .lake/pi.o -o .lake/scale_ct.bin
 lake env lean --run Images.lean --target pi32v2-unknown-none .lake
 ```

@@ -1,0 +1,65 @@
+// How does the Thumb-1 probe keep the difference in r2 until the last EOR?
+// Read each 16-bit encoding from Arm DDI 0419 low byte first.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // PUSH saves r4 for the correction. ADD sets r7 to sp + 8.
+        208: u8, 181: u8, 2: u8, 175: u8,
+
+        // SUBS r2, r0, r1. ASR #31 and EOR compare the wrapped
+        // difference with its replicated sign.
+        1: uint<2>, x: uint<3>, difference: uint<3>, 26: u8,
+        3: uint<2>, original: uint<3>, sign: uint<3>, 23: u8,
+        1: uint<2>, value: uint<3>, delta: uint<3>, 64: u8,
+
+        // MOVS r4, #1 and LSLS r4, #31 construct the sign bit.
+        // EOR folds it into the candidate correction in r4.
+        1: u8, 4: uint<5>, one: uint<3>,
+        3: uint<2>, one_in: uint<3>, top: uint<3>, 7: u8,
+        1: uint<2>, delta_in: uint<3>, adjust: uint<3>, 64: u8,
+
+        // EOR compares x with y, then x with the difference.
+        // AND and ASR replicate the conjunction of both sign bits.
+        1: uint<2>, left: uint<3>, right: uint<3>, 64: u8,
+        1: uint<2>, stored: uint<3>, diff: uint<3>, 64: u8,
+        0: uint<2>, rhs: uint<3>, both: uint<3>, 64: u8,
+        3: uint<2>, both_in: uint<3>, mask: uint<3>, 23: u8,
+
+        // Apply the correction only where the mask is set.
+        0: uint<2>, adjust_in: uint<3>, correction: uint<3>, 64: u8,
+        1: uint<2>, low: uint<3>, result: uint<3>, 64: u8,
+        208: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require difference == 2;
+    require original == difference;
+    require sign == 3;
+    require value == difference;
+    require delta == sign;
+    require one == 4;
+    require one_in == one;
+    require top == one;
+    require delta_in == delta;
+    require adjust == top;
+
+    require left == x;
+    require right == 1;
+    require stored == difference;
+    require diff == x;
+    require rhs == right;
+    require both == diff;
+    require both_in == both;
+    require mask == both;
+    require adjust_in == adjust;
+    require correction == mask;
+    require low == difference;
+    require result == correction;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}
