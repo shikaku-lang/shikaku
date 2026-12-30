@@ -46,6 +46,13 @@ The host owns trust decisions and effects.
   [solver's refutation](docs/SAT.md) against them.
   An interrupted search leaves optimality open. Report the cost of
   checking the witness and the cost of checking optimality separately.
+- **An implementation can be optional even when its correctness specification is mandatory.**
+  Give the producer control only over the proposed witness. Fix the
+  input contract, observable behavior, and resource limits independently.
+  Prove correctness for every accepted proposal. Test an absent producer,
+  a malformed answer, and a valid answer that exceeds the budget. Use a
+  fallback only if it meets the same requirements. See the
+  [scheduling proof](docs/EXTENSIONS.md#can-a-scheduler-change-the-answer).
 - **Smart compiler, deliberately simple VM.** Lean can delegate search
   to an offline Rust solver. Emit only direct, statically bounded work
   for the Rust VM.
@@ -117,6 +124,8 @@ The host owns trust decisions and effects.
   graph. When changing scheduling, [compare both clause lists, replay
   the certificate, and regenerate it](docs/EXTENSIONS.md#reproduce-the-experiment).
   Keep the direct Lean proof independent of the solver and its encoding.
+  Check [schedule correctness](lean/Shikaku/Scheduling.lean) separately
+  from the peak. Preserve operand positions and finite input requirements.
 - Review changes to source typing, opcodes, wire bytes, costs, and stack
   limits together. Version incompatible changes. Check both interpreters,
   examples, and fixtures. Explain the invariant above each nontrivial

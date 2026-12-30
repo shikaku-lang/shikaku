@@ -594,6 +594,16 @@ constructors match. The builder can still choose the original order,
 but `Emits.unique` fails because the same expression now admits two
 different lists. Remove `swapped` and `Bool.and_comm`, then rebuild.
 
+Can the evaluator fetch both inputs and still reverse the comparison?
+Try changing [`Graph.compute`](../lean/Shikaku/Scheduling.lean)
+to pass `args` to `step` in place of `args.reverse`. Run
+`lake build Shikaku.Scheduling`. The proof of `suffix` fails when it
+tries to use `one_step`. The operands arrive in source order, but the
+stack expects the last operand on top. Comparing 12 with 20 would
+now ask whether 20 is less than 12. Restore the reversal and rebuild.
+The [eight-node experiment](EXTENSIONS.md#can-a-scheduler-change-the-answer)
+also checks the effect of an extra load on finite inputs.
+
 Can a byte program pass validation and still compute the wrong answer?
 In [the byte compiler](../lean/Shikaku/ByteCompile.lean), make every
 sum comparison strict.

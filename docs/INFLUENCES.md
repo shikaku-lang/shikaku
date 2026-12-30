@@ -8,6 +8,8 @@ If you came here from the tutorials, follow the question you just met.
   student's request for an article from her university to the publisher.
 - [Where did the instruction loop go?](#specializing-an-interpreter)
   Compare two uses of the same stack machine.
+- [Who chooses what runs first?](#cakeml-and-evaluation-order)
+  See how to give an interpreter the choices as inputs.
 - [How can a finite bound cover every input?](#looking-for-a-counterexample)
   Follow one fixed program into a Rust model checker.
 
@@ -213,6 +215,29 @@ the [VM](../rust/src/lib.rs) compares two actual words. The
 manipulation now, leaving a comparison for later. Look at `v11` in the
 [result](../rust/tests/fixtures/status.rs). You can still see the
 comparison, but there is no opcode to decode and no stack to pop.
+
+## CakeML and evaluation order
+
+In `a < b`, can we compute `b` first? Try `a = 12` and `b = 20`.
+Whichever value arrives first, the comparison must still ask `12 < 20`.
+
+In [Functional Big-step Semantics](https://cakeml.org/esop16.pdf#page=16)
+(ESOP 2016, section 4), Owens, Myreen, Kumar, and Tan give their example
+interpreter an *oracle*, a stream of choices about which operand to
+evaluate first. The interpreter restores the operands to their original
+positions before applying the operation. For fixed inputs and choices,
+the interpreter is deterministic. A behavior is possible if **some**
+stream of choices produces it.
+
+Shikaku's [scheduling experiment](EXTENSIONS.md#can-a-scheduler-change-the-answer)
+asks a different question about the same freedom. **Every** permitted order must
+preserve the answer. The builder can then look for **one** such
+order that fits in three slots.
+
+For a compiler that checks an external proposal during
+[bootstrapping](BOOTSTRAPPING.md#can-we-build-without-the-optimizer),
+see Tan and colleagues' [The Verified CakeML Compiler Backend](https://cakeml.org/jfp19.pdf#page=43),
+section 11.3.1 on register allocation.
 
 ## Looking for a counterexample
 
