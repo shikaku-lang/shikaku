@@ -39,6 +39,12 @@
 
 ### Changed
 
+- Encode synthesized masks as typed register updates. Check the emitted
+  sign bit on all eight sign triples. Measure every arithmetic alternative
+  with the attribute's emitter, including losing recipes.
+- Discourage specialization of `constant_time` free functions with
+  `#[inline(never)]` and a retained function pointer. Check a linked
+  Thumb-1 caller with a constant public operand, including under LTO.
 - Separate `superoptimize-core` and `superoptimize-derive`. Compile the
   cost and shift predicates ahead of time to readable Rust. Use the
   generated predicates for search and certificate checking. Keep the
@@ -47,6 +53,15 @@
   and explain which parts of the optimizer the Lean proofs cover.
 - Select the winning expression per target when costs differ. In
   particular, Thumbv7E-M can keep its native saturating subtraction.
+
+### Fixed
+
+- Reject rewrites when a macro-generated operand names a different
+  binding with the same spelling. This could reverse a subtraction
+  or replace a square with a product.
+- Reject `constant_time` when Cargo's target triple differs from the
+  measured profile, including Thumbv8-M targets that matched Thumbv7-M
+  or Thumbv7E-M. Ordinary optimization remains available on other triples.
 
 ## 0.0.1 - 2026-12-29
 

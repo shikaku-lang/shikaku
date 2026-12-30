@@ -67,7 +67,10 @@ jobs:
       - name: Check each function and detect a leak in each argument register
         run: |
           lld="$(rustc --print target-libdir)/../bin/rust-lld"
-          for entry in magnitude_ct negate_ct add_ct scale_ct subtract_ct product15_ct product31_ct branch factor_branch; do
+          # These two profiles keep LLVM's saturating operations. Also
+          # exercise both ways of applying each synthesized mask.
+          for entry in magnitude_ct negate_ct add_ct scale_ct subtract_ct product15_ct product31_ct \
+                       sum_xor sum_blend difference_xor difference_blend branch factor_branch; do
             echo "Checking $entry on $TARGET"
             case "$entry" in
               branch|factor_branch)
@@ -96,3 +99,43 @@ jobs:
             test "$(grep -Ec '^ +(pending paths|discontinued paths|failed assertions) +0$' "$entry.log")" = 3
             test "$(grep -Ec ':(warning|error|fatal)\]' "$entry.log")" = 0
           done
+
+  pi32v2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+    defaults:
+      run:
+        shell: bash
+        working-directory: tests/superoptimize
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the measured pi32v2 compiler and LLVM tools
+        run: |
+          # Use upstream Cargo with the fork for both host and target rustc.
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cd "$RUNNER_TEMP"
+          base=https://github.com/tidelands
+          curl -fsSL "$base/pi32v2-rust/releases/download/pi32v2-1.101.0-1/pi32v2-rust-1.101.0-1-linux-x64.tar.xz" -o rust.tar.xz
+          curl -fsSL "$base/pi32v2-llvm/releases/download/pi32v2-23.1.8-6/pi32v2-llvm-23.1.8-6-linux-x64.tar.xz" -o llvm.tar.xz
+          echo 'eca2aaec782b4efa91ec91145af8bae16474741a8cfbb8fca02f20ac08cde7f1  rust.tar.xz' | sha256sum --check
+          echo '18573c12d80b9c94d69b5a977e6a1f971d8c79729eec958a7bf882fe6d35a983  llvm.tar.xz' | sha256sum --check
+          for tool in rust llvm; do
+            mkdir "pi-$tool"
+            tar -xJf "$tool.tar.xz" --strip-components=1 -C "pi-$tool"
+          done
+          echo "RUSTC=$PWD/pi-rust/bin/rustc" >> "$GITHUB_ENV"
+          echo "LLVM_OBJDUMP=$PWD/pi-llvm/bin/llvm-objdump" >> "$GITHUB_ENV"
+      - name: Check measured costs and compare every attributed recipe
+        run: |
+          target=pi32v2-unknown-none
+          cargo rustc --release --locked --lib --target "$target" -- \
+            -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
+            --emit=obj="target/$target.o"
+          "$LLVM_OBJDUMP" -tCd --no-show-raw-insn --disassemble-zeroes "target/$target.o" > "target/$target.dump"
+          SUPEROPTIMIZE_DUMP="$PWD/target/$target.dump" cargo test --locked \
+            --manifest-path ../../rust/Cargo.toml -p superoptimize-core --lib compiled_profile -- --ignored
+          ./force.sh "$target"

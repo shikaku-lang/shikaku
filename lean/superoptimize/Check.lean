@@ -37,6 +37,21 @@ def replacePair (lo₁ hi₁ lo₂ hi₂ : Byte) : Option (Byte × Byte) := do
 #guard replacePair 0x00 0xa1 0xbb 0xa1 == none
 #guard !accepts ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 31⟩
 
+-- Swapping 31 and 2 leaves the sum unchanged. Check each source,
+-- destination, and effective count before the decision hides the order.
+#guard (ShiftRule.withDecoded ⟨3, 0, 31⟩ ⟨3, 3, 2⟩ ⟨3, 0, 0⟩ ShiftRule.facts).words ==
+  [0, 3, 31, 3, 3, 2, 0, 3, 32]
+
+-- At 31 + 1 the replacement must encode 32 as field zero to preserve
+-- carry. Use different source and destination registers to check order.
+#guard ShiftRule.runDecoded ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 0⟩ == some true
+#guard ShiftRule.runDecoded ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 31⟩ == some false
+
+-- The unrestricted predicate also accepts an exact sum of 33. Only
+-- the sign-fill answer of 32 is available to the instruction builder.
+#guard ShiftRule.run 0 3 31 3 3 2 0 3 33 == some true
+#guard ShiftRule.runDecoded ⟨3, 0, 31⟩ ⟨3, 3, 2⟩ ⟨3, 0, 0⟩ == some true
+
 /-- Keep the command line in memory order. Each argument must name
 exactly one byte. This also rules out truncating an oversized input. -/
 private def readByte (hex : String) : IO Byte := do

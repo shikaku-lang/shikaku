@@ -124,18 +124,18 @@ policy about one complete instruction, remove `next @ ..` to require
 exact consumption. The host still chooses the input range and the
 instruction set.
 
-The [pi32v2 policy](../superoptimize/pi32v2/asr-bytes.shk) consumes both inputs
-exactly. It recognizes two shifts and checks the registers and encoded
-counts of a proposed replacement. For a shift by 31 followed by a shift
-by one, the final word alone can obscure a difference in carry. See
-[the counterexample](../rfcs/0004-binary-patterns.md#when-does-a-shorter-sequence-change-a-flag).
-
 The [AArch64 negation pattern](../superoptimize/aarch64/negate.shk)
 consumes a whole function, including the return. Change the arithmetic
 shift from 31 to 30. The instruction still decodes, but now a second
 bit contributes to the mask. The pattern rejects that operand.
 [Lean](../lean/superoptimize/aarch64/Negate.lean) separately checks the
 return value for the original 16 bytes.
+
+The [pi32v2 policy](../superoptimize/pi32v2/asr-bytes.shk) consumes both inputs
+exactly. It recognizes two shifts and checks the registers and encoded
+counts of a proposed replacement. For a shift by 31 followed by a shift
+by one, the final word alone can obscure a difference in carry. See
+[the counterexample](../rfcs/0004-binary-patterns.md#when-does-a-shorter-sequence-change-a-flag).
 
 These checks establish the conditions of a particular rule. A compiler
 also needs to prove the rule preserves the observable machine state and

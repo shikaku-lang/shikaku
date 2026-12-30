@@ -103,6 +103,28 @@ Define the acceptable delay. An operation requiring immediate revocation
 may need an authoritative check coordinated with the effect. A proof
 of the predicate cannot close the gap between a check and a later use.
 
+### What if a job is already in the queue?
+
+Suppose a job requires a verified submitter and permission to use the
+destination. Revision 7 checks verification on admission and permission
+on release. Revision 8 swaps the checks. Each complete revision makes
+the same decision on every fixed snapshot.
+
+Now enqueue a job from a verified submitter with no permission.
+Revision 7 admits it. Revision 8 releases it. Both stages checked
+verification and neither checked permission, even though no fact
+changed. The [Lean example](../lean/RevisionBridge.lean) runs both
+rules on the finite VM and proves this counterexample.
+
+For this two-stage model, a pending job can safely cross the change
+exactly when old admission and new release together imply new admission.
+The theorem quantifies over the histories the host allows. It assumes
+admission itself has no irreversible effect. Carry the job identity,
+bound resources, and revision through the queue. If the implication
+is unknown, recheck the complete applicable policy on trusted facts
+or restart the job. Coordinate the generation check with the effect
+so a concurrent update cannot invalidate it before it takes place.
+
 ## A Ruby integration through Rack
 
 Suppose a router resolves `GET /jobs/42/status` to the operation

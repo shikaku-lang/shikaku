@@ -10,9 +10,9 @@
 //! version is 4. Both fields touch the same byte, so reserve two reads.
 //!
 //! ```
-//! use shikaku::{Facts, patterns::{Error, Program}};
+//! use shikaku::{Facts, patterns::{Contract, Error, Installed, Profile, Program, Slots}};
 //!
-//! let policy = Program::validate(&[
+//! let bytes = &[
 //!     b'S', b'H', b'K', 3, 1, 0,
 //!     0, 0, 1, 0, 0, 0, 0, 0, 0, 0, // host slot 0, exactly one byte
 //!     1, 0,                        // one split
@@ -20,18 +20,37 @@
 //!     2, 4, 2, 0, 0, 0, 0, 0, 0, 0, // expect 2 in four bits
 //!     1, 4, 255,                    // bind four bits to local word 255
 //!     2, 255, 4, 4, 8, 0,           // version == 4
-//! ])?;
+//! ];
+//! let policy = Program::validate(bytes)?;
 //! let check = |input: &[u8]| policy.evaluate(Facts::default(), &[input], 6, 0, 2);
 //! assert_eq!(check(&[0x24]), Ok(true));
 //! assert_eq!(check(&[0x25]), Ok(false));
 //! assert_eq!(check(&[0x34]), Err(Error::RecognitionFailed));
 //! assert_eq!(check(&[]), Err(Error::LengthMismatch));
+//!
+//! // The host grants access to view 0. It declares word 0 but grants
+//! // no host word reads. Word 255 comes from the input byte itself.
+//! let profile = Profile {
+//!     reserved_words: Slots::new(&[0]),
+//!     bytes: Slots::new(&[0]),
+//!     contracts: &[(0, Contract::Exact(1))],
+//!     steps: 6,
+//!     reads: 2,
+//!     ..Profile::default()
+//! };
+//! let installed = Installed::new(bytes, &profile)?;
+//! assert_eq!(installed.evaluate(Facts::default(), &[&[0x24]]), Ok(true));
 //! # Ok::<(), Error>(())
 //! ```
+//!
+//! [Validation](Program::validate) alone cannot tell which host words a
+//! capture might hide. For independently supplied programs, use
+//! [`Installed::new`] with a trusted [`Profile`] before evaluating.
 //!
 //! Treat the inputs as public. Lengths, literal checks, and byte equality
 //! can cause early returns. Resource bounds make no timing guarantee.
 
+mod install;
 mod layout;
 
 use crate::{
@@ -42,6 +61,7 @@ use crate::{
 use layout::{Action, Cursor, Field, Rest, Side};
 
 pub use crate::bytes::{Contract, Error};
+pub use install::{Installed, Profile, Slots};
 
 /// Every split header fits in seven bytes. Each field and each body
 /// instruction uses at most ten. Add a two-byte split count to the
@@ -142,6 +162,10 @@ impl<'a> Program<'a> {
     /// Count all fields and comparisons even when a later decision ignores
     /// their values. Reject a reference to a view before its definition.
     pub fn validate(bytes: &'a [u8]) -> Result<Self, Error> {
+        Self::decode(bytes, None)
+    }
+
+    fn decode(bytes: &'a [u8], profile: Option<&Profile<'_>>) -> Result<Self, Error> {
         let body = bytes
             .strip_prefix(b"SHK\x03")
             .ok_or(VmError::InvalidHeader)?;
@@ -150,6 +174,14 @@ impl<'a> Program<'a> {
         }
         let (rows, patterns) = bytes::split_rows(body)?;
         let bytes = bytes::coverage(rows)?;
+        // A validated view operand names either a host row or a local.
+        // All local destinations are disjoint from the complete row table.
+        let check_view = |i| {
+            if profile.is_some_and(|p| !p.bytes.contains(i) && bytes::lookup(rows, i).is_some()) {
+                return Err(Error::ForbiddenRead);
+            }
+            Ok(())
+        };
         let mut cursor = Cursor(patterns);
         let count = cursor.count()?;
         if !(1..=MAX_INSTRUCTIONS).contains(&count) {
@@ -168,6 +200,7 @@ impl<'a> Program<'a> {
             // even for an empty middle. A fixed-size input with no rest
             // must match its declared size exactly.
             let source = bytes::bound(rows, views.entries(), split.source)?;
+            check_view(split.source)?;
             let n = source
                 .limit()
                 .checked_sub(split.fixed)
@@ -191,7 +224,14 @@ impl<'a> Program<'a> {
                     Field::Integer {
                         action: Action::Bind(i),
                         ..
-                    } => words.bind(i, 0),
+                    } => {
+                        if profile
+                            .is_some_and(|p| p.words.contains(i) || p.reserved_words.contains(i))
+                        {
+                            return Err(Error::ShadowedWord);
+                        }
+                        words.bind(i, 0)
+                    }
                     Field::Span {
                         length,
                         dest: Some(i),
@@ -225,15 +265,27 @@ impl<'a> Program<'a> {
         };
         let mut inputs = Overlay {
             words: words.entries(),
-            host: crate::Requirements::default(),
+            host: install::Scalars {
+                profile,
+                ..Default::default()
+            },
         };
-        let (_, body_steps) = run_with(code, &mut inputs, |s, op, arg| source.step(s, op, arg))?;
+        let (_, body_steps) = run_with(code, &mut inputs, |s, op, arg| {
+            let value = source.step(s, op, arg)?;
+            if let crate::Value::Bytes(i) = value {
+                check_view(i)?;
+            }
+            Ok::<_, Error>(value)
+        })?;
+        if inputs.host.forbidden {
+            return Err(Error::ForbiddenRead);
+        }
         let steps = steps
             .checked_add(body_steps)
             .filter(|&n| n <= MAX_INSTRUCTIONS)
             .ok_or(VmError::TooLong)?;
         let needs = Requirements {
-            scalar: inputs.host,
+            scalar: inputs.host.needs,
             bytes,
             pairs,
             reads,
@@ -275,6 +327,16 @@ impl<'a> Program<'a> {
         pair_budget: u64,
         read_budget: usize,
     ) -> Result<bool, Error> {
+        self.check_budget(budget, pair_budget, read_budget)?;
+        self.run(facts, views)
+    }
+
+    fn check_budget(
+        &self,
+        budget: usize,
+        pair_budget: u64,
+        read_budget: usize,
+    ) -> Result<(), Error> {
         if budget < self.steps {
             return Err(VmError::BudgetExceeded.into());
         }
@@ -284,6 +346,10 @@ impl<'a> Program<'a> {
         if read_budget < self.needs.reads {
             return Err(Error::ReadBudgetExceeded);
         }
+        Ok(())
+    }
+
+    fn run(&self, facts: Facts<'_>, views: &[&[u8]]) -> Result<bool, Error> {
         self.needs.scalar.check(&facts)?;
         bytes::admit(self.rows, self.needs.bytes, views)?;
 

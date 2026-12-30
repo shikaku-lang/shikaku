@@ -26,13 +26,29 @@ Read `StateM Body String` below like a Rust helper that takes `&mut Body`
 and returns a `String`. Lean passes the updated state to the next action. -/
 private structure Body where
   isConst : Bool := false
+  needsWide : Bool := false
   lines : Array String := #[]
+
+/-- `include!` places the generated items in the host's namespace.
+Even `::core` can name the host after `extern crate self as core`.
+Import the actual library once per generated module. Distinct aliases
+let the named and table predicates share a scope in differential tests. -/
+def coreImport (name : String) : String :=
+  s!"extern crate core as {name};\n\n"
+
+/-- Resolve the widening type and conversion through that library.
+A host alias or a trait with another `from` must not affect the sum. -/
+def wideImports (isConst : Bool) (lib : String := "__shk") : String :=
+  if isConst then s!"use self::{lib}::primitive::u128;"
+  else "use self::" ++ lib ++ "::{convert::From, primitive::u128};"
 
 /-- Rust 1.85 cannot call `From::from` during constant evaluation.
 Every operand here is a `u64`, so the cast to `u128` only adds zero
 bits. Parentheses keep a following `<` from starting a type argument. -/
-private def widen (isConst : Bool) (word : String) : String :=
-  if isConst then s!"({word} as u128)" else s!"u128::from({word})"
+private def widening : StateM Body (String → String) := do
+  modify fun b => { b with needsWide := true }
+  if (← get).isConst then return fun word => s!"({word} as u128)"
+  return fun word => s!"<u128 as From<_>>::from({word})"
 
 /-- Name each intermediate result so even a long chain of operations
 produces flat Rust. Line i can only mention earlier temporaries. -/
@@ -77,7 +93,7 @@ private def lower : {t : Ty} → Expr t → StateM Body String
   | _, .sumCmp op a b c => do
     -- A sum of two u64 values needs at most 65 bits. Widen both
     -- inputs separately, then compare the exact sum to the bound.
-    let wide := widen (← get).isConst
+    let wide ← widening
     let total ← save s!"{wide (← lower a)} + {wide (← lower b)}"
     let cmp := match op with | .eq => "==" | .lt => "<" | .le => "<="
     save s!"{total} {cmp} {wide (← lower c)}"
@@ -93,7 +109,7 @@ private def lower : {t : Ty} → Expr t → StateM Body String
     -- before adding to preserve the exact endpoint from `Expr.eval`.
     -- Compare with `validAt64` in [Time.lean](Time.lean), which computes
     -- the same answer using only the age in a single machine word.
-    let wide := widen (← get).isConst
+    let wide ← widening
     let stop ← save s!"{wide start} + {wide width}"
     save s!"{start} <= {now} && {wide now} < {stop}"
 
@@ -111,12 +127,16 @@ def function (p : Expr .flag) (expose : Bool) (isConst : Bool := false) : String
   -- Rust presents each table directly, without packing flags or IDs.
   let shape := inputs p
   let (answer, body) := (lower p).run { isConst }
-  let args := String.intercalate ", "
-    [param "flags" "bool" shape.flags, param "words" "u64" shape.words,
-     param "ids" "[u8; 16]" shape.ids]
-  let mut out := if expose then "pub " else ""
+  -- Named bindings already imported core for their record fields.
+  let lib := if expose then "__shk_eval" else "__shk"
+  let args := String.intercalate ",\n    "
+    [param "flags" s!"{lib}::primitive::bool" shape.flags,
+     param "words" s!"{lib}::primitive::u64" shape.words,
+     param "ids" s!"[{lib}::primitive::u8; 16]" shape.ids]
+  let mut out := if expose then coreImport lib ++ "pub " else ""
   if isConst then out := out ++ "const "
-  out := out ++ s!"fn allowed({args}) -> bool " ++ "{\n"
+  out := out ++ s!"fn allowed(\n    {args},\n) -> {lib}::primitive::bool " ++ "{\n"
+  if body.needsWide then out := out ++ s!"    {wideImports isConst lib}\n"
 
   -- Every line except the last names an intermediate calculation.
   -- `pop` gives that prefix without modifying the original array.

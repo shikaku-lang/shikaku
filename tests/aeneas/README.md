@@ -1,9 +1,21 @@
-# Do these generated Rust functions agree with the finite VM?
+# Which Rust functions agree with the finite VM?
 
-The proofs cover four specific translations. We check the quota with
+Four proofs cover generated Rust. We check the quota with
 both packed words and named records, and two optimizer methods. For
 each one, the proposition requires the translated Rust to return
 normally with the VM's decision on every input of the given types.
+We also check how the Rust interpreter reads a completed stack.
+
+## Is a denial an error?
+
+A single `false` on the stack means denial. An empty stack, a lone
+integer, or a second value beneath that `false` means failure.
+[VmProof.finish](VmProof.lean) checks the production finalizer on
+every stack, including the precise Rust errors.
+[VmProof.agrees](VmProof.lean) relates its answer to
+[`executeFinite`](../../lean/Shikaku/Preparation.lean) **given
+corresponding final stacks**. See the [audit](AUDIT.md) for the
+assumptions and the remaining work on the instruction loop.
 
 ## Does a request fit the remaining quota?
 
@@ -62,18 +74,23 @@ incorrectly match a proposed count of zero if the registers line up.
 [OptimizerProof.replaces](OptimizerProof.lean) compares the Aeneas
 translation with [ShiftRule.run](../../lean/superoptimize/ShiftRule.lean)
 at budget 30 for **all nine words**. The addition in the generated
-Rust must succeed in `u128` and agree with addition in `Nat`. This
-proves a predicate on records. The [instruction theorem](../../lean/superoptimize/pi32v2/Shift.lean)
-uses the same rule with valid decoded registers and counts to prove
-a replacement preserves the required machine state.
+Rust must succeed in `u128` and agree with addition in `Nat`.
+
+For decoded pi32v2 shifts, [`ShiftRule.runDecoded`](../../lean/superoptimize/pi32v2/Shift.lean)
+applies `ShiftRule.run` to those nine words in entry order. The host
+must supply effective counts, including 32 for field zero. The Aeneas
+and ISA projects check separate theorems with this shared interface.
+When the translated method returns true on these inputs, its
+postcondition gives the hypothesis of `ShiftRule.run_sound`. The
+replacement therefore preserves all registers and flags at exit.
 
 ## What remains trusted?
 
-These are per-program proofs. A bug in the printer that changes the
+These are function-specific proofs. A bug in the printer that changes the
 answer of a translated function should break the corresponding
 proof, even after regeneration. They rely on rustc's frontend, Charon,
 Aeneas, and its models of Rust operations. They do not verify the
-general printer, the Rust VM, the macro's search loop, the supplied
+general printer, the rest of the Rust VM, the macro's search loop, the supplied
 costs, later code generation, or hardware timing. Axiom checks reject
 proofs that introduce additional assumptions.
 
@@ -103,6 +120,8 @@ export RUSTUP_TOOLCHAIN="$toolchain"
 ```
 
 Translate each source file as its own crate without a handwritten adapter.
+For the interpreter, start from `finish` and include the implementation
+of `Option::copied` used by `Stack::pop`.
 
 ```sh
 charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/quota.llbc -- \
@@ -116,6 +135,12 @@ charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.
 for crate in quota quota_aot cost_policy shift_check; do
   aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated ".lake/$crate.llbc"
 done
+charon rustc --preset=aeneas --sysroot=default --error-on-warnings \
+  --start-from crate::finish --include 'core::option::_::copied' \
+  --dest-file=.lake/vm.llbc -- --crate-name vm --edition=2024 \
+  --crate-type=lib ../../rust/src/lib.rs
+aeneas -backend lean -warnings-as-errors -checks -strict-joins \
+  -dest .lake/generated .lake/vm.llbc
 ```
 
 Fetch only the Mathlib dependencies of Aeneas. Compile the generated
@@ -125,12 +150,13 @@ modules against the bundled backend, then check the proofs and their axioms.
 MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
 lake exe cache get Aeneas
 lake build Shikaku.Quota Rules
-for module in Quota QuotaAot CostPolicy ShiftCheck; do
+for module in Quota QuotaAot CostPolicy ShiftCheck Vm; do
   lake env lean -DwarningAsError=true -R .lake/generated \
     -o ".lake/build/lib/lean/$module.olean" ".lake/generated/$module.lean"
 done
 lake env lean -DwarningAsError=true QuotaProof.lean
 lake env lean -DwarningAsError=true OptimizerProof.lean
+lake env lean -DwarningAsError=true VmProof.lean
 ```
 
 ## How can I check that a wrong predicate fails?
@@ -144,6 +170,7 @@ Regenerate from the original source afterward.
 | Replace `<=` with `<` in the quota | 90 used plus 10 requested meets a limit of 100 exactly. |
 | Compare bytes with `<` in `fits` | A 20-byte implementation fits a size bound of 20. |
 | Accept sign fill at a sum of 31 in `replaces` | With matching registers, counts 15 and 16 cannot justify a replacement count of 32. |
+| Change `stack.len != 1` to `stack.len > 1` in `finish` | An empty stack must return `InvalidResult`, even though popping it would yield `StackUnderflow`. |
 
 The [quota harness](../../rust/tests/quota.rs) also checks the generated
 Rust and the Rust interpreter against a widened sum.

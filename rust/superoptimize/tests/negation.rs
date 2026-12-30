@@ -30,10 +30,7 @@ fn only_the_negative_endpoint_needs_saturation() {
     }
 }
 
-#[cfg(any(
-    target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
-))]
+#[cfg(superoptimize_measured)]
 #[test]
 fn disclosure_changes_only_the_search() {
     #[superoptimize(size, constant_time)]

@@ -1,48 +1,30 @@
-# Synthesize a pi32v2 overflow check with shikaku-sat
+# Synthesize the overflow checks in superoptimize
 
-What should replace the three lines between the wrapping subtraction and the saturation correction? Give the solver the registers and the desired result. Let it choose the instructions.
+For `z = x.wrapping_sub(y)`, how can we tell whether subtraction overflowed? Try `x = i32::MIN` and `y = 1`. The operands have opposite signs and the wrapped difference is positive. Both sign changes matter. The solver receives the sign triples where overflow occurs and chooses the instructions that detect them.
 
-This is an offline experiment. It leaves the shipped optimizer, its profiles, and its proc macro unchanged. The solver and Lean files used here are from [Shikaku at bb22d36b](https://github.com/shikaku-lang/shikaku/tree/bb22d36ba9802026a1033d4e9a7e1c33fbf503aff23b1426b65539f6f11be66a).
+## What changed on RISC-V?
 
-## What changed?
-
-For signed subtraction the old code saves a value in a fourth register. The first instruction needs four bytes to name three distinct registers.
+The [RV32IMAC size probe](../../../superoptimize/rv32imac/subtract_size.shk) saves x in a2 and computes z in a0. The second argument y is still in a1. Three compressed instructions test both sign changes.
 
 ```asm
-r3 = r2 ^ r0
-r0 ^= r1
-r0 &= r3
+c.xor a1, a2
+c.xor a2, a0
+c.and a1, a2
 ```
 
-The next instruction after the window overwrites r1, so the search can use it as scratch. The solver chose to overwrite r1 with the first XOR while r0 still held x. Each update now fits in two bytes.
+Register a1 now holds `(y ^ x) & (x ^ z)`. A branch skips the correction when its sign bit is clear. The [measured probes](../../superoptimize/probes/#can-subtraction-reuse-the-same-three-gates) show why the objective and the disclosure policy both matter.
 
-```asm
-r1 ^= r0
-r0 ^= r2
-r0 &= r1
-```
+| RV32IMAC signed subtraction | Bytes | Static instructions including return | Selected for |
+| --- | ---: | ---: | --- |
+| Original | 26 | 9 | Public inputs, speed |
+| Blend | 24 | 10 | Public inputs, size |
+| XOR correction | 30 | 12 | Either input secret under `constant_time` |
 
-Here r0 initially holds x, r1 holds y, and r2 holds z, the wrapped difference. The sign bit of (y XOR x) AND (x XOR z) is set exactly when the operands have opposite signs and the result has the wrong sign. The solver was given the signs where overflow occurs. It chose both XORs, the AND, and all their registers.
-
-| Isolated signed subtraction on pi32v2 | Bytes | Static instructions including return |
-| --- | ---: | ---: |
-| Rust i32::saturating_sub | 28 | 12 |
-| Current XOR expression | 24 | 11 |
-| Generated Rust | 22 | 11 |
-| Reordered XOR expression | 22 | 11 |
-
-The existing input-dependent blend also costs 22 bytes and uses nine instructions in the upstream profile. It is ineligible when the operands are secret under the fixed-trace policy. The saving here is two bytes over the current fixed sequence. The synthesized addition ties its fixed counterpart at 22 bytes and 11 instructions.
-
-In the subtraction probes, the only expression that needs changing to reproduce the result is the overflow mask. The tuple x holds (z, original x).
-
-```diff
--    let y = ((x.1 ^ x.0) & (x.1 ^ y)) >> 31;
-+    let y = ((y ^ x.1) & (x.1 ^ x.0)) >> 31;
-```
-
-These are separate compilations of isolated functions. The order of two commutative operands can affect register allocation. The same bytes are not guaranteed under inlining, other flags, or another compiler. No device timings were taken.
+The [offline generator](src/main.rs) emits [three typed register updates](../../../rust/superoptimize-derive/src/overflow.rs) and the evidence used to check them. The macro uses the same updates across all eleven profiles. Rustc chooses the actual registers and instructions. The solver runs during regeneration and CI, with no new dependency for users of the attribute.
 
 ## How the search works
+
+The solver works with three logical registers. Initially r0 holds x, r1 holds y, and r2 holds the wrapped result z. The [Rust emitter](../../../rust/superoptimize-derive/src/window.rs) calls these registers X, Y, and Z. In the RISC-V example above they start in a2, a1, and a0. The final AND writes a1 instead of a2 because rustc can exchange its operands and choose either destination.
 
 1. Fix the wrapping add or subtract, the saturation correction, and the register interface. Preserve every bit of r2. Only the top bit of r0 matters at the end of the window. The correction overwrites r1 before reading it.
 2. Give each slot 18 choices. Choose AND, OR, or XOR, a destination in r0 or r1, and a source in r0, r1, or r2. Both operands are read before the write. Self-aliasing is legal.
@@ -50,7 +32,15 @@ These are separate compilations of isolated functions. The order of two commutat
 4. Each operation acts on each bit independently. All eight triples of sign bits therefore suffice. For addition, require equal operand signs and a changed result sign to signal overflow. For subtraction, require opposite operand signs and a changed sign relative to x.
 5. Ask the CDCL solver about zero, one, two, and three slots. A satisfying assignment names a concrete sequence. Check every original clause and replay the instructions against a packed truth table. Save an LRAT refutation for each impossible length. An interrupted solve stops the experiment without a conclusion.
 
-Each operation first succeeds with 126 variables and 3,086 clauses. The solver never receives a list of whole programs. The three-slot search space has only 18^3 = 5,832 possibilities, so a direct loop would also be practical. This experiment measures the resulting code, not solver performance.
+Each operation first succeeds with 126 variables and 3,086 clauses. The solver never receives a list of whole programs. The three-slot search space has only 18^3 = 5,832 possibilities, so a direct loop would also be practical.
+
+The macro checks the sign of the actual `i32` result at compile time for all eight sign triples. Each register update is a bitwise AND, OR, or XOR. No lower bit can affect the sign, so one representative per triple suffices. This checks the overflow test. The correction and the instructions rustc emits need separate checks.
+
+## What is minimal?
+
+Both overflow checks meet the three-gate lower bound. In the [compact pi32v2 grammar](#compact-instructions-on-pi32v2), each update occupies two bytes. Lean proves the encoded six-byte witnesses have minimum length among windows computing the specified bit. The proof leaves open whether a processor with an overflow flag or another correction could shorten the whole function.
+
+Separately, the compilation certificate compares the eligible implementations in one target profile. A new implementation can improve on yesterday's winner. The measurements must then change with the code.
 
 ## Reproduce offline
 
@@ -61,14 +51,13 @@ cargo test --offline --locked
 cargo run --release --offline --locked -- found
 ```
 
-The standalone archive includes a populated `found`. To compare a fresh run there, use these commands instead.
+Compare the generated module with the one compiled by Cargo. If it changes, review the register updates and remeasure the affected probes before updating the shipped file.
 
 ```sh
-cargo run --release --offline --locked -- trial
-diff -ru found trial
+diff -u ../../../rust/superoptimize-derive/src/overflow.rs found/overflow.rs
 ```
 
-Each result contains the ordered DIMACS instances, six LRAT refutations across the two operations, and two witnesses as assembly, binary code, and Rust. No cross compiler or Lean installation is needed to run the search.
+The same invocation generates the six length refutations, the stronger circuit refutation, their ordered DIMACS instances, and the two witnesses as assembly, binary code, and Rust. No cross compiler or Lean installation is needed to run the search.
 
 ## Check the proof
 
@@ -78,12 +67,9 @@ From the same crate directory, run the following with Lean 4.37.1. Use a subshel
 (
   set -e
   cd ../../../lean/superoptimize
-  export LEAN_PATH="$(mktemp -d)"
-  lean -DwarningAsError=true -o "$LEAN_PATH/Saturation.olean" Saturation.lean
-  lean -DwarningAsError=true -o "$LEAN_PATH/Subtract.olean" Subtract.lean
-  lean -DwarningAsError=true -o "$LEAN_PATH/Overflow.olean" Overflow.lean
-  lean -DwarningAsError=true -R pi32v2 -o "$LEAN_PATH/Window.olean" pi32v2/Window.lean
-  leanchecker --verbose Window
+  lake build
+  lake env lean --run Images.lean --synthesis ../../tests/solvers/sat-window/found
+  lake env leanchecker --verbose Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
 )
 ```
 
@@ -92,6 +78,35 @@ From the same crate directory, run the following with Lean 4.37.1. Use a subshel
 Separately, an executable Lean check reconstructs all eight ordered clause lists, compares them with the files, checks all six refutations, rejects truncated refutations, and compares both binary images with the encoded witnesses. These file checks are distinct from the kernel theorems. The arithmetic and lower bounds do not depend on the new Rust encoder. The check pins these particular witnesses, so another equally good solver result requires a fresh witness check.
 
 ## Check the machine code
+
+### Compact instructions on pi32v2
+
+The old subtraction window used a fourth register. Its first instruction needs four bytes to name three distinct registers.
+
+```asm
+r3 = r2 ^ r0
+r0 ^= r1
+r0 &= r3
+```
+
+Here r0 holds x, r1 holds y, and r2 holds z. The correction overwrites r1 before using its old value, so the solver can reuse it as scratch. Each update then fits in two bytes.
+
+```asm
+r1 ^= r0
+r0 ^= r2
+r0 &= r1
+```
+
+| Isolated signed subtraction on pi32v2 | Bytes | Static instructions including return |
+| --- | ---: | ---: |
+| Rust i32::saturating_sub | 28 | 12 |
+| Previous XOR expression | 24 | 11 |
+| Generated Rust | 22 | 11 |
+| Reordered XOR expression | 22 | 11 |
+
+Using the mask in the blend also saves two bytes on pi32v2, from 22 to 20. The blend predicates a move on overflow. Either secret operand excludes it under the fixed-trace policy. Addition ties its earlier fixed counterpart at 22 bytes and 11 instructions. The [full measurements](../../superoptimize/probes/#can-subtraction-reuse-the-same-three-gates) include the separate RV32IMAC size and speed winners.
+
+These are separate compilations of isolated functions. The order of two commutative operands can affect register allocation. Inlining, compiler flags, and compiler versions can change the bytes. No device timings were taken.
 
 Use the pi32v2 LLVM tools on PATH and set XRUSTC to the pi32v2 rustc executable. The measurements used pi32v2-rust 1.101.0-1 (b06238ccd), with pi32v2 LLVM 23.1.8 for assembly. From the crate directory, compare the independent assembler output with the synthesized bytes.
 
@@ -125,4 +140,4 @@ cmp found/subtract.bin target/reordered.bin
 cmp found/add.bin target/add.bin
 ```
 
-The observed windows contain register operations only. The arithmetic proof models the return value and excludes flags, interrupts, the return instruction, and timing. This experiment does not verify the compiler, the ISA implementation, or hardware constant time. The existing Shikaku subtraction predicate pins the old 24-byte form. Shipping the new result requires checking the new bytes, updating the target model and cost, and rerunning the cross-target and trace checks.
+The observed windows contain register operations only. The arithmetic proof models the return value and excludes flags, interrupts, the return instruction, and timing. The [Shikaku subtraction predicate](../../../superoptimize/pi32v2/subtract.shk) checks the 22-byte fixed sequence. Check the [attributed probes](../../superoptimize/probes/) separately. These results do not verify the compiler, the ISA implementation, or hardware constant time.

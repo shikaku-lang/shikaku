@@ -18,8 +18,10 @@ meantime, we want to see how it performs in a few toy applications.
 At compile time, the `superoptimize` attribute searches for a cheaper
 way to compute the same integer result. It runs on the build host,
 emits ordinary Rust, and works with `no_std`. Rust checks a compilation
-certificate in the expansion. Cargo consumers need neither Lean nor
-a SAT solver.
+certificate in the expansion. We synthesize the bitwise overflow
+checks for signed addition and subtraction offline with
+[`shikaku-sat`](https://crates.io/crates/shikaku-sat).
+Cargo consumers need neither Lean nor a SAT solver.
 
 ## What does one extra bit buy us?
 
@@ -52,7 +54,7 @@ itself gives zero. Adding its saturating negation gives -1.
 ```rust
 use superoptimize::superoptimize;
 
-#[superoptimize(speed, constant_time)]
+#[superoptimize(speed)]
 const fn difference(x: i32, y: i32) -> i32 {
     x.saturating_sub(y)
 }
@@ -130,7 +132,7 @@ return an integer rounded down and clamped to the range of `i32`.
 ```rust
 use superoptimize::superoptimize;
 
-#[superoptimize(size, constant_time)]
+#[superoptimize(size)]
 fn product15(x: i32, y: i16) -> i32 {
     let q = (i64::from(x) * i64::from(y)) >> 15;
     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
@@ -154,8 +156,8 @@ Its low word is MIN. Complementing that word gives MAX, so the entire
 correction is `low ^ (high ^ (low >> 31))`. For every other input
 the two sign words cancel and the low word passes through unchanged.
 
-On pi32v2 this cuts the Q15 function from 44 to 18 bytes and Q31 from
-42 to 16. On x86-64 the mask saves two bytes but costs two extra
+On Thumbv7-M this cuts the Q15 function from 34 to 28 bytes and Q31
+from 32 to 24. On x86-64 the mask saves two bytes but costs two extra
 instructions, so `size` and `speed` disagree. See the
 [measurements](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes#which-signed-product-can-overflow)
 for all eleven profiles.
@@ -178,6 +180,10 @@ to answer four separate questions.
   reports that none qualifies. In the model, a successful certificate
   check implies the scan would pick the same entry, including on ties.
   The host supplies the list, costs, and trace classifications.
+  The [probes](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes)
+  use the attribute's emitter for each correction, even when it loses.
+  The cost test counts bytes and instructions before linking. It does
+  not measure latency.
 - **Does the generated Rust agree with Shikaku?** Charon and Aeneas
   translate the two Rust modules that Cargo compiles. The
   [proofs](https://github.com/shikaku-lang/shikaku/blob/main/tests/aeneas/OptimizerProof.lean)
@@ -193,8 +199,27 @@ to answer four separate questions.
   checked source on every input byte string.
   The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
   also requires an exact match with the bytes in the return-value
-  proof. Each of the 66 proofs covers every valid input under a small
+  proof. Each of the 68 proofs covers every valid input under a small
   model of the instructions and argument locations.
+
+## What does the SAT solver choose?
+
+The [generator](https://github.com/shikaku-lang/shikaku/tree/main/tests/solvers/sat-window)
+fixes the wrapping operation and the final saturation correction.
+Between them it chooses AND, OR, or XOR and two registers per instruction.
+For `z = x.wrapping_sub(y)` it found `(y ^ x) & (x ^ z)`. Evaluating
+the left comparison first lets the compiler reuse `y` while `x` is
+still available. In the RV32IMAC size probe the two XORs and the AND
+each fit in a two-byte compressed instruction. The complete function
+takes 24 bytes, two fewer than the original, with one extra instruction.
+
+One run produces the [register updates](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-derive/src/overflow.rs)
+and LRAT proofs for the shorter lengths. Each update writes one of two
+registers. The wrapped result stays read-only. CI regenerates the module,
+checks the proofs against independently constructed clauses, and compares
+both concrete instruction witnesses with the proved bytes on pi32v2.
+The macro lowers the same updates to Rust on every target. The host
+selects among measured implementations, including the original.
 
 There is also a [minimum over a whole family of circuits](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Overflow.lean).
 Let `sx` and `sy` be the sign bits of two operands and `sz` the sign bit
@@ -207,6 +232,12 @@ already report overflow in a flag. The same lower bound holds for
 subtraction. If `x + y` wraps to `z`, then `z - y` wraps back to `x`
 with the same overflow bit. Swapping those two input wires costs
 no gates.
+
+The separate [byte-count proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/pi32v2/Window.lean)
+is specific to the compact pi32v2 instruction grammar. It shows
+that six bytes suffice and are minimal for the overflow bit
+using the compact register operations. It leaves open whether a
+different implementation of the entire function could do better.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Shikaku frontend,
@@ -309,8 +340,8 @@ assert_eq!(corrected(i32::MIN), i32::MAX);
 The same two corrections work with this mask. The search also considers
 the original expression. On Thumbv7E-M the compiler can subtract the
 input from zero with a saturating `qsub`. Keeping that expression costs
-12 bytes, while either correction costs 14. On pi32v2 the XOR expression
-takes 12 bytes and the original takes 34. See the
+12 bytes, while either correction costs 14. On Thumbv7-M the XOR expression
+takes 14 bytes and the original takes 20. See the
 [measurements for all eleven targets](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
 
 ## What can I annotate?
@@ -335,6 +366,12 @@ Choose an objective for each function.
   cycles in your application before drawing conclusions about speed.
 - `#[superoptimize(none)]` passes a function through for comparison.
 
+The first eligible entry wins a tie. We test the measured tables so
+that among equal instruction counts, `speed` picks the smallest encoding.
+Among equal byte counts, `size` picks the fewest instructions. For
+example, RV32IMAC negation takes five instructions with either correction.
+XOR occupies 12 bytes and ADD occupies 14, so both objectives pick XOR.
+
 The search chooses an expression for each target. When profiles disagree,
 `cfg` selects the winner in the caller's crate. For targets outside the
 model, ordinary requests use a portable fallback.
@@ -345,7 +382,7 @@ and inlining can all change the code.
 ## Which inputs can affect the trace?
 
 ```rust
-# #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+# #[cfg(all(superoptimize_measured, any(target_arch = "x86_64", target_arch = "aarch64")))]
 # {
 use superoptimize::superoptimize;
 
@@ -368,14 +405,20 @@ control flow and memory addresses. All inputs are secret by default.
 Marking an input `#[public]` allows a candidate to expose it through
 those observations. An unknown trace fails either request.
 
-For a sum the overflow test depends on both operands. In the pi32v2
-profile, declaring both public admits a 20-byte implementation with
-conditional execution. Keeping either operand secret selects a 22-byte
-implementation with a fixed trace. In `scale`, marking `factor`
-public still requires the trace to be independent of `x`.
+For a sum the overflow test depends on both operands. On Thumbv7-M,
+declaring both public admits the 18-byte original. Keeping either secret
+requires a fixed trace, so the optimizer widens the sum and uses 30 bytes.
+In `scale`, marking `factor` public still requires the trace to be
+independent of `x`.
+
+For RV32IMAC subtraction, marking both operands public lets `size`
+choose a 24-byte implementation that branches on overflow. The
+26-byte original uses one fewer instruction and wins for `speed`.
+With either operand secret, both objectives choose the 30-byte
+fixed sequence.
 
 ```rust
-# #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
+# #[cfg(superoptimize_measured)]
 # {
 use superoptimize::superoptimize;
 
@@ -419,14 +462,31 @@ optimizer chooses the 22-byte correction instead.
 The pi32v2 profile still rejects constant-time magnitude and shifts
 because their traces are unmodeled.
 
-The macro applies a `cfg` guard in the caller. These selectors identify
-target families. On bare-metal 32-bit Arm we use the ABI and atomic
-widths as proxies. For example, soft-float Thumbv7E-M can match the
-Thumbv7-M selector. The i686 profile assumes Linux with GNU and SSE2.
-RISC-V selectors inspect the bare-metal features reported by rustc.
-Additional extensions can change the code even when a selector still
-matches. A constant-time request without an admitted recipe produces
-a compile error.
+The macro applies a `cfg` guard in the caller. For `constant_time`, a
+compile-time assertion also requires Cargo's destination triple to match
+the [measured profile](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes).
+For example, `thumbv8m.main-none-eabihf` has the same ABI and atomic
+widths as `thumbv7em-none-eabihf`. Its subtraction can predicate an
+instruction on secret overflow, so it cannot use the Thumbv7E-M trace.
+An unmeasured triple or a missing recipe causes a compile error, even
+for public inputs. Ordinary `size` and `speed` requests remain available.
+
+Use `constant_time` on free functions. The macro requests
+`#[inline(never)]` and rejects conflicting inline hints. Keeping the
+call alone proved insufficient. When the only caller passed a public
+zero on the left, LLVM specialized the subtraction anyway. Both MIN
+and MIN + 1 return MAX, yet the generated code branched on the secret
+right operand.
+
+The macro also takes the function's address in a `#[used]` static
+so the compiler sees a use with unknown arguments. That pointer can
+add data to the binary. The cost table counts the function body alone.
+CI checks the linked Thumb-1 caller and callee with and without LTO,
+at optimization levels `3` and `s`. Neither hint enforces this boundary
+on arbitrary builds.
+
+The target check assumes the standard target definitions. The triple alone
+does not identify a custom target, CPU features, compiler, or flags.
 
 **Check the shipped binary independently.** This option provides no
 machine-code timing guarantee. It cannot constrain later optimizations,
@@ -485,7 +545,7 @@ For `0x4000_0000`, bit 30 is set and bit 31 is clear. A shift by 31
 returns zero and puts bit 30 in carry. Shifting once more still returns
 zero but clears carry. A branch on carry could tell the difference.
 
-The pi32v2 witness shifts by 32, putting bit 31 in carry. The Rust
+The reference shift model uses a count of 32, putting bit 31 in carry. The Rust
 function exposes only the word. Its expansion can stop at 31, the
 largest legal shift count for an `i32`.
 
@@ -501,24 +561,24 @@ The same code works with `derive` enabled.
 superoptimize = { version = "0.0.2", default-features = false }
 ```
 
-Choose the target explicitly. For example, the shortest measured
-pi32v2 addition uses conditional execution. With either operand secret
-the cost policy rejects it and the search picks XOR.
+Choose the target explicitly. On RV32IMAC, the 24-byte subtraction
+branches on overflow. With either operand secret the search rejects
+that branch and selects the 30-byte XOR correction.
 
 ```rust
 use superoptimize::{Goal, Operation, Optimizer, Recipe, Request, Target};
 
-const ADD: Request = Request {
-    operation: Operation::Sum,
-    goal: Goal::Speed,
+const SUB: Request = Request {
+    operation: Operation::Difference,
+    goal: Goal::Size,
     constant_time: true,
     public_input: false,
 };
 
 let optimizer = Optimizer::new().unwrap();
-assert_eq!(optimizer.search(Target::Pi32v2, ADD).unwrap(), Some(Recipe::Xor));
-const _: () = assert!(ADD.verify(Target::Pi32v2, Recipe::Xor));
-const _: () = assert!(!ADD.verify(Target::Pi32v2, Recipe::Blend));
+assert_eq!(optimizer.search(Target::Rv32imac, SUB).unwrap(), Some(Recipe::Xor));
+const _: () = assert!(SUB.verify(Target::Rv32imac, Recipe::Xor));
+const _: () = assert!(!SUB.verify(Target::Rv32imac, Recipe::Blend));
 ```
 
 Set `public_input` only when **all** operands are public. The modeled
@@ -550,8 +610,11 @@ if the function is never called. An ordinary portable fallback reuses
 the pi32v2 choice and only certifies it against that reference profile.
 `none` skips both search and verification.
 
-The assertion checks selection before LLVM runs. It relies on the
-macro translating the source and emitting the named recipe correctly.
+When a recipe uses a synthesized mask, a second `const` assertion
+evaluates bit 31 of the emitted `i32` expression on all eight triples
+of sign bits. The only gates are AND, OR, and XOR. None can move a bit
+into the sign position, so one word per input sign suffices. We still rely on the macro to recognize
+the source and emit the surrounding arithmetic correctly.
 The [Lean checker](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
 separately certifies the isolated functions after code generation.
 Neither check covers an arbitrary caller's final binary.

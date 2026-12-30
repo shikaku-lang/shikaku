@@ -1,12 +1,15 @@
 //! How do we check a winner without repeating the search?
 //!
-//! For a secret sum on pi32v2 the host proposes XOR. The search
+//! For a secret RV32IMAC subtraction the host proposes XOR. The search
 //! finds it by tightening a cost bound after each success. The constant
 //! checker instead fixes the bound at the proposed cost and looks for
 //! any admissible challenger that would win. Both paths call the same
 //! generated Rust predicates on the same public measurements.
 
 use crate::{Goal, Operation, Recipe, Request, Target, checker, policy};
+
+#[cfg(test)]
+mod measurements;
 
 /// A fixed trace has input-independent control flow and memory addresses.
 /// Treat Arm and pi32v2 predication as observations too. For binary
@@ -77,8 +80,8 @@ const PROFILES: &[Profile] = &[
         ],
         difference: &[
             (Recipe::Original, cost(27, 9, Fixed)),
-            (Recipe::Xor, cost(43, 18, Fixed)),
-            (Recipe::Blend, cost(36, 15, Fixed)),
+            (Recipe::Xor, cost(39, 15, Fixed)),
+            (Recipe::Blend, cost(34, 14, Fixed)),
         ],
         magnitude: Saturation {
             original: cost(30, 12, Input),
@@ -113,8 +116,8 @@ const PROFILES: &[Profile] = &[
         ],
         difference: &[
             (Recipe::Original, cost(18, 7, Fixed)),
-            (Recipe::Xor, cost(33, 14, Fixed)),
-            (Recipe::Blend, cost(26, 11, Fixed)),
+            (Recipe::Xor, cost(30, 13, Fixed)),
+            (Recipe::Blend, cost(24, 10, Fixed)),
         ],
         magnitude: Saturation {
             original: cost(28, 12, Input),
@@ -213,7 +216,7 @@ const PROFILES: &[Profile] = &[
         arch: Target::Thumbv6m,
         product15: &[
             (Recipe::Xor, cost(32, 15, Unknown)),
-            (Recipe::Original, cost(44, 19, Unknown)),
+            (Recipe::Original, cost(44, 18, Unknown)),
             (Recipe::Halve, cost(90, 45, Fixed)),
         ],
         product31: &[
@@ -224,7 +227,7 @@ const PROFILES: &[Profile] = &[
         difference: &[
             (Recipe::Original, cost(18, 9, Input)),
             (Recipe::Xor, cost(30, 15, Fixed)),
-            (Recipe::Blend, cost(44, 20, Input)),
+            (Recipe::Blend, cost(44, 19, Input)),
         ],
         magnitude: Saturation {
             original: cost(36, 15, Input),
@@ -374,7 +377,7 @@ const PROFILES: &[Profile] = &[
         difference: &[
             (Recipe::Original, cost(26, 9, Input)),
             (Recipe::Xor, cost(30, 12, Fixed)),
-            (Recipe::Blend, cost(26, 10, Input)),
+            (Recipe::Blend, cost(24, 10, Input)),
         ],
         magnitude: Saturation {
             original: cost(36, 11, Input),
@@ -410,7 +413,7 @@ const PROFILES: &[Profile] = &[
         difference: &[
             (Recipe::Original, cost(22, 8, Input)),
             (Recipe::Xor, cost(32, 12, Fixed)),
-            (Recipe::Blend, cost(28, 10, Input)),
+            (Recipe::Blend, cost(26, 10, Input)),
         ],
         magnitude: Saturation {
             original: cost(32, 10, Input),
@@ -445,8 +448,8 @@ const PROFILES: &[Profile] = &[
         ],
         difference: &[
             (Recipe::Original, cost(28, 12, Input)),
-            (Recipe::Xor, cost(24, 11, Fixed)),
-            (Recipe::Blend, cost(22, 9, Input)),
+            (Recipe::Xor, cost(22, 11, Fixed)),
+            (Recipe::Blend, cost(20, 9, Input)),
         ],
         magnitude: Saturation {
             original: cost(40, 14, Unknown),
@@ -731,6 +734,33 @@ mod tests {
             Ok(expected),
             "{target:?} {request:?}"
         );
+        // The proved scan keeps the first eligible tie. Check the table
+        // order independently against both costs. For example, RV32IMAC
+        // negation needs five instructions either way, but XOR occupies
+        // 12 bytes and ADD occupies 14. Shift has just one candidate.
+        let p = &PROFILES[target as usize];
+        let entries = match request.operation {
+            Operation::Magnitude => &p.magnitude.recipes()[..],
+            Operation::Negation => &p.negation.recipes()[..],
+            Operation::Sum => p.sum,
+            Operation::Difference => p.difference,
+            Operation::Scale => p.scale,
+            Operation::Product15 => p.product15,
+            Operation::Product31 => p.product31,
+            Operation::Shift { .. } => &[],
+        };
+        if !entries.is_empty() {
+            let best = entries
+                .iter()
+                .filter(|(_, c)| request.inputs(*c, u64::MAX).fits())
+                .min_by_key(|(_, c)| match request.goal {
+                    Goal::Speed => (c.instructions, c.bytes),
+                    Goal::Size => (c.bytes, c.instructions),
+                })
+                .map(|&(recipe, _)| recipe);
+            assert_eq!(best, expected, "{target:?} {request:?}");
+        }
+
         let recipes = [
             Recipe::Original,
             Recipe::Xor,
@@ -792,9 +822,13 @@ mod tests {
                         _ => Recipe::Xor,
                     };
                     compare(Operation::Sum, Some(sum));
-                    // These two independent measurements currently agree
-                    // on the winner, including the Armv7-M wide correction.
-                    compare(Operation::Difference, Some(sum));
+                    // On RV32IMAC the blend saves two bytes but adds an
+                    // instruction and branches on the overflow predicate.
+                    let difference = match target {
+                        Target::Rv32imac if goal == Goal::Size && !secret => Recipe::Blend,
+                        _ => sum,
+                    };
+                    compare(Operation::Difference, Some(difference));
                     compare(Operation::Scale, Some(scale));
 
                     for op in [Operation::Product15, Operation::Product31] {

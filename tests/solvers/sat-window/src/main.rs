@@ -1,5 +1,6 @@
-//! Synthesize a shortest logical sequence between a wrapping arithmetic
-//! operation and the common saturation correction on pi32v2.
+//! Which bitwise expression should the attribute emit between wrapping
+//! arithmetic and the saturation correction? Solve once offline. Emit
+//! the same witness as portable Rust and as concrete pi32v2 updates.
 //!
 //! No instruction in the window mixes bit positions. Bit 31 is the
 //! only observation of r0, r1 is dead on exit, and r2 must survive.
@@ -35,7 +36,7 @@ impl Arithmetic {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Op {
     And,
     Or,
@@ -50,13 +51,16 @@ struct Instruction {
 }
 
 impl Instruction {
-    fn render(self, regs: [&str; 3]) -> String {
-        let op = match self.op {
+    fn operator(self) -> &'static str {
+        match self.op {
             Op::And => "&",
             Op::Or => "|",
             Op::Xor => "^",
-        };
-        format!("{} {op}= {}", regs[self.dst], regs[self.src])
+        }
+    }
+
+    fn render(self, regs: [&str; 3]) -> String {
+        format!("{} {}= {}", regs[self.dst], self.operator(), regs[self.src])
     }
 
     // All allowed updates have a two-byte form. The low byte holds
@@ -170,6 +174,70 @@ fn dimacs(cnf: &Cnf) -> String {
     text
 }
 
+// Write both sides of a refutation in the original clause order. Only
+// UNSAT excludes a length. Exhausting the decision budget aborts the run
+// before it can write a replacement for the shipped module.
+fn solve(cnf: &Cnf, dir: &Path, tag: &str) -> std::io::Result<Option<Vec<bool>>> {
+    let mut solver = Solver::new();
+    solver.enable_proof();
+    solver.ensure_vars(cnf.num_vars);
+    for clause in &cnf.clauses {
+        solver.add_clause(clause);
+    }
+    fs::write(dir.join(format!("{tag}.cnf")), dimacs(cnf))?;
+    print!(
+        "{tag}  {} vars  {} clauses  ",
+        cnf.num_vars,
+        cnf.clauses.len()
+    );
+    match solver.solve_with_budget(100_000) {
+        SolveResult::Interrupted => Err(std::io::Error::other(format!("interrupted at {tag}"))),
+        SolveResult::Unsat => {
+            let proof = solver
+                .take_proof()
+                .expect("missing refutation")
+                .to_lrat()
+                .unwrap();
+            println!("UNSAT  {} LRAT lines", proof.lines().count());
+            fs::write(dir.join(format!("{tag}.lrat")), proof)?;
+            Ok(None)
+        }
+        SolveResult::Sat(model) => {
+            assert!(enumerate::model_satisfies(cnf, &model));
+            Ok(Some(model))
+        }
+    }
+}
+
+// Overflow.lean reduces every two-gate circuit to a single wire that
+// would have to distinguish three cases. Each pair must differ, ruling
+// out both 00 and 11. Lean reconstructs these six clauses independently
+// and checks the proof in the kernel, even without this generator.
+fn circuit_bound(dir: &Path) -> std::io::Result<()> {
+    let mut cnf = Cnf {
+        num_vars: 0,
+        clauses: Vec::new(),
+    };
+    let [a, b, c] = [(); 3].map(|_| fresh(&mut cnf));
+    for (x, y) in [(b, c), (a, c), (a, b)] {
+        cnf.clauses.push(vec![x, y]);
+        cnf.clauses.push(vec![!x, !y]);
+    }
+    assert!(solve(&cnf, dir, "overflow")?.is_none());
+    Ok(())
+}
+
+// Put independent updates in destination order, matching the add probe.
+// The subtraction reads r0 before overwriting it. Swapping those two
+// instructions would destroy x before the first comparison can use it.
+fn schedule(program: &mut [Instruction]) {
+    if let [a, b, ..] = program {
+        if a.dst > b.dst && a.src != b.dst && b.src != a.dst {
+            std::mem::swap(a, b);
+        }
+    }
+}
+
 fn search(kind: Arithmetic, dir: &Path) -> std::io::Result<Vec<Instruction>> {
     for length in 0..=3 {
         let mut cnf = Cnf {
@@ -194,46 +262,22 @@ fn search(kind: Arithmetic, dir: &Path) -> std::io::Result<Vec<Instruction>> {
                 .push(vec![equals(regs[0], kind.overflow(signs))]);
         }
 
-        // Keep the original clause order for LRAT. The budget counts
-        // decisions only. An interruption cannot rule out this length.
-        let mut solver = Solver::new();
-        solver.enable_proof();
-        solver.ensure_vars(cnf.num_vars);
-        for clause in &cnf.clauses {
-            solver.add_clause(clause);
-        }
         let tag = format!("{}-{length}", kind.name());
-        fs::write(dir.join(format!("{tag}.cnf")), dimacs(&cnf))?;
-        print!(
-            "{tag}  {} vars  {} clauses  ",
-            cnf.num_vars,
-            cnf.clauses.len()
-        );
-        match solver.solve_with_budget(100_000) {
-            SolveResult::Interrupted => panic!("interrupted at length {length}"),
-            SolveResult::Unsat => {
-                let proof = solver
-                    .take_proof()
-                    .expect("missing refutation")
-                    .to_lrat()
-                    .unwrap();
-                println!("UNSAT  {} LRAT lines", proof.lines().count());
-                fs::write(dir.join(format!("{tag}.lrat")), proof)?;
-            }
-            SolveResult::Sat(model) => {
-                assert!(enumerate::model_satisfies(&cnf, &model));
-                let mut program = Vec::new();
-                for choices in slots {
-                    let mut picked = choices.into_iter().filter(|(s, _)| model[s.var().index()]);
-                    let (_, inst) = picked.next().expect("missing instruction");
-                    assert!(picked.next().is_none());
-                    program.push(inst);
-                }
-                assert!(valid(kind, &program));
-                println!("SAT  all eight rows checked");
-                return Ok(program);
-            }
+        let Some(model) = solve(&cnf, dir, &tag)? else {
+            continue;
+        };
+        let mut program = Vec::new();
+        for choices in slots {
+            let mut picked = choices.into_iter().filter(|(s, _)| model[s.var().index()]);
+            let (_, inst) = picked.next().expect("missing instruction");
+            assert!(picked.next().is_none());
+            program.push(inst);
         }
+        assert!(valid(kind, &program));
+        schedule(&mut program);
+        assert!(valid(kind, &program));
+        println!("SAT  all eight rows checked");
+        return Ok(program);
     }
     panic!("no program up to three instructions");
 }
@@ -242,6 +286,12 @@ fn main() -> std::io::Result<()> {
     let out = env::args_os().nth(1).expect("pass a new output directory");
     let dir = Path::new(&out);
     fs::create_dir(dir)?;
+    circuit_bound(dir)?;
+    let mut module = String::from(
+        "//! Generated by tests/solvers/sat-window. Regenerate both masks and their LRAT proofs together.\n\
+         //! Only X and Y may be written. The live outputs are the sign of X and all of Z.\n\n\
+         use super::window::{Gate, Input, Update, Window};\n",
+    );
     for kind in [Arithmetic::Add, Arithmetic::Subtract] {
         // Keep the surrounding instructions from the two upstream probes.
         // The suffix consumes only the sign of r0 and the full word r2.
@@ -255,13 +305,32 @@ fn main() -> std::io::Result<()> {
         let mut rust = format!(
             "#![no_std]\n\n#[unsafe(no_mangle)]\npub fn {name}(mut x: i32, mut y: i32) -> i32 {{\n    let z = {expr};\n"
         );
-        for inst in search(kind, dir)? {
+        let program = search(kind, dir)?;
+        // Serialize data, never arbitrary Rust expressions. Conversion to
+        // the fixed array also enforces the length certified by the proof.
+        assert_eq!(program.len(), 3);
+        writeln!(
+            module,
+            "\npub(super) const {}: Window = Window([",
+            name.to_ascii_uppercase()
+        )
+        .unwrap();
+        for inst in program {
+            let dst = ["X", "Y"][inst.dst];
+            let src = ["X", "Y", "Z"][inst.src];
+            writeln!(
+                module,
+                "    Update::{dst}(Gate::{:?}, Input::{src}),",
+                inst.op
+            )
+            .unwrap();
             let line = inst.render(["r0", "r1", "r2"]);
             println!("  {line}");
             writeln!(asm, "{line}").unwrap();
             bytes.extend(inst.encode());
             writeln!(rust, "    {};", inst.render(["x", "y", "z"])).unwrap();
         }
+        module.push_str("]);\n");
         // On overflow the desired endpoint has the opposite sign to z.
         // Replicate z's sign and flip the top bit to get this endpoint.
         // Mask the bits that differ from z, then XOR to flip them.
@@ -276,7 +345,7 @@ fn main() -> std::io::Result<()> {
         fs::write(dir.join(format!("{name}.bin")), bytes)?;
         fs::write(dir.join(format!("{name}.rs")), rust)?;
     }
-    Ok(())
+    fs::write(dir.join("overflow.rs"), module)
 }
 
 #[cfg(test)]
@@ -302,11 +371,18 @@ mod tests {
                 src: 1,
             },
         ];
+        // The first subtraction update reads x. Reordering the pair
+        // would read the new comparison instead and break the result.
+        schedule(&mut p);
         assert!(valid(Arithmetic::Subtract, &p));
         assert!(!valid(Arithmetic::Add, &p));
         p[0].src = 1;
         assert!(!valid(Arithmetic::Subtract, &p));
         p[0].src = 2;
+        // Addition reads z twice. Neither operand needs the other
+        // update, so put the comparison writing r0 first.
+        schedule(&mut p);
+        assert_eq!(p[0].dst, 0);
         assert!(valid(Arithmetic::Add, &p));
         p[2].op = Op::Or;
         assert!(!valid(Arithmetic::Add, &p));

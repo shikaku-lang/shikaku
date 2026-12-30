@@ -95,6 +95,12 @@ pub enum Error {
     ReadBudgetExceeded,
     /// A marker 03 split failed to match its length or a literal.
     RecognitionFailed,
+    /// A marker 03 program reads a host slot outside the local grants.
+    ForbiddenRead,
+    /// A marker 03 capture would hide a host word, even one never loaded.
+    ShadowedWord,
+    /// The complete byte contract table differs from the host's table.
+    ContractMismatch,
 }
 
 impl From<VmError> for Error {
@@ -115,6 +121,9 @@ impl fmt::Display for Error {
             Self::InvalidPattern => "invalid binary pattern",
             Self::ReadBudgetExceeded => "insufficient pattern read budget",
             Self::RecognitionFailed => "binary pattern did not match",
+            Self::ForbiddenRead => "host slot read outside the permitted set",
+            Self::ShadowedWord => "capture shadows a declared host word",
+            Self::ContractMismatch => "byte contracts differ from the host interface",
         })
     }
 }
@@ -152,6 +161,21 @@ pub(super) fn lookup(rows: &[u8], slot: u8) -> Option<Contract> {
         }
     }
     None
+}
+
+/// The validated rows are sorted by slot. Compare the entire table in
+/// that order so a missing, extra, or duplicate entry cannot go unnoticed.
+pub(super) fn check_contracts(rows: &[u8], expected: &[(u8, Contract)]) -> Result<(), Error> {
+    let rows = rows.chunks_exact(ROW);
+    if rows.len() != expected.len() {
+        return Err(Error::ContractMismatch);
+    }
+    for (row, &contract) in rows.zip(expected) {
+        if descriptor(row)? != contract {
+            return Err(Error::ContractMismatch);
+        }
+    }
+    Ok(())
 }
 
 /// Markers 02 and 03 begin with the same host contracts. Check the count

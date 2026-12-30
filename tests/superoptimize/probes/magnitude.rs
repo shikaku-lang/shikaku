@@ -48,56 +48,25 @@ pub fn scale_size(x: i32, factor: u8) -> i32 {
     i32::try_from(shifted.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("clamped to i32")
 }
 
+/// Thumbv8-M Main can predicate this subtraction on overflow. Force a
+/// request even on unmeasured targets so CI can check the diagnostic.
+#[cfg(probe_unmeasured)]
+#[superoptimize(speed, constant_time)]
+pub fn unmeasured_subtract(x: i32, y: i32) -> i32 {
+    x.saturating_sub(y)
+}
+
+/// A public input can disclose its value but cannot authorize an unknown
+/// trace. Shifts check their certificates inside the shift count.
+#[cfg(probe_unmeasured)]
+#[superoptimize(size, constant_time)]
+pub fn unmeasured_shift(#[public] x: i32) -> i32 {
+    (x >> 1) >> 2
+}
+
 /// Exercise constant-time requests on the targets with modeled traces.
 /// Leave the portable probes available on other development hosts.
-#[cfg(any(
-    all(
-        target_arch = "x86",
-        target_os = "linux",
-        target_env = "gnu",
-        target_feature = "sse2"
-    ),
-    target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little"),
-    all(
-        target_arch = "arm",
-        target_os = "none",
-        target_endian = "little",
-        target_abi = "eabi"
-    ),
-    all(
-        target_arch = "arm",
-        target_os = "none",
-        target_endian = "little",
-        target_abi = "eabihf",
-        target_has_atomic = "32",
-        not(target_has_atomic = "64")
-    ),
-    all(
-        target_arch = "riscv32",
-        target_os = "none",
-        target_endian = "little",
-        any(
-            all(target_feature = "a", target_feature = "m", target_feature = "c"),
-            all(
-                target_abi = "",
-                not(any(target_feature = "a", target_feature = "m", target_feature = "c"))
-            )
-        ),
-        not(any(target_feature = "d", target_feature = "f"))
-    ),
-    all(
-        target_arch = "riscv64",
-        target_os = "none",
-        target_endian = "little",
-        target_feature = "a",
-        target_feature = "m",
-        target_feature = "c",
-        target_feature = "d",
-        target_feature = "f"
-    ),
-    target_arch = "pi32v2"
-))]
+#[cfg(superoptimize_measured)]
 pub mod traces {
     use super::*;
 
@@ -155,8 +124,21 @@ pub mod traces {
         x.saturating_sub(y)
     }
 
+    /// A public zero must not specialize the secret subtraction into
+    /// conditional control flow. Check the linked call on Thumb-1.
+    pub fn subtract_zero(y: i32) -> i32 {
+        subtract_left_public(0, y)
+    }
+
     #[superoptimize(speed, constant_time)]
     pub fn subtract_public(#[public] x: i32, #[public] y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
+
+    // The RV32IMAC short blend can branch on overflow only when both
+    // signs are public. The speed objective still keeps the original.
+    #[superoptimize(size, constant_time)]
+    pub fn difference_public_size(#[public] x: i32, #[public] y: i32) -> i32 {
         x.saturating_sub(y)
     }
 
@@ -260,7 +242,9 @@ pub mod traces {
                 assert_eq!(subtract_ct(x, y), difference);
                 assert_eq!(subtract_mixed(x, y), difference);
                 assert_eq!(subtract_left_public(x, y), difference);
+                assert_eq!(subtract_zero(y), 0_i32.saturating_sub(y));
                 assert_eq!(subtract_public(x, y), difference);
+                assert_eq!(difference_public_size(x, y), difference);
             }
             for factor in 0..=u8::MAX {
                 let scaled = scale_baseline(x, factor);
@@ -280,19 +264,8 @@ pub mod traces {
     }
 }
 
-/// Only MIN has a negative wrapping magnitude. Replicating the sign bit
-/// complements that one value to MAX and leaves all other values alone.
-pub fn xor(x: i32) -> i32 {
-    let y = x.wrapping_abs();
-    y ^ (y >> 31)
-}
-
-/// The same sign mask represents -1 at MIN and zero elsewhere. Subtracting
-/// one from MIN must wrap to MAX even with overflow checks enabled.
-pub fn add(x: i32) -> i32 {
-    let y = x.wrapping_abs();
-    y.wrapping_add(y >> 31)
-}
+// Force both unary corrections even when the source is cheaper.
+include!(concat!(env!("OUT_DIR"), "/unary.rs"));
 
 /// Negate a signed integer, saturating only the most negative input.
 #[superoptimize(none)]
@@ -304,19 +277,6 @@ pub fn negate_baseline(x: i32) -> i32 {
 #[superoptimize(size)]
 pub fn negate_size(x: i32) -> i32 {
     x.saturating_neg()
-}
-
-/// The sign bits of x and its wrapping negative agree at MIN and zero.
-/// Only MIN has both sign bits set, so the mask complements MIN to MAX.
-pub fn negate_xor(x: i32) -> i32 {
-    let n = x.wrapping_neg();
-    n ^ ((x & n) >> 31)
-}
-
-/// The same all-ones mask represents -1. MIN - 1 wraps to MAX.
-pub fn negate_add(x: i32) -> i32 {
-    let n = x.wrapping_neg();
-    n.wrapping_add((x & n) >> 31)
 }
 
 /// Two ordinary stages of fixed-point rescaling discard 23 bits in all.

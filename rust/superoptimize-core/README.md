@@ -4,31 +4,31 @@ Search for a cheaper integer expression and check its compilation certificate wi
 
 **Experimental. Do not use in production, especially for cryptography.**
 
-For example, the pi32v2 profile has a nine-instruction blend for saturating addition. Its conditional execution depends on the operands. With either operand secret, the shortest admitted recipe uses eleven instructions and a fixed trace.
+For example, the RV32IMAC profile can implement saturating subtraction in 24 bytes by branching on overflow. That branch can reveal either operand. With either one secret, the smallest eligible implementation uses a 30-byte XOR correction.
 
 ```rust
 use superoptimize_core::{Goal, Operation, Optimizer, Recipe, Request, Target};
 
-const ADD: Request = Request {
-    operation: Operation::Sum,
-    goal: Goal::Speed,
+const SUB: Request = Request {
+    operation: Operation::Difference,
+    goal: Goal::Size,
     constant_time: true,
     public_input: false,
 };
 
 let optimizer = Optimizer::new().unwrap();
-let winner = optimizer.search(Target::Pi32v2, ADD).unwrap();
+let winner = optimizer.search(Target::Rv32imac, SUB).unwrap();
 assert_eq!(winner, Some(Recipe::Xor));
 
-const _: () = assert!(ADD.verify(Target::Pi32v2, Recipe::Xor));
-const _: () = assert!(!ADD.verify(Target::Pi32v2, Recipe::Blend));
+const _: () = assert!(SUB.verify(Target::Rv32imac, Recipe::Xor));
+const _: () = assert!(!SUB.verify(Target::Rv32imac, Recipe::Blend));
 ```
 
 The caller chooses a target explicitly. Shikaku compiles the [cost and disclosure rule](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk) ahead of time to [a Rust predicate](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/policy.rs). The search tightens the cost bound after each success. The constant checker fixes that bound at the proposed winner's cost and checks the entire table with the same predicate. Costs count encoded bytes or static instructions. The first eligible recipe wins a tie.
 
 An absent winner gives `Ok(None)`. Both methods retain their original `Result` types, including the published `shikaku::Error` type. The optimizer has no interpreter state and no bytecode to validate. The [comparison tests](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/vm.rs) run the VM separately.
 
-The shift predicate runs as generated Rust in both paths. Its effective count preserves the carry flag. A shift by 31 alone gives the correct Rust result for this pair, but the proposed machine instruction would leave bit 30 in carry. The second shift should leave bit 31 there.
+The shift predicate runs as generated Rust in both paths. All profiles check the same abstract shift witness before projecting it to a Rust word. The witness preserves carry in the reference instruction model, even on targets where the emitted Rust operation exposes only the word. A shift by 31 alone gives the correct Rust result for this pair, but the proposed machine instruction would leave bit 30 in carry. The second shift should leave bit 31 there.
 
 ```compile_fail,E0080
 use superoptimize_core::{Goal, Operation, Recipe, Request, Target};
@@ -39,7 +39,7 @@ const PAIR: Request = Request {
     constant_time: false,
     public_input: false,
 };
-const _: () = assert!(PAIR.verify(Target::Pi32v2, Recipe::Shift(31)));
+const _: () = assert!(PAIR.verify(Target::Aarch64, Recipe::Shift(31)));
 ```
 
 The [superoptimize](https://crates.io/crates/superoptimize) crate re-exports this API and provides a Rust attribute. Its [proof guide](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize) describes the limits of the instruction and trace models. A successful check says nothing about an arbitrary linked binary or actual hardware latency.

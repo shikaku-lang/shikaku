@@ -13,6 +13,9 @@ The host owns trust decisions and effects.
   Where both outcomes are possible, give an allowed case and the
   smallest change that must cause denial. A proof of agreement can
   miss a mistake shared by the specification and the implementation.
+- **[Prove binding preservation](#binding-preservation) at every boundary.**
+  Show that the code we run checks the intended facts and that the
+  host applies the answer to the operation we checked.
 - **Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
   For a proposed output, show how to supply it as an input to the same
   rule. Name the facts the host fixes and the fields the builder may
@@ -101,6 +104,71 @@ The host owns trust decisions and effects.
   a failed handoff was revived. Try restoring authorization after a
   failed final check and retrying the same operation.
 
+## Binding preservation
+
+In [status](examples/status.shk), both bounds on the certificate use
+`facts.unix` at `word:4`. The grant uses `facts.elapsed` at `word:8`.
+Swapping the clocks preserves the VM types, table lengths, and cost.
+A proof for every possible word table leaves open which clock the host
+put in each slot.
+
+For each boundary a change touches, answer three questions.
+
+1. **What does each use refer to?** Derive the mapping from the source
+   and the host contract independently of the implementation under test.
+   Follow a use back to its declaration and field path. Identify who
+   supplies the fact, in which units, and from which snapshot.
+   Track operand positions, repeated uses, and destinations. Equal
+   spellings, types, or sample values can hide a swap.
+2. **What must the translation preserve?** State how inputs and states
+   on the two sides correspond. For every field the program reads, prove
+   that `read(pack(facts), slot(field)) = encode(facts[field])`.
+   Separately prove that for all related inputs the translated code
+   returns normally with the specified outcome. Cover both decisions
+   and specify rejection and errors. Justify changes to evaluation
+   order, resource bounds, or observable behavior.
+3. **Where does the proof stop?** Connect each theorem's conclusion to
+   the next one's hypotheses for the same artifact and inputs. Name
+   any unchecked step, who enforces it, and the test that exercises it.
+   Distinguish a tested assumption from a proved implication.
+
+Apply this obligation throughout Shikaku.
+
+- **Source and VM.** Follow named arguments through substitution,
+  `entry`, core operands, encoded loads, and VM reads. Check the host
+  packer against that mapping. Preserve selector order and the declared
+  input contract even when optimization removes a load.
+- **Installation and extensions.** Check
+  [each read](docs/INTERFACE.md#what-the-installer-must-check) against
+  the host's permitted slots. A maximum index misses gaps. Keep capture
+  destinations disjoint from every declared host slot of the same sort,
+  even unused ones. Authorize the profile and budgets per installation.
+  Enabling a Cargo feature must preserve core semantics and grant no
+  additional authority.
+  A missing fact or exhausted budget must remain an error under negation.
+- **Generated code and proofs.** Check the actual module in its caller's
+  scope. Bind primitive types and conversions to the intended library.
+  Test a caller that shadows `u128` with `u64` and one that aliases its
+  own crate as `core`. For macros, verify which declaration each use
+  resolves to or reject the rewrite.
+  With Aeneas, extract the production entry points, check normal return,
+  and audit the axioms and external definitions each theorem depends on.
+- **Host effects.** Bind the decision to the request, resource, and
+  [policy revision](docs/DEPLOYMENT.md#replace-a-policy-between-requests)
+  through commit and retry. Test an update between admission and
+  delivery. If two revisions split the checks differently, a mixed
+  execution can check one condition twice and omit another.
+  Recheck all applicable conditions, restart, or prove the mixed history
+  permits only intended effects. Check the revision and commit the
+  effect atomically.
+
+Add a positive control and a test that changes just one binding. For
+example, rename a local consistently, then redirect one use to a
+different local of the same type. Test distinct bindings with identical
+spelling in Rust macros. Choose values that expose the difference.
+Check the mapping directly even when a swap leaves the result unchanged,
+as with the two addends in [quota](examples/quota.shk).
+
 ## Boundaries
 
 - Keep the semantics, bytecode compiler, and proofs in `lean/`. Match the
@@ -179,6 +247,21 @@ x86-64, RV32 (both RV32I and RV32IMAC), RV64GC, and pi32v2. Keep the
 [measured triples](tests/superoptimize/probes/) explicit. A portable
 fallback or a matching `cfg` alone does not establish coverage.
 
+- Follow the original operands through the request, checked recipe,
+  emitted Rust, and machine instructions. Prefer one typed recipe for
+  checking and emission. Show how the emitted body implements it.
+  A correct recipe tag can accompany the wrong body.
+- Record which registers and flags must survive and which may be
+  overwritten. Arithmetic right shifts by 31 and 32 on pi32v2 can give
+  the same signed word and different carry bits. State which results
+  the caller can observe.
+- [Force each candidate](tests/superoptimize/probes/#does-the-attribute-emit-the-recipe-we-measured)
+  through the public attribute, including losing recipes.
+  Vary costs, ties, and disclosure labels. A different legal
+  choice must preserve the value. Compare against the original operation
+  on asymmetric inputs such as `9 - 4` and `4 - 9`. For claims about a
+  deployed trace, check the linked caller and reachable helpers under
+  the stated target, compiler, and build options.
 - Compare the original and candidate code on each target for both
   `size` and `speed`. Record bytes and static instructions separately.
   Keeping the original is a valid outcome. Test which recipe wins.
@@ -371,8 +454,9 @@ for stack effects, comparison charges, and short views.
 
 For changes to specialization or the VM, run the [Kani comparisons](docs/AUDIT.md#check-the-generated-rust)
 against the checked status and quota bytes. For binding changes, run
-`status_packing_preserves_tables` too. Regenerate the Rust fixtures
-with `specialize` and review the diff instead of editing them by hand.
+`status_packing_preserves_tables` and `host_alias_preserves_quota` too.
+Regenerate the Rust fixtures with `specialize` and review the diff
+instead of editing them by hand.
 
 Only for an intentional change to the shared vectors, use
 `lake env lean --run Check.lean --write-fixtures` from `lean/` and review

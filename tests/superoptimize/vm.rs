@@ -3,6 +3,10 @@
 //! the VM tables independently in the order given by each entry block,
 //! then replay the complete instruction probes checked by the Lean VM.
 
+// The generated predicates and the separate instruction listings must
+// still compile when the host claims the name `::core` for itself.
+extern crate self as core;
+
 use shikaku::{Error, Facts, Program};
 
 #[path = "../../rust/superoptimize-core/src/checker.rs"]

@@ -108,3 +108,26 @@ fn signed_fractions_round_down_and_clip_only_the_positive_endpoint() {
         }
     }
 }
+
+// Distinct bindings may legitimately have the same spelling. Check
+// before shadowing the first parameter with the widened product.
+#[test]
+fn hygienic_operands_in_parameter_order() {
+    macro_rules! pair {
+        ($rhs:ident) => {
+            #[superoptimize(size)]
+            const fn difference(x: i32, $rhs: i32) -> i32 {
+                x.saturating_sub($rhs)
+            }
+
+            #[superoptimize(size)]
+            fn product(x: i32, $rhs: i32) -> i32 {
+                let x = (i64::from(x) * i64::from($rhs)) >> 31;
+                i32::try_from(x.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+            }
+        };
+    }
+    pair!(x);
+    assert_eq!(difference(9, 4), 5);
+    assert_eq!(product(i32::MIN, 1), -1);
+}
