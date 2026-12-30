@@ -1,0 +1,9 @@
+[package]
+name = "sat-window"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+shikaku-sat = { path = "../../../rust/shikaku-sat", version = "=0.1.0" }
