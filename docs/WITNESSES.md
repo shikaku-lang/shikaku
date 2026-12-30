@@ -299,6 +299,20 @@ say which budgets the comparison assumes.
 
 ### Can an instruction be a witness?
 
+On RV32IMAC, consider a saturating subtraction that wraps to `z`.
+We need the sign bit of `(y ^ x) & (x ^ z)`. A witness can specify
+which register to update and which bitwise operation to apply at
+each step. The [three compressed instructions](../tests/solvers/sat-window/)
+use six bytes. The checker can test the sign bit on all eight input
+sign triples without trusting the search that found those updates.
+
+The cost question depends on what the caller permits. With public
+operands the 24-byte function wins for size. The 26-byte original
+uses one fewer instruction. If either operand is secret, neither
+branch is eligible and the 30-byte fixed sequence wins.
+
+#### What if the next instruction reads a flag?
+
 Suppose two stages of a fixed-point calculation discard 15 and then
 8 fractional bits. Can we replace both shifts with one instruction?
 

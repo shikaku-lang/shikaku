@@ -113,6 +113,62 @@ theorem sound (a b c : Asr) (ok : accepts a b c = true) : Equivalent [a, b] [c] 
   obtain ⟨link, overwrite, input, output, count⟩ := (accepts_iff a b c).mp ok
   exact fold_correct a b c link overwrite input output count
 
+namespace ShiftRule
+
+/-- Supply the nine arguments of `OptimizerProof.replaces` once. We can
+inspect the table with `facts` or evaluate the same arguments with `run`.
+Field zero contributes an effective shift of 32. -/
+def withDecoded {α : Type} (a b c : Asr)
+    (k : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 → UInt64 →
+      UInt64 → UInt64 → UInt64 → α) : α :=
+  k a.src.val.toUInt64 a.dst.val.toUInt64 a.amount.toUInt64
+    b.src.val.toUInt64 b.dst.val.toUInt64 b.amount.toUInt64
+    c.src.val.toUInt64 c.dst.val.toUInt64 c.amount.toUInt64
+
+/-- The finite VM must read the same nine words as the ISA specification,
+in order. Swapping the counts in slots 2 and 5 preserves their sum and
+every decision, so comparing the answers alone cannot check this. -/
+theorem bindings (a b c : Asr) :
+    (withDecoded a b c facts).words.map UInt64.toNat =
+      ([0, 1, 2, 3, 4, 5, 6, 7, 8] : List UInt8).map (Superoptimize.facts a b c).words := by
+  -- Each register number fits in three bits. The effective count
+  -- ranges from 1 to 32. Both survive the trip through a VM word.
+  have reg (r : Fin 8) : r.val.toUInt64.toNat = r.val := by simp; omega
+  have count (i : Asr) : i.amount.toUInt64.toNat = i.amount := by
+    have := i.amount_bounds
+    simp
+    omega
+
+  -- Compare the packed list with the independent slot lookup above.
+  simp only [withDecoded, facts, List.map_cons, List.map_nil, reg, count]
+  rfl
+
+/-- Evaluate the very arguments whose positions `bindings` checks. -/
+def runDecoded (a b c : Asr) : Option Bool := withDecoded a b c run
+
+/-- For every decoded triple, the finite VM returns the instruction
+checker's answer, including when it rejects the proposed rewrite. -/
+theorem run_eq_accepts (a b c : Asr) :
+    runDecoded a b c = some (accepts a b c) := by
+  -- Use the equality for each slot in the finite decision. What
+  -- remains is the original rule evaluated on the decoded facts.
+  have h := bindings a b c
+  simp only [withDecoded, facts, List.map_cons, List.map_nil, List.cons.injEq] at h
+  obtain ⟨aSrc, aDst, aCount, bSrc, bDst, bCount, cSrc, cDst, cCount, _⟩ := h
+  rw [runDecoded, withDecoded, decision, aSrc, aDst, aCount, bSrc, bDst, bCount,
+    cSrc, cDst, cCount]
+  rfl
+
+/-- A successful check on these nine words preserves all registers
+and flags at exit for every initial state. An arbitrary word table
+could claim an exact sum of 33, which no decoded shift can have. -/
+theorem run_sound (a b c : Asr) (ok : runDecoded a b c = some true) :
+    Equivalent [a, b] [c] := by
+  rw [run_eq_accepts] at ok
+  exact sound a b c (Option.some.inj ok)
+
+end ShiftRule
+
 /-- One instruction is least among *all* equivalent ASR lists. Each
 costs two bytes, so this also proves minimum size. Empty code leaves
 Z alone. A shift sees the zero input and sets Z, separating the two

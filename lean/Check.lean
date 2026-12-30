@@ -333,7 +333,7 @@ private def checkBindings : IO Unit := do
   let change := source.replace "b.type = word:255; a.type = word:1;"
   unless out == (← emit (change "a.type = word:1; b.type = word:255;")) &&
       out != (← emit (change "a.type = word:255; b.type = word:1;")) &&
-      out.contains "pub r#type: u64" && out.contains "[u64; 256]" do
+      out.contains "pub r#type: __shk::primitive::u64" && out.contains "[__shk::primitive::u64; 256]" do
     throw <| IO.userError "unstable or truncated Rust layout"
 
   -- A slot swap can reorder the narrow guards. It must preserve
@@ -370,7 +370,7 @@ private def checkBindings : IO Unit := do
   let .ok [("sample.rs", adapter), ("sample_program.rs", program)] :=
       Rust.splitBindings listing "sample"
     | throw <| IO.userError "could not generate split Rust bindings"
-  unless adapter.contains "include!(\"sample_program.rs\");" &&
+  unless adapter.contains "__shk::include!(\"sample_program.rs\");" &&
       program.contains "WORD, 255, // r.n" && program.contains "CONST, 255," &&
       program.contains "CONST64, 0, 0, 1, 0, 0, 0, 0, 0, 0, // 256" &&
       program.contains "CONST64, 0, 255, 255, 255, 255, 255, 255, 255, 255," &&

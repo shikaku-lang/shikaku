@@ -99,8 +99,11 @@ dependencies = [
 name = "superoptimize-check"
 version = "0.0.0"
 dependencies = [
+ "quote",
  "shikaku 0.2.0-pre",
  "superoptimize",
+ "superoptimize-core",
+ "syn",
 ]
 
 [[package]]

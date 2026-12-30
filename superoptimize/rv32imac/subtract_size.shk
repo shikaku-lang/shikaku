@@ -1,0 +1,46 @@
+// Does the public-input size probe skip the endpoint calculation
+// exactly when the difference fits? The branch exposes overflow.
+struct Probe {
+    code: [u8; 24],
+}
+
+predicate subtract_size(p: Probe) {
+    let bits [
+        // C.MV saves x in a2. C.SUB replaces a0 with x - y.
+        0: uint<1>, x: uint<5>, 2: uint<2>, 134: u8,
+        0: uint<3>, y: uint<3>, 1: uint<2>, 141: u8,
+
+        // C.XOR compares y with x and x with the difference.
+        // C.AND puts the conjunction of these sign changes in a1.
+        5: uint<3>, saved: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, difference: uint<3>, 1: uint<2>, 142: u8,
+        7: uint<3>, comparison: uint<3>, 1: uint<2>, 141: u8,
+
+        // BGE a1, zero, +12. Bits 4..1 of the offset encode six
+        // halfwords from the branch to C.JR. All higher bits are zero.
+        99: u8, 13: uint<4>, offset: uint<4>, 5: u8, 0: u8,
+
+        // On overflow C.SRAI turns the sign of the difference into
+        // 0 or -1. LUI and C.ADD add MIN modulo 2^32, yielding MIN
+        // or MAX respectively. Both paths return the value in a0.
+        0: uint<1>, shift: uint<5>, 1: uint<2>, 133: u8,
+        183: u8, 5: u8, 0: u8, 128: u8,
+        0: uint<1>, limit: uint<5>, 2: uint<2>, 149: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    // C.MV and C.ADD use full indices. The three-bit indices in
+    // C.SUB, C.XOR, and C.AND count from x8.
+    require x == 10;
+    require y == 3;
+    require saved == 4;
+    require difference == 2;
+    require comparison == saved;
+    require offset == 6;
+    require shift == 31;
+    require limit == 11;
+}
+
+entry subtract_size {
+    p.code = bytes:0;
+}

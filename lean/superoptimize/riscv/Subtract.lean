@@ -7,8 +7,10 @@ import riscv.Instructions
 
 For MIN - 1 the wrapped result is MAX. The two XORs must compare
 MIN with 1 and with MAX, before a0 loses the original minuend.
-Decode the three complete bodies. Only the result in a0 is observed,
-including the sign extension of SUBW and SRAIW on RV64.
+Decode the complete bodies, including the sign extension of SUBW and
+SRAIW on RV64. The shorter RV32IMAC blend saves the minuend first.
+Its branch reveals whether subtraction overflows, so use it under a
+constant-time policy only when both operands are public.
 -/
 
 set_option autoImplicit false
@@ -66,6 +68,59 @@ theorem rv32imac_subtract_correct (r : Regs 32) :
     run true rv32imacSubtractCode r = some (clamp ((r 10).toInt - (r 11).toInt)) :=
   compressedDifference (r 10) (r 11)
 
+def rv32imacSubtractSizeCode : List UInt8 :=
+  [0x2a,0x86, 0x0d,0x8d, 0xb1,0x8d, 0x29,0x8e, 0xf1,0x8d,
+   0x63,0xd6,0x05,0x00, 0x7d,0x85, 0xb7,0x05,0x00,0x80, 0x2e,0x95, 0x82,0x80]
+
+/-- The five compressed instructions leave the overflow bit in the
+sign of a1. Either input alone can affect that bit. For example, MIN
+minus 1 overflows, but neither MIN minus 0 nor 0 minus 1 does. -/
+theorem rv32imac_subtract_size_overflow (r : Regs 32) :
+    (compressedBlock (rv32imacSubtractSizeCode.take 10) r).map (fun s => (s 11).msb) =
+      some ((r 10).ssubOverflow (r 11)) := by
+  -- C.MV preserves x before C.SUB forms z. The two C.XORs and
+  -- C.AND test that both y and z differ in sign from x.
+  let x := r 10
+  let y := r 11
+  change some (((y ^^^ x) &&& (x ^^^ (x - y))).msb) = some (x.ssubOverflow y)
+  rw [BitVec.msb_and, BitVec.msb_xor, BitVec.msb_xor, BitVec.ssubOverflow_eq]
+  cases x.msb <;> cases y.msb <;> cases (x - y).msb <;> decide
+
+/-- Decode the one permitted branch, BGE a1, x0, +12. Bits 4..1 of
+the B-immediate are 6 and its higher bits are zero. The branch target
+is therefore 12 bytes from the start of the four-byte instruction,
+eight bytes past the start of the fallthrough block. Both paths must
+reach a return with no trailing data. -/
+def rv32imacSubtractSizeResult (bytes : List UInt8) (r : Regs 32) : Option Int := do
+  let s ← compressedBlock (bytes.take 10) r
+  let 0x63 :: 0xd6 :: 0x05 :: 0x00 :: tail := bytes.drop 10 | none
+  if (s 11).msb then run true tail s else run true (tail.drop 8) s
+
+/-- The [size probe](../../../superoptimize/rv32imac/subtract_size.shk)
+returns the unmodified difference when the branch is taken. The other
+path adds MIN to the arithmetic sign mask, giving MIN for a wrapped
+nonnegative difference and MAX for a wrapped negative difference. -/
+theorem rv32imac_subtract_size_correct (r : Regs 32) :
+    rv32imacSubtractSizeResult rv32imacSubtractSizeCode r =
+      some (clamp ((r 10).toInt - (r 11).toInt)) := by
+  let x := r 10
+  let y := r 11
+  let z := x - y
+  let comparisons := (y ^^^ x) &&& (x ^^^ z)
+  change (if comparisons.msb then some (z.sshiftRight 31 + BitVec.intMin 32).toInt
+    else some z.toInt) = some (clamp (x.toInt - y.toInt))
+
+  -- BGE skips the correction for a nonnegative comparison word.
+  -- On the other path C.ADD flips just the most significant bit
+  -- because adding 2^31 wraps modulo 2^32.
+  have flag : comparisons.msb = x.ssubOverflow y :=
+    Option.some.inj (rv32imac_subtract_size_overflow r)
+  have limit : z.sshiftRight 31 + BitVec.intMin 32 = Saturation.endpoint z := by
+    rw [Saturation.endpoint, Saturation.sign]
+    split <;> decide
+  rw [flag, limit, ← Saturation.sub_overflow]
+  split <;> rfl
+
 def rv64gcSubtractCode : List UInt8 :=
   [0x3b, 0x06, 0xb5, 0x40, 0xa9, 0x8d, 0x31, 0x8d, 0xb7, 0x06, 0x00, 0x80,
    0x6d, 0x8d, 0x9b, 0x55, 0xf6, 0x41, 0xb1, 0x8e, 0xb5, 0x8d, 0x1b, 0x55,
@@ -107,6 +162,14 @@ def rv32imacSubtractProbe : Probe where
   result := run true
   expected := fun r => clamp ((r 10).toInt - (r 11).toInt)
   correct := rv32imac_subtract_correct
+
+def rv32imacSubtractSizeProbe : Probe where
+  name := "rv32imac/subtract_size"
+  code := rv32imacSubtractSizeCode
+  Regs := Regs 32
+  result := rv32imacSubtractSizeResult
+  expected := fun r => clamp ((r 10).toInt - (r 11).toInt)
+  correct := rv32imac_subtract_size_correct
 
 def rv64gcSubtractProbe : Probe where
   name := "rv64gc/subtract"

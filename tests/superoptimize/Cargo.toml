@@ -11,8 +11,17 @@ path = "probes/magnitude.rs"
 # The certificate must call the facade by the consumer's dependency name.
 optimizer = { package = "superoptimize", path = "../../rust/superoptimize" }
 
+[build-dependencies]
+quote = "1"
+superoptimize-core = { path = "../../rust/superoptimize-core" }
+syn = "3"
+
 [dev-dependencies]
 shikaku = { path = "../../rust" }
+
+[[example]]
+name = "caller"
+path = "probes/caller.rs"
 
 [[test]]
 name = "vm"
@@ -22,4 +31,5 @@ path = "vm.rs"
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(target_arch, values("pi32v2"))',
     'cfg(probe_rejection)',
+    'cfg(probe_unmeasured)',
 ] }

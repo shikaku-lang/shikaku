@@ -9,7 +9,11 @@ use syn::{
 };
 
 mod binary;
+mod bindings;
 mod certificate;
+mod emit;
+mod overflow;
+mod window;
 
 /// Search for a cheaper equivalent expression and emit a checked recipe.
 /// Import this attribute through the `superoptimize` crate.
@@ -128,40 +132,6 @@ fn operation(body: &Expr) -> syn::Result<(&Expr, Operation)> {
     }
 }
 
-/// Emit only the arithmetic chosen by the search. Reuse the parameter
-/// as a local binding so the expansion introduces no new identifiers.
-fn expression(recipe: Recipe, op: Operation, param: &Ident) -> impl ToTokens {
-    match recipe {
-        Recipe::Xor | Recipe::Add => {
-            // Complementing MIN or adding -1 modulo 2^32 gives MAX.
-            // In both cases every other input needs a zero mask.
-            let (setup, value, mask) = match op {
-                // Only MIN has a negative wrapping magnitude.
-                Operation::Magnitude => (
-                    quote!(let #param = #param.wrapping_abs();),
-                    quote!(#param),
-                    quote!(#param >> 31),
-                ),
-                // Only MIN and its wrapping negative are both negative.
-                // Keep both in one binding to avoid new names in the caller.
-                Operation::Negation => (
-                    quote!(let #param = (#param, #param.wrapping_neg());),
-                    quote!(#param.1),
-                    quote!((#param.0 & #param.1) >> 31),
-                ),
-                _ => unreachable!("expected a unary saturation correction"),
-            };
-            let correction = if recipe == Recipe::Xor {
-                quote!(#value ^ (#mask))
-            } else {
-                quote!(#value.wrapping_add(#mask))
-            };
-            quote!(#setup #correction)
-        }
-        _ => unreachable!("expected a unary recipe"),
-    }
-}
-
 /// Parse each parameter independently. A private first operand must
 /// never short-circuit validation of the annotations on the second.
 fn parameter(arg: &FnArg, constant_time: bool) -> syn::Result<(&Ident, &Type, bool)> {
@@ -244,17 +214,19 @@ fn expand(mut f: ItemFn, goal: Goal, constant_time: bool) -> syn::Result<TokenSt
         constant_time,
         public_input: public,
     };
+    let bindings = bindings::check(body, param, second)?.into_token_stream();
     let checks = second.map(|y| binary::guards(op, y, body).into_token_stream());
     let result = certificate::select(request, param, |recipe| match (recipe, second) {
         (Recipe::Original, _) => quote!(#body),
-        (_, Some(y)) => binary::expression(op, recipe, param, y).into_token_stream(),
-        (_, None) => expression(recipe, op, param).into_token_stream(),
+        (_, Some(y)) => emit::binary(op, recipe, param, y).into_token_stream(),
+        (_, None) => emit::unary(recipe, op, param).into_token_stream(),
     })?
     .into_token_stream();
 
     // The homogeneous array forces the operand to match the primitive
     // type of the literal, even if the caller shadows both i32 and core.
     *f.block = parse_quote!({
+        #bindings
         let [#param, _] = [#param, 0_i32];
         #checks
         #result
@@ -264,5 +236,47 @@ fn expand(mut f: ItemFn, goal: Goal, constant_time: bool) -> syn::Result<TokenSt
             arg.attrs.clear();
         }
     }
-    Ok(quote!(#f).into())
+    if !constant_time {
+        return Ok(quote!(#f).into());
+    }
+
+    // Keeping a call is only half the problem. If LLVM sees that
+    // subtract(0, y) is the only call, it can still specialize the
+    // callee into a branch on y. Taking the function's address in a
+    // retained static gives it a use with unknown arguments as well.
+    // The pinned Thumb-1 regression checks both effects after linking.
+    // Neither hint establishes a guarantee about other builds.
+    let mut has_hint = false;
+    for attr in f.attrs.iter().filter(|attr| attr.path().is_ident("inline")) {
+        has_hint = true;
+        if !attr.parse_args::<Ident>().is_ok_and(|hint| hint == "never") {
+            return Err(Error::new_spanned(
+                attr,
+                "constant_time requires a separate call boundary, remove this inline hint",
+            ));
+        }
+    }
+    if !has_hint {
+        f.attrs.push(parse_quote!(#[inline(never)]));
+    }
+
+    let name = &f.sig.ident;
+    // Derive a distinct name so the initializer always refers to the function.
+    let anchor = quote::format_ident!("__superoptimize_{}", name);
+    let safety = &f.sig.safety;
+    let abi = &f.sig.abi;
+    let output = &f.sig.output;
+    let types = f.sig.inputs.iter().map(|arg| match arg {
+        FnArg::Typed(arg) => &arg.ty,
+        FnArg::Receiver(_) => unreachable!("parameters were checked above"),
+    });
+    Ok(quote! {
+        #f
+        const _: () = {
+            #[used]
+            #[allow(non_upper_case_globals)]
+            static #anchor: #safety #abi fn(#(#types),*) #output = #name;
+        };
+    }
+    .into())
 }

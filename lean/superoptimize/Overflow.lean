@@ -365,7 +365,3 @@ theorem sub_minimal :
 #print axioms sub_minimal
 
 end Superoptimize.Overflow
-
-/-- Export the same formula for offline proof regeneration. -/
-def main : IO Unit :=
-  IO.FS.writeFile ".lake/overflow.cnf" Superoptimize.Overflow.formula.dimacs

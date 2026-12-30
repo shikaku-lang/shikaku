@@ -1,5 +1,5 @@
 name = "rust_proofs"
-defaultTargets = ["QuotaProof", "OptimizerProof"]
+defaultTargets = ["QuotaProof", "OptimizerProof", "VmProof"]
 leanOptions = { warningAsError = true }
 
 [[require]]
@@ -13,7 +13,7 @@ srcDir = "../../lean"
 [[lean_lib]]
 name = "Generated"
 srcDir = ".lake/generated"
-roots = ["Quota", "QuotaAot", "CostPolicy", "ShiftCheck"]
+roots = ["Quota", "QuotaAot", "CostPolicy", "ShiftCheck", "Vm"]
 
 [[lean_lib]]
 name = "Rules"
@@ -25,3 +25,6 @@ name = "QuotaProof"
 
 [[lean_lib]]
 name = "OptimizerProof"
+
+[[lean_lib]]
+name = "VmProof"

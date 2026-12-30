@@ -8,6 +8,12 @@
 
 pub use superoptimize_core::*;
 
+/// The macro checks the active cfg branch against Cargo's destination
+/// triple. The two can disagree even when every visible cfg matches.
+#[doc(hidden)]
+#[cfg(feature = "derive")]
+pub const __MEASURED_TARGET: Option<Target> = include!(concat!(env!("OUT_DIR"), "/profile.rs"));
+
 #[cfg(feature = "derive")]
 /// Search a finite family of equivalent integer expressions. Accept
 /// saturating magnitude, negation, addition, subtraction, two signed
@@ -19,7 +25,16 @@ pub use superoptimize_core::*;
 ///
 /// `constant_time` filters candidates by the trace model in the crate
 /// documentation. Every parameter is secret unless marked `#[public]`.
-/// This filter cannot certify the final executable.
+/// This filter cannot certify the final executable. The attribute
+/// uses a retained function pointer and `#[inline(never)]` on free
+/// functions to discourage specialization by the caller.
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size, constant_time)]
+/// #[inline(always)]
+/// fn difference(x: i32, y: i32) -> i32 { x.saturating_sub(y) }
+/// ```
 ///
 /// ```compile_fail
 /// use superoptimize::superoptimize;
@@ -134,6 +149,55 @@ pub use superoptimize_core::*;
 ///     let q = (i64::from(x) * i64::from(y)) >> 15;
 ///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
 /// }
+/// ```
+///
+/// Macro hygiene can give two different parameters the same spelling.
+/// A syntactic match would turn `4 - 9` into `9 - 4` on targets that
+/// replace subtraction. Reject the reversed operands on every target.
+///
+/// ```compile_fail,E0308
+/// use superoptimize::superoptimize;
+/// macro_rules! reversed {
+///     ($rhs:ident) => {
+///         #[superoptimize(size)]
+///         fn difference(x: i32, $rhs: i32) -> i32 { $rhs.saturating_sub(x) }
+///     };
+/// }
+/// reversed!(x);
+/// ```
+///
+/// The widened product type-checks even when it squares one operand.
+///
+/// ```compile_fail,E0308
+/// use superoptimize::superoptimize;
+/// macro_rules! square {
+///     ($rhs:ident) => {
+///         #[superoptimize(size)]
+///         fn product(x: i32, $rhs: i32) -> i32 {
+///             let q = (i64::from(x) * i64::from(x)) >> 31;
+///             i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+///         }
+///     };
+/// }
+/// square!(x);
+/// ```
+///
+/// Even a unary receiver might denote another item with the same name.
+///
+/// ```compile_fail,E0308
+/// use superoptimize::superoptimize;
+/// fn x() -> i32 { 1 }
+/// trait Other { fn saturating_neg(self) -> i32; }
+/// impl<F: FnOnce() -> i32> Other for F {
+///     fn saturating_neg(self) -> i32 { -self() }
+/// }
+/// macro_rules! unary {
+///     ($arg:ident) => {
+///         #[superoptimize(size)]
+///         fn negate($arg: i32) -> i32 { x.saturating_neg() }
+///     };
+/// }
+/// unary!(x);
 /// ```
 ///
 /// A name can shadow a primitive type, even in a path through `core`.

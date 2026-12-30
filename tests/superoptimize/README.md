@@ -20,4 +20,5 @@ the same search with and without the `derive` feature.
 - [Shikaku predicates](../../superoptimize/) define what the checker asks.
 - [Lean proofs](../../lean/superoptimize/) explain what a successful check establishes.
 - [Compiler probes](probes/) measure the code for each target.
+- [Force every recipe](probes/#does-the-attribute-emit-the-recipe-we-measured) through the public attribute with temporary costs.
 - [BINSEC checks](binsec/) compare control flow and memory accesses on x86-64 and AArch64.
