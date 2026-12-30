@@ -162,14 +162,14 @@ jobs:
         working-directory: lean/superoptimize
         run: |
           lake build
-          # Compare both generated bindings and their included opcode listings.
+          # Regenerate both Rust methods and the VM fixtures kept under tests/.
           lake env lean -DwarningAsError=true --run Check.lean
           # Check the committed proof before asking the offline solver to reproduce it.
           lake env lean -DwarningAsError=true --run Overflow.lean
           ../../rust/target/debug/examples/refute .lake/overflow.cnf > .lake/overflow.lrat
           cmp overflow.lrat .lake/overflow.lrat
           lake env lean -DwarningAsError=true --run Images.lean
-          # Replay the ASR program and all instruction patterns on the Rust VM.
+          # Replay both scalar rules and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
           LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \

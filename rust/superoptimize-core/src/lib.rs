@@ -2,10 +2,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Only tests inspect the shift bytecode")
-)]
 mod checker;
 mod policy;
 mod search;

@@ -10,4 +10,5 @@ keywords = ["superoptimization", "constant-time", "shikaku"]
 categories = ["algorithms", "compilers", "no-std::no-alloc"]
 
 [dependencies]
+# Preserve the public Error type. Both predicates compile directly to Rust.
 shikaku = "0.1.1"

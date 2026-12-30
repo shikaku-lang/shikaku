@@ -1,16 +1,16 @@
 import pi32v2.Shift
 import Policy
 import Shikaku.ByteFrontend
-import Shikaku.Bindings
+import Shikaku.Aot
 
 /-!
 # Replay the path from a named Shikaku rule to a Rust checker
 
 Run from lean/superoptimize/ after building the modules. Fail on any
 difference between the assembled trees and their compiled sources.
-The macro runs the cost policy in the Rust VM and uses a generated
-scalar evaluator for decoded shifts. Run with `--write` to regenerate
-both Rust adapters and their instruction listings.
+The macro runs the two generated Rust methods. Keep the instruction
+listings under tests/ so the VM can check the methods independently.
+Run with `--write` to regenerate both pairs from the same entries.
 The binary policy receives only the six machine-code bytes. Compile
 it in memory so this check also works without a bytecode file.
 -/
@@ -91,26 +91,25 @@ slot or bound in the source must fail even with fresh Rust files. -/
 private def bindings (file stem : String) (expected : List UInt8) :
     IO (List (String × String)) := do
   let source ← IO.FS.readFile ("../../superoptimize/" ++ file)
-  let bytes ← match Shikaku.compileSource source with
-    | .error msg => throw <| IO.userError msg
-    | .ok bytes => pure bytes
-  unless bytes == expected do throw <| IO.userError s!"{file} differs from the proved program"
-  match Shikaku.Rust.splitBindings source stem with
-  | .error msg => throw <| IO.userError msg
-  | .ok files => return files
+  let prepared ← IO.ofExcept (Shikaku.Rust.prepare source)
+  unless prepared.bytes == expected do
+    throw <| IO.userError s!"{file} differs from the proved program"
+  let rust ← IO.ofExcept prepared.aot
+  let listing ← IO.ofExcept prepared.opcodes
+  return [("../../rust/superoptimize-core/src/" ++ stem ++ ".rs", rust),
+          ("../../tests/superoptimize/" ++ stem ++ "_program.rs", listing)]
 
 def main (args : List String) : IO Unit := do
   let policy ← bindings "policy.shk" "policy" Policy.program
   let some expected := Shikaku.assemble rule | throw <| IO.userError "invalid ASR rule"
   let checker ← bindings "pi32v2/asr.shk" "checker" expected
   let p ← binaryPolicy
-  for (name, rust) in policy ++ checker do
-    let path := "../../rust/superoptimize-core/src/" ++ name
+  for (path, rust) in policy ++ checker do
     if args == ["--write"] then
       IO.FS.writeFile path rust
     else
       unless (← IO.FS.readFile path) == rust do
-        throw <| IO.userError s!"stale {name}. Regenerate with --write"
+        throw <| IO.userError s!"stale {path}. Regenerate with --write"
   match args with
   | ["--write"] => return
   | [] =>
@@ -122,7 +121,7 @@ def main (args : List String) : IO Unit := do
     discard <| check p ⟨3, 0, 31⟩ ⟨3, 3, 1⟩ ⟨3, 0, 0⟩
     let .error .recognition := p.evaluate {} [[0, 0xa7, 0xbb, 0xa1], [0x8b, 0xa8]] 82 0 18
       | throw <| IO.userError "malformed ASR did not fail recognition"
-    IO.println "Matched the cost policy, both shift programs, and the Rust adapters and listings."
+    IO.println "Matched the cost policy, both shift programs, and the Rust methods and test listings."
   | lo₁ :: hi₁ :: lo₂ :: hi₂ :: rest =>
     solve p (← instruction lo₁ hi₁) (← instruction lo₂ hi₂) rest
   | _ => throw <| IO.userError "expected two source instructions and an optional candidate"

@@ -1,38 +1,97 @@
-//! Does a proposed shift pass the same check as nine decoded words and
-//! as six machine-code bytes? For example, 15 followed by 8 admits 23.
-//! Compare each VM decision with the generated Rust predicate. Then
-//! replay the complete instruction probes checked by the Lean VM.
+//! Do the cost and shift predicates agree with the bytecode?
+//! Exercise the same Rust files that the optimizer compiles. Build
+//! the VM tables independently in the order given by each entry block,
+//! then replay the complete instruction probes checked by the Lean VM.
 
 use shikaku::{Error, Facts, Program};
 
 #[path = "../../rust/superoptimize-core/src/checker.rs"]
 mod checker;
-use checker::{Inputs, PROGRAM, Shift};
+mod checker_program;
+#[path = "../../rust/superoptimize-core/src/policy.rs"]
+mod policy;
+mod policy_program;
+
+use checker::{Inputs, Shift};
+
+#[test]
+fn cost_and_disclosure_agree() {
+    let program = Program::validate(policy_program::PROGRAM).unwrap();
+    assert_eq!(program.instruction_count(), 25);
+    assert_eq!(program.requirements().flags, 5);
+    assert_eq!(program.requirements().words, 3);
+    assert_eq!(
+        program.evaluate(Facts::default(), 24),
+        Err(Error::BudgetExceeded)
+    );
+
+    // The initial bound admits any cost within u64. A certificate tests
+    // the inclusive limit at the proposal's exact cost. Try ties and
+    // strict comparisons at both ends, independently for both costs.
+    let bounds = [0, 1, 2, u64::MAX - 1, u64::MAX];
+    for mask in 0..32_u8 {
+        let flags = [1, 2, 4, 8, 16].map(|bit| mask & bit != 0);
+        let [speed, constant_time, public_input, known, observes_input] = flags;
+        for bytes in bounds {
+            for instructions in bounds {
+                for limit in bounds {
+                    let inputs = policy::Inputs {
+                        c: policy::Cost {
+                            bytes,
+                            instructions,
+                            known,
+                            observes_input,
+                        },
+                        r: policy::Request {
+                            speed,
+                            constant_time,
+                            public_input,
+                            limit,
+                        },
+                    };
+                    let words = [bytes, instructions, limit];
+                    let facts = Facts {
+                        flags: &flags,
+                        words: &words,
+                        ..Facts::default()
+                    };
+                    assert_eq!(
+                        program.evaluate(facts, 25),
+                        Ok(inputs.fits()),
+                        "{flags:?} {words:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Assign the nine words to fields using the source entry's slot map.
+fn shifts(words: [u64; 9]) -> Inputs {
+    let shift = |src, dst, count| Shift { src, dst, count };
+    Inputs {
+        a: shift(words[0], words[1], words[2]),
+        b: shift(words[3], words[4], words[5]),
+        c: shift(words[6], words[7], words[8]),
+    }
+}
 
 /// Register r3 receives the first result from r0. Holding both registers
-/// fixed leaves three independent five-bit fields to exhaust. Construct
-/// the nine input words independently to catch changes in entry order.
+/// fixed leaves three independent five-bit fields to exhaust.
 fn each_triple(mut compare: impl FnMut([u64; 9], bool)) {
     for a in 1..=32 {
         for b in 1..=32 {
             for c in 1..=32 {
-                let shift = |src, count| Shift { src, dst: 3, count };
-                let inputs = Inputs {
-                    a: shift(0, a),
-                    b: shift(3, b),
-                    c: shift(0, c),
-                };
                 let words = [0, 3, a, 3, 3, b, 0, 3, c];
-                assert_eq!(inputs.pack().1, words);
-                compare(words, inputs.allowed());
+                compare(words, shifts(words).replaces());
             }
         }
     }
 }
 
 #[test]
-fn interpreter_and_attribute_agree() {
-    let program = Program::validate(PROGRAM).unwrap();
+fn decoded_shifts_agree() {
+    let program = Program::validate(checker_program::PROGRAM).unwrap();
     assert_eq!(program.instruction_count(), 30);
     assert_eq!(program.requirements().words, 9);
     assert_eq!(
@@ -40,18 +99,37 @@ fn interpreter_and_attribute_agree() {
         Err(Error::BudgetExceeded)
     );
 
-    each_triple(|words, expected| {
+    let compare = |words: [u64; 9], expected| {
         let facts = Facts {
             words: &words,
             ..Facts::default()
         };
         assert_eq!(program.evaluate(facts, 30), Ok(expected), "{words:?}");
-    });
+    };
+    each_triple(compare);
+
+    // A legal register chain alone cannot distinguish all nine slots.
+    // Break each equality separately with distinct, valid registers.
+    for slot in [3, 4, 6, 7] {
+        let mut words = [0, 3, 7, 3, 3, 1, 0, 3, 8];
+        words[slot] = 4;
+        assert!(!shifts(words).replaces());
+        compare(words, false);
+    }
+
+    // The scalar predicate can also receive arbitrary words. The sum
+    // MAX + 1 needs 65 bits. Wrapping to zero would reverse both answers.
+    // These words exercise the predicate, outside the ISA's count range.
+    for count in [0, 32] {
+        let words = [0, 3, u64::MAX, 3, 3, 1, 0, 3, count];
+        assert_eq!(shifts(words).replaces(), count == 32);
+        compare(words, count == 32);
+    }
 }
 
 #[test]
 #[ignore = "requires the ASR bytecode generated by lean/CheckPatterns.lean"]
-fn binary_interpreter_and_attribute_agree() {
+fn encoded_shifts_agree() {
     let code = std::fs::read("../../pi32v2-asr.shkc")
         .expect("run lake env lean --run CheckPatterns.lean in lean/ first");
     let raw = shikaku::patterns::Program::validate(&code).unwrap();

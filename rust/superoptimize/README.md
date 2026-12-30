@@ -182,9 +182,8 @@ to answer three separate questions.
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
   to check isolated functions for saturating negation, saturating
   addition, subtraction, and three fixed-point products on all eleven
-  profiles. Lean
-  proves that each compiled pattern agrees with its checked source
-  on every input byte string.
+  profiles. Lean proves that each compiled pattern agrees with its
+  checked source on every input byte string.
   The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
   also requires an exact match with the bytes in the return-value
   proof. Each of the 66 proofs covers every valid input under a small
@@ -204,8 +203,9 @@ no gates.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Shikaku frontend,
-the Rust VM, the Rust compiler, and the accuracy of the instruction
-models. Inlining alone can change the bytes in your application.
+the generated predicates, the Rust compiler, and the accuracy of
+the instruction models. Inlining alone can change the bytes in your
+application.
 
 **A correct result can still leak a secret.** `constant_time` filters
 candidates using a model of control flow and memory addresses. The
@@ -516,22 +516,27 @@ const _: () = assert!(!ADD.verify(Target::Pi32v2, Recipe::Blend));
 
 Set `public_input` only when **all** operands are public. The modeled
 binary observations can depend on either one. A request with no
-eligible recipe returns `Ok(None)`. A VM error returns `Err`.
+eligible recipe returns `Ok(None)`. The core still depends on `shikaku`
+for its public `Error` type. Existing callers can keep the same
+`Result` signatures for `Optimizer::new` and `Optimizer::search`.
 
 ## Where does Shikaku run?
 
-The build host enumerates candidates. For each profile the Shikaku VM
-checks a [cost and disclosure predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk)
-on each proposal. The host supplies costs and observations. The predicate
-never receives the application input. The scan tightens its cost bound
-after each success. The [opcode listing](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/policy_program.rs)
-names each instruction and labels the loads with their Shikaku fields.
-The attribute adds no runtime search or interpreter calls.
+Shikaku compiles the [cost and disclosure policy](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/policy.shk)
+ahead of time to [`Inputs::fits`](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/policy.rs),
+a Rust `const fn`. The build host enumerates candidates, calling that
+function with each proposal's cost and observations. The predicate
+never receives the application input. The scan tightens its cost
+bound after each success.
+
+The core crate ships both generated predicates. Only the
+[repository tests](https://github.com/shikaku-lang/shikaku/blob/main/tests/superoptimize/vm.rs)
+need the bytecode and interpreter.
 
 For each target the proposed recipe is a compact certificate. In the
 selected `cfg` branch, a `const` assertion calls `Request::verify` with
 the original request, the profile, and the recipe. It looks up the
-costs and trace classifications again. The generated Rust predicate
+costs and trace classifications again. The same generated predicate
 must accept the proposal, and no other eligible entry may be cheaper
 or precede it at equal cost. A bad certificate fails compilation even
 if the function is never called. An ordinary portable fallback reuses
@@ -546,10 +551,10 @@ Neither check covers an arbitrary caller's final binary.
 
 For shifts, a second [predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/pi32v2/asr.shk)
 checks which of the 32 count fields preserves the machine state. The
-optimizer runs its generated Rust evaluator. The assertion checks both
-source counts and the effective count before projecting 32 to 31 for
-the Rust shift. The repository tests compare
-that evaluator with the development VM on both decoded instructions
+optimizer calls [`Inputs::replaces`](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/checker.rs).
+The assertion checks both source counts and the effective count
+before projecting 32 to 31 for the Rust shift. The repository tests
+compare that evaluator with the development VM on both decoded instructions
 and raw bytes. The minimum proof covers the modeled shift instruction
 set. For saturation, the search minimizes only over the measured
 candidates for that operation and profile.

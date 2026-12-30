@@ -1,8 +1,14 @@
 # Test the Rust macro
 
-Run `cargo test --locked` here to compare the generated shift evaluator
-with the Rust VM and exercise the attributed functions. The raw-byte
-comparisons need the Shikaku compiler. Follow the [Lean checks](../../lean/superoptimize/#change-the-rule)
+Run `cargo test --locked` here to compare the generated Rust predicates
+with the VM and exercise the attributed functions. [The comparison](vm.rs)
+reads `policy.rs` and `checker.rs` directly from the core crate, with
+[cost](policy_program.rs) and [shift](checker_program.rs) bytecode here
+as test fixtures. It builds the VM tables independently from the named
+Rust records so a change in field order cannot silently change both.
+
+The raw-byte comparisons need the Shikaku compiler. Follow the
+[Lean checks](../../lean/superoptimize/#change-the-rule)
 to generate the shift program and instruction probes. The Rust VM
 must agree with Lean on each function and each single-bit change.
 
