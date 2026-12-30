@@ -59,7 +59,8 @@ These guides distinguish proposed features from the experiments you can run toda
   six-line certificate, and see what Lean proves about the shorter program.
 - [How many values must stay live?](EXTENSIONS.md) Use `shikaku-extensions`
   to search for a topological order, check it without allocating, and
-  replay an LRAT refutation of a smaller bound.
+  replay an LRAT refutation of a smaller bound. See why
+  [any checked order preserves the result](EXTENSIONS.md#can-a-scheduler-change-the-answer).
 - [Which permissions are unavoidable?](LEAST_AUTHORITY.md) Prove when
   an issuer can grant the least authority. Try
   [deriving a combining operation](LEAST_AUTHORITY.md#can-lean-derive-the-combining-operation)

@@ -133,6 +133,21 @@ independently. If the search runs out of time, we still have a useful
 [improvement](WITNESSES.md#how-should-we-order-witnesses). Whether
 we can do better remains open.
 
+### An implementation can be optional even when its correctness specification is mandatory.
+
+Unplug the optimizer. Which promises can we still keep?
+
+In the [scheduling experiment](EXTENSIONS.md#can-a-scheduler-change-the-answer),
+the compiler can use the original order if the solver is absent or
+proposes reading a value before it exists. We can prove that every
+order the checker accepts gives the same decision on the same inputs.
+That proof survives replacing the solver or removing it entirely.
+
+Now promise the caller that three slots suffice. The original order
+needs four. We must find another checked order that fits or report
+that we cannot supply one. The [fallback](BOOTSTRAPPING.md#can-we-build-without-the-optimizer)
+owes the caller the same guarantee.
+
 ## Smart compiler, deliberately simple VM
 
 Lean can delegate search to an offline solver. When we can solve a

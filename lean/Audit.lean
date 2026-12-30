@@ -128,6 +128,8 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #check Shikaku.requirements_iff
 #check Shikaku.executeFinite_eq
 #check Shikaku.preparation_iff
+#check Shikaku.Scheduling.schedule_correct
+#check Shikaku.Scheduling.schedule_finite
 #check Shikaku.specialize_correct
 #check Shikaku.Wasm.within_eq
 #check Shikaku.Wasm.sumCmp_eq
@@ -251,6 +253,8 @@ and [testing Rust](../rust/tests/status.rs) are separate tasks.
 #print axioms Shikaku.requirements_iff
 #print axioms Shikaku.executeFinite_eq
 #print axioms Shikaku.preparation_iff
+#print axioms Shikaku.Scheduling.schedule_correct
+#print axioms Shikaku.Scheduling.schedule_finite
 #print axioms Shikaku.specialize_correct
 #print axioms Shikaku.Wasm.within_eq
 #print axioms Shikaku.Wasm.sumCmp_eq

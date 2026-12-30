@@ -59,12 +59,16 @@ jobs:
           sed -n '/^```lean$/,/^```$/p' ../docs/BOOTSTRAPPING.md |
             grep -v '^```' |
             lake env lean -DwarningAsError=true --stdin
-      - name: Check schedule optimality and reproduce the two-slot refutation
+      - name: Check schedule correctness, optimality, and the two-slot refutation
         run: |
           lake env lean -DwarningAsError=true -o .lake/build/lib/lean/Schedule.olean Schedule.lean
           lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckSchedule.olean --run CheckSchedule.lean
-          LEAN_ABORT_ON_PANIC=1 lake env leanexport Schedule -- \
-            Schedule.source_peak Schedule.candidate_peak Schedule.minimum_iff > .lake/proofs.ndjson
+          lake env lean -DwarningAsError=true -o .lake/build/lib/lean/ScheduleCorrect.olean ScheduleCorrect.lean
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport ScheduleCorrect -- \
+            Schedule.source_peak Schedule.candidate_peak Schedule.minimum_iff \
+            Shikaku.Scheduling.schedule_correct Shikaku.Scheduling.schedule_finite \
+            Schedule.Example.candidate_correct Schedule.Example.optional_correct \
+            Schedule.Example.admit_sound Schedule.Example.extra_represents > .lake/proofs.ndjson
           nanoda_bin tools/nanoda.json
           cargo +stable run --locked --manifest-path ../rust/Cargo.toml -p shikaku-extensions \
             --features sat --example schedule -- .lake/schedule-2.cnf .lake/schedule-3.cnf .lake/schedule.lrat

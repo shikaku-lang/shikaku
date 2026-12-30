@@ -13,6 +13,7 @@ import Shikaku.Preparation
 import Shikaku.Quota
 import Shikaku.Rust
 import Shikaku.ScalarWitness
+import Shikaku.Scheduling
 import Shikaku.Status
 import Shikaku.Validation
 import Shikaku.Wasm
@@ -37,6 +38,8 @@ The names below give several ways to explore the language.
   explains how to check even bytes that never went through this compiler.
   [Preparation](Shikaku/Preparation.lean) adds finite host tables and
   proves exactly when every requested input is available.
+  [Scheduling](Shikaku/Scheduling.lean) checks when a different evaluation
+  order preserves both the decision and the required inputs.
   [Rust](Shikaku/Rust.lean) prints a standalone function after
   [specialization](Shikaku/Specialize.lean) removes the instruction loop.
   [Bindings](Shikaku/Bindings.lean) also uses the named entry to keep

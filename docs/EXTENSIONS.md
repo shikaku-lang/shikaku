@@ -190,6 +190,110 @@ the two-pass checker against a direct cut count for all 512 three-node
 graphs, eight output sets, and six permutations. With `sat` enabled,
 try all four possible bounds for each graph and output set.
 
+## Can a scheduler change the answer?
+
+Let the four inputs be words. Give the eight nodes
+[these operations](../lean/ScheduleCorrect.lean).
+
+```text
+p = a < b
+q = c < d
+r = p || q
+s = p && r
+```
+
+In the three-slot order we load `b` before `a`. If `a = 12` and
+`b = 20`, do we end up asking whether `20 < 12`? A topological sort
+alone tells us only that both words are available.
+
+**Search gets to choose the order. The policy still determines the
+answer.** The graph fixes the operand IDs of `p` as `[a, b]`. Once both
+values are available, the evaluator fetches them in that order and
+puts the last one on top for the [VM step](../lean/Shikaku/Compiler.lean).
+This is the distinction between evaluation order and operand position
+in [Functional Big-step Semantics](https://cakeml.org/esop16.pdf#page=16),
+section 4. See [CakeML and evaluation order](INFLUENCES.md#cakeml-and-evaluation-order).
+
+### What does the checker need to know?
+
+The [general proof](../lean/Shikaku/Scheduling.lean) separates the
+compiler's obligations from the scheduler's freedom.
+
+1. **Fix the graph.** Label each node with the scalar expression it
+   implements. `Represents` requires the output label to be the original
+   expression. At each node, the instruction and the ordered labels
+   of its inputs must match the root operation and its children.
+   This lets `r` and `s` share `p`.
+2. **Check the order.** `Graph.check` accepts only known, fresh nodes
+   whose operands have already run. The order must cover the graph
+   and produce the output. No fact values enter the check.
+3. **Prove the result.** After each step, every completed node holds
+   the value of its label. The next step can read only completed nodes,
+   so it gets exactly the operands its operation expects. At the end,
+   apply that invariant to the output.
+
+`schedule_correct` proves this for **every** accepted order, every
+scalar expression represented by the graph, and every assignment of
+total facts. Try [reversing a comparison](AUDIT.md#make-the-proof-fail)
+to see the proof fail. Only the SAT builder has an eight-node limit.
+`candidate_correct` applies the theorem to the same `candidate` whose
+peak we measured above. The Lean evaluator keeps the whole history
+by node ID. A three-slot storage implementation and the Rust checker
+would each need their own proof.
+
+### Why check the input layout too?
+
+On complete inputs, `p && (p || q)` always equals `p`. Try giving the
+host just `a = 20` and `b = 12`. Testing `p` alone would deny the request.
+Shikaku requires `c` and `d` too. There is no decision.
+
+```lean
+#guard graph.decision candidate { words := [12, 20, 7, 3] } == some true
+#guard graph.decision candidate { words := [20, 12, 7, 3] } == some false
+#guard graph.decision candidate { words := [20, 12] } == none
+```
+
+The opposite mistake is possible too. Add a disconnected load of word
+8. Every node can still implement its label. The output is unchanged
+on total inputs, but the host now needs nine words. The
+[counterexample](../lean/ScheduleCorrect.lean) passes the order check
+and fails the four-word request.
+
+`schedule_finite` therefore requires the table lengths computed from
+the graph to match those computed from the compiled tree. Given a
+successfully assembled scalar policy, the theorem applies the original
+instruction budget and proves agreement with
+[`executeFinite`](../lean/Shikaku/Preparation.lean) on every finite input.
+This example still charges eleven bytecode instructions even though
+the graph shares `p`. The comparison distinguishes a denial from a
+missing decision. The Lean model does not distinguish individual
+Rust error codes.
+
+### What if the optimizer is missing?
+
+During bootstrapping, CakeML checked proposed register colorings and
+could fall back to its own verified allocator. See
+[The Verified CakeML Compiler Backend](https://cakeml.org/jfp19.pdf#page=43),
+section 11.3.1, and the [bootstrap example](BOOTSTRAPPING.md#can-we-build-without-the-optimizer).
+
+Here `Graph.choose` keeps a known legal order when the proposal is
+absent or malformed. `optional_correct` proves agreement with the
+bytecode for every possible proposal. A separate check, `admit`,
+measures the selected order against the caller's slot limit.
+`admit_sound` proves that an accepted order both fits and gives the
+source result.
+
+```lean
+#guard admit 4 none == some nodes
+#guard admit 3 none == none
+#guard admit 3 (some nodes) == none
+#guard admit 3 (some candidate) == some candidate
+#guard admit 2 (some candidate) == none
+```
+
+At three slots, the second line declines to supply a schedule. The
+fourth line shows why that refusal cannot establish impossibility.
+
 ## What belongs in a native extension?
 
 | Cargo features | What the host gets |
@@ -202,8 +306,8 @@ A [bootstrap compiler](BOOTSTRAPPING.md) could search offline and
 publish the order. Generated Rust could call the same function as
 a future VM host. For example, `superoptimize-core` could check a
 schedule in a constant expression without linking a solver. The
-present experiment leaves both backends unchanged. A compiler still
-needs to show that the graph accounts for effects and dependencies.
+present experiment leaves both backends unchanged. Extending the
+model to effects would require accounting for observable ordering.
 A bound on these abstract values says nothing by itself about actual
 register allocation, spills, timing, or target instruction count.
 
@@ -231,6 +335,7 @@ then regenerate it in the build directory.
 lake build
 lake env lean -DwarningAsError=true -o .lake/build/lib/lean/Schedule.olean Schedule.lean
 lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckSchedule.olean --run CheckSchedule.lean
+lake env lean -DwarningAsError=true -o .lake/build/lib/lean/ScheduleCorrect.olean ScheduleCorrect.lean
 cargo run --locked --manifest-path ../rust/Cargo.toml -p shikaku-extensions \
   --features sat --example schedule -- .lake/schedule-2.cnf .lake/schedule-3.cnf .lake/schedule.lrat
 cmp lrat/schedule.lrat .lake/schedule.lrat

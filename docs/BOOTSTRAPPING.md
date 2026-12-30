@@ -445,13 +445,30 @@ agree. If iteration affects emitted bytes, specify its order too.
 [Aeneas](../tests/aeneas/README.md) could help connect the Rust
 implementation to those Lean proofs.
 
+### Can we build without the optimizer?
+
 For a graph of shared expressions, several traversals can respect
 every dependency. Which one needs the fewest temporary values? The
 [scheduling experiment](EXTENSIONS.md) tries an allocating SAT builder
 and a separate allocation-free checker on an eight-node graph. A
 bootstrap compiler could propose the order once and pass just the
-witness to a smaller host. Reordering also needs a proof that the
-graph captures every observable dependency.
+witness to a smaller host. The [Lean experiment](EXTENSIONS.md#can-a-scheduler-change-the-answer)
+proves that every checked order preserves the scalar decision when
+the graph represents the policy and the input layouts agree.
+
+Suppose the solver exhausts its decision budget. In the example,
+source order still works with four slots. A bootstrap build with
+only three slots would need another checked order or would have
+to stop. The fallback must meet the same contract.
+
+CakeML faced a related problem when compiling its compiler inside
+HOL4. Register allocation was too expensive to run symbolically.
+[The Verified CakeML Compiler Backend](https://cakeml.org/jfp19.pdf#page=43),
+section 11.3.1, describes checking an external allocator's proposed
+graph coloring. An edge connects values that cannot share a register,
+so its endpoints must receive different colors. If the check failed,
+CakeML fell back on its verified allocator. The bootstrapped compiler
+ran that allocator directly, without an external proposal.
 
 ## Replace one pass at a time
 
