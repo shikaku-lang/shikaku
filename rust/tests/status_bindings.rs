@@ -3,6 +3,8 @@
 //! separately from the decisions: swapping the job IDs, for example,
 //! leaves the result of their equality test unchanged.
 
+#[path = "fixtures/status_aot.rs"]
+mod direct;
 #[path = "fixtures/status_bindings.rs"]
 mod generated;
 
@@ -56,6 +58,35 @@ fn snapshot(flags: [bool; 2], words: [u64; 9], ids: [[u8; 16]; 4]) -> Inputs {
     }
 }
 
+// Pass the same named values to the direct predicate without consulting
+// pack(). In particular, a timestamp cannot silently become a tick.
+fn direct_status(input: &Inputs) -> bool {
+    direct::Inputs {
+        grant: direct::Grant {
+            reader: direct::Principal(input.grant.reader.0),
+            owner: direct::Principal(input.grant.owner.0),
+            job: direct::JobId(input.grant.job.0),
+            window: direct::WindowId(input.grant.window.0),
+            claimed: direct::Tick(input.grant.claimed.0),
+            lifetime: direct::Duration(input.grant.lifetime.0),
+        },
+        request: direct::Request {
+            subject: direct::Principal(input.request.subject.0),
+            job: direct::JobId(input.request.job.0),
+            valid_from: direct::Timestamp(input.request.valid_from.0),
+            valid_until: direct::Timestamp(input.request.valid_until.0),
+        },
+        facts: direct::Facts {
+            bound: input.facts.bound,
+            revoked: input.facts.revoked,
+            window: direct::WindowId(input.facts.window.0),
+            unix: direct::Timestamp(input.facts.unix.0),
+            elapsed: direct::Tick(input.facts.elapsed.0),
+        },
+    }
+    .status()
+}
+
 #[test]
 fn packing_preserves_every_slot() {
     // Distinguish every value within each table. Give the four IDs
@@ -85,6 +116,7 @@ fn status_packing_preserves_tables() {
 
     // Connect the typed method to the exact function already checked
     // against the VM by fixed_status_matches_specialization.
+    assert!(direct_status(&inputs) == inputs.allowed());
     assert!(inputs.allowed() == raw::allowed(flags, words, ids));
 }
 
@@ -127,6 +159,7 @@ fn bindings_match_shellguard() {
             words: &words,
             ids: &ids,
         };
+        assert_eq!(direct_status(&inputs), expected, "{case}");
         assert_eq!(inputs.allowed(), expected, "{case}");
         assert_eq!(program.evaluate(facts, 34), Ok(expected), "{case}");
         count += 1;

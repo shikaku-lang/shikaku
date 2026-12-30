@@ -4,6 +4,8 @@
 
 use shikaku::{Error, Facts, Program, Requirements};
 
+#[path = "fixtures/narrow_aot.rs"]
+mod direct;
 #[path = "fixtures/narrow.rs"]
 mod generated;
 #[path = "fixtures/narrow_cases.rs"]
@@ -34,6 +36,15 @@ fn exact_sum_requires_all_three_widths() {
             ..Facts::default()
         };
         assert_eq!(program.evaluate(facts, 16), Ok(expected), "{words:?}");
+        let [used, request, limit] = words;
+        let inputs = direct::Inputs {
+            q: direct::Quota {
+                used,
+                request,
+                limit,
+            },
+        };
+        assert_eq!(inputs.fits(), expected, "{words:?}");
         assert_eq!(generated::allowed([], words, []), expected, "{words:?}");
     });
 }

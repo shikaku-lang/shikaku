@@ -372,6 +372,16 @@ for the distinction between replay, external checking, and comparison.
 
 ## Check the generated Rust
 
+For [direct Rust output](THREE-WAYS.md#generate-a-named-rust-predicate),
+CI regenerates the [quota](../rust/tests/fixtures/quota_aot.rs),
+[narrow quota](../rust/tests/fixtures/narrow_aot.rs),
+[upload](../rust/tests/fixtures/upload_aot.rs), and
+[status](../rust/tests/fixtures/status_aot.rs) modules. It compares the
+files byte for byte and tests the resulting decisions in Rust. A fresh
+file can still contain a printer bug. The specialization theorem ends
+at the typed expression, before rendering field accesses, operators,
+and parentheses.
+
 From `lean/` after the build, check the bytes against the Lean literals
 before comparing the emitted Rust with the fixture:
 
