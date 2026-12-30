@@ -445,6 +445,14 @@ agree. If iteration affects emitted bytes, specify its order too.
 [Aeneas](../tests/aeneas/README.md) could help connect the Rust
 implementation to those Lean proofs.
 
+For a graph of shared expressions, several traversals can respect
+every dependency. Which one needs the fewest temporary values? The
+[scheduling experiment](EXTENSIONS.md) tries an allocating SAT builder
+and a separate allocation-free checker on an eight-node graph. A
+bootstrap compiler could propose the order once and pass just the
+witness to a smaller host. Reordering also needs a proof that the
+graph captures every observable dependency.
+
 ## Replace one pass at a time
 
 1. **Check scalar instructions.** Start with an already typed tree.

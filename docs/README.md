@@ -57,6 +57,9 @@ These guides distinguish proposed features from the experiments you can run toda
   and ask how little of the language a bootstrap compiler would need.
 - [Why fork a SAT solver?](SAT.md) Compare the Rust solvers, reproduce a
   six-line certificate, and see what Lean proves about the shorter program.
+- [How many values must stay live?](EXTENSIONS.md) Use `shikaku-extensions`
+  to search for a topological order, check it without allocating, and
+  replay an LRAT refutation of a smaller bound.
 - [Which permissions are unavoidable?](LEAST_AUTHORITY.md) Prove when
   an issuer can grant the least authority. Try
   [deriving a combining operation](LEAST_AUTHORITY.md#can-lean-derive-the-combining-operation)

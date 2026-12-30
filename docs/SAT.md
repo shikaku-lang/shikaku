@@ -17,6 +17,11 @@ their wrapping sum, could any smaller circuit detect overflow? Lean
 reduces a two-gate solution to three Boolean variables that must all
 differ, then checks the SAT solver's four-line refutation.
 
+The [scheduling experiment](EXTENSIONS.md) asks both kinds of question
+about one graph. At three slots the solver supplies an order. At two
+it supplies an LRAT refutation. Lean rebuilds the clauses and checks
+the refutation. A separate proof derives the minimum from the graph.
+
 [Shikaku's SAT crate](../rust/shikaku-sat/) is a separately publishable
 member of the Rust workspace. The interpreter remains the default
 package and has no dependency on the solver. Ordinary policy compilation

@@ -88,6 +88,13 @@ name = "shikaku"
 version = "0.2.0-pre"
 
 [[package]]
+name = "shikaku-extensions"
+version = "0.0.1"
+dependencies = [
+ "shikaku-sat",
+]
+
+[[package]]
 name = "shikaku-sat"
 version = "0.1.0"
 
