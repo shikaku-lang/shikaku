@@ -465,6 +465,13 @@ side uses records directly while the VM takes tables. The two
 independent input layouts make a wrong field access observable in
 the proof whenever it changes the answer.
 
+The [Rust finalizer proof](../tests/aeneas/VmProof.lean) checks
+`finish` and its calls to `Stack::flag` and `Stack::pop` on all Rust
+stacks. It proves agreement with `executeFinite` given corresponding
+final stacks and successful Lean execution. The [extraction inventory](../tests/aeneas/AUDIT.md)
+lists the library operations and the remaining gaps. Proving that
+the Rust dispatch loop produces that stack is a separate obligation.
+
 The [quota harness](../rust/tests/quota.rs) compares each Rust path
 with a separate `u128` sum. CI checks the file against the same 12
 literal bytes and runs concrete tests. From `rust/`, check all 192

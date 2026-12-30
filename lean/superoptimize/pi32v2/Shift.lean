@@ -113,6 +113,44 @@ theorem sound (a b c : Asr) (ok : accepts a b c = true) : Equivalent [a, b] [c] 
   obtain ⟨link, overwrite, input, output, count⟩ := (accepts_iff a b c).mp ok
   exact fold_correct a b c link overwrite input output count
 
+namespace ShiftRule
+
+/-- Supply the nine words in the order used by `OptimizerProof.replaces`.
+Each count is the number of bits shifted. In particular, field zero
+contributes 32 to the sum. -/
+def runDecoded (a b c : Asr) : Option Bool :=
+  run a.src.val.toUInt64 a.dst.val.toUInt64 a.amount.toUInt64
+      b.src.val.toUInt64 b.dst.val.toUInt64 b.amount.toUInt64
+      c.src.val.toUInt64 c.dst.val.toUInt64 c.amount.toUInt64
+
+/-- For every decoded triple, the finite VM returns the instruction
+checker's answer, including when it rejects the proposed rewrite. -/
+theorem run_eq_accepts (a b c : Asr) :
+    runDecoded a b c = some (accepts a b c) := by
+  -- The checker uses natural numbers. Passing through a 64-bit word
+  -- preserves each register number (0 to 7) and shift count (1 to 32).
+  have reg (r : Fin 8) : r.val.toUInt64.toNat = r.val := by simp; omega
+  have count (i : Asr) : i.amount.toUInt64.toNat = i.amount := by
+    have := i.amount_bounds
+    simp
+    omega
+
+  -- Expose the finite decision. Once the conversions cancel, evaluating
+  -- the rule on the decoded facts gives exactly the same comparisons.
+  rw [runDecoded, decision]
+  simp only [reg, count]
+  rfl
+
+/-- A successful check on these nine words preserves all registers
+and flags at exit for every initial state. An arbitrary word table
+could claim an exact sum of 33, which no decoded shift can have. -/
+theorem run_sound (a b c : Asr) (ok : runDecoded a b c = some true) :
+    Equivalent [a, b] [c] := by
+  rw [run_eq_accepts] at ok
+  exact sound a b c (Option.some.inj ok)
+
+end ShiftRule
+
 /-- One instruction is least among *all* equivalent ASR lists. Each
 costs two bytes, so this also proves minimum size. Empty code leaves
 Z alone. A shift sees the zero input and sets Z, separating the two

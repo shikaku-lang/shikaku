@@ -107,10 +107,10 @@ theorem sub_bound (p : List Inst) (ok : ∀ x y : Word,
   funext j
   cases j <;> rfl
 
--- Pin just the recovered witnesses. Only the source of the first XOR
--- changes. In the subtraction case, read x before clobbering r0.
+-- Pin the recovered witnesses in issue order. The addition XORs
+-- commute. Subtraction must read x before clobbering r0.
 def add : List Inst :=
-  [⟨.bxor, true, .z⟩, ⟨.bxor, false, .z⟩, ⟨.band, false, .y⟩]
+  [⟨.bxor, false, .z⟩, ⟨.bxor, true, .z⟩, ⟨.band, false, .y⟩]
 
 def sub : List Inst :=
   [⟨.bxor, true, .x⟩, ⟨.bxor, false, .z⟩, ⟨.band, false, .y⟩]
@@ -187,6 +187,33 @@ def encode (i : Window.Inst) : List UInt8 :=
     | .z => 2
   [base + 16 * src + (if i.dst1 then 1 else 0), 0x19]
 
+/-- Count actual encoded bytes. Only the compact register forms in
+this grammar have a uniform two-byte cost. A three-register XOR on
+pi32v2 can take four bytes even though it still counts as one gate. -/
+theorem encoded_length (p : List Window.Inst) :
+    (p.flatMap encode).length = 2 * p.length := by
+  induction p with
+  | nil => rfl
+  | cons i rest ih =>
+    rw [List.flatMap_cons, List.length_append, ih, List.length_cons]
+    have two : (encode i).length = 2 := rfl
+    omega
+
+/-- The two witnesses attain the minimum byte count among all windows
+computing the same overflow bit with these registers and operations.
+The surrounding wrapping operation and correction stay fixed. -/
+theorem add_minimum_bytes (p : List Window.Inst) (ok : ∀ x y : Word,
+    (Window.run Window.word p (Window.seed x y (x + y))).msb = x.saddOverflow y) :
+    (Window.add.flatMap encode).length ≤ (p.flatMap encode).length := by
+  rw [encoded_length, encoded_length]
+  exact Nat.mul_le_mul_left 2 (Window.add_bound p ok)
+
+theorem sub_minimum_bytes (p : List Window.Inst) (ok : ∀ x y : Word,
+    (Window.run Window.word p (Window.seed x y (x - y))).msb = x.ssubOverflow y) :
+    (Window.sub.flatMap encode).length ≤ (p.flatMap encode).length := by
+  rw [encoded_length, encoded_length]
+  exact Nat.mul_le_mul_left 2 (Window.sub_bound p ok)
+
 def image (sub : Bool) : List UInt8 :=
   let start : List UInt8 := if sub then [0x0a, 0x1e] else [0x12, 0x1c]
   let window := if sub then Window.sub else Window.add
@@ -234,9 +261,14 @@ def problem (sub : Bool) (n : Nat) : CNF Nat := Id.run do
 
 end Replay
 
--- Check each supplied file. The SAT instance at length three needs
--- no refutation since the decoded witness has its own theorem above.
-def checkFiles (dir : String) : IO Unit := do
+/-- The circuit theorem uses the kernel-checked proof in overflow.lrat.
+Compare both the six clauses and the exact derivation with this run.
+The length-three instances have a witness instead of a refutation. -/
+def Replay.checkFiles (dir : String) : IO Unit := do
+  unless (← IO.FS.readFile s!"{dir}/overflow.cnf") == Overflow.formula.dimacs do
+    throw (IO.userError "circuit clauses differ from the proved formula")
+  unless (← IO.FS.readFile s!"{dir}/overflow.lrat") == (← IO.FS.readFile "overflow.lrat") do
+    throw (IO.userError "circuit proof differs from the kernel-checked refutation")
   for sub in [false, true] do
     let name := if sub then "subtract" else "add"
     let bytes ← IO.FS.readBinFile s!"{dir}/{name}.bin"
@@ -255,5 +287,3 @@ def checkFiles (dir : String) : IO Unit := do
         if Std.Tactic.BVDecide.LRAT.check proof.pop f then
           throw (IO.userError s!"truncated refutation accepted at {path}")
         IO.println s!"{name} length {n} checked {proof.size} LRAT steps"
-
-#eval checkFiles "../../tests/solvers/sat-window/found"

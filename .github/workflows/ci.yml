@@ -94,6 +94,8 @@ jobs:
           done
       - name: Check preferred witness selection
         run: lake env lean -DwarningAsError=true CheckPreferred.lean
+      - name: Check the two-stage revision example
+        run: lake env lean -DwarningAsError=true RevisionBridge.lean
       - name: Check the binary pattern model
         run: lake env lean -DwarningAsError=true CheckBinary.lean
       - name: Check binary patterns, recognition, and admission
@@ -168,14 +170,19 @@ jobs:
           lake build
           # Regenerate both Rust methods and the VM fixtures kept under tests/.
           lake env lean -DwarningAsError=true --run Check.lean
-          # Check the committed proof before asking the offline solver to reproduce it.
-          lake env lean -DwarningAsError=true --run Overflow.lean
-          ../../rust/target/debug/examples/refute .lake/overflow.cnf > .lake/overflow.lrat
-          cmp overflow.lrat .lake/overflow.lrat
+          # One offline run produces the macro's register updates, the two
+          # instruction witnesses, and all seven refutations. Do not
+          # reuse files from a previous run or trust a solver verdict.
+          generator=../../tests/solvers/sat-window/Cargo.toml
+          cargo +stable test --locked --manifest-path "$generator"
+          output="$(mktemp -d)/synthesis"
+          cargo +stable run --locked --manifest-path "$generator" -- "$output"
+          lake env lean -DwarningAsError=true --run Images.lean --synthesis "$output"
+          diff -u ../../rust/superoptimize-derive/src/overflow.rs "$output/overflow.rs"
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay both scalar rules and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation Subtract \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow pi32v2.Window Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
             x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
             Product riscv.ProductLoop \
@@ -194,6 +201,11 @@ jobs:
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
             Superoptimize.Overflow.minimal Superoptimize.Overflow.sub_mask \
             Superoptimize.Overflow.sub_minimal > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Window -- \
+            Window.sum Window.difference Window.add_bit Window.sub_bit \
+            Window.add_bound Window.sub_bound Replay.add_minimum_bytes \
+            Replay.sub_minimum_bytes > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Subtract -- \
             Superoptimize.Saturation.sub_flag Superoptimize.Saturation.sub_overflow \
@@ -247,13 +259,18 @@ jobs:
             Superoptimize.Thumbv6m.subtract_correct Superoptimize.Thumbv7m.subtract_correct \
             Superoptimize.Thumbv7em.subtract_correct Superoptimize.X86.subtract_correct \
             Superoptimize.X86_64.subtract_correct Superoptimize.Schedule.subtract_correct \
+            Superoptimize.Schedule.addCode_eq_window Superoptimize.Schedule.subtractCode_eq_window \
+            Superoptimize.Schedule.subtract_size_correct Superoptimize.Schedule.subtract_size_overflow \
+            Superoptimize.Schedule.subtract_size_observes_both \
             Superoptimize.RiscV.rv32i_subtract_correct Superoptimize.RiscV.rv32imac_subtract_correct \
+            Superoptimize.RiscV.rv32imac_subtract_size_overflow Superoptimize.RiscV.rv32imac_subtract_size_correct \
             Superoptimize.RiscV.rv64gc_subtract_correct \
             Superoptimize.Schedule.negate_image Superoptimize.Schedule.add_image Superoptimize.Schedule.scale_image \
             > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Shift -- \
             Superoptimize.ShiftRule.decision \
+            Superoptimize.ShiftRule.run_eq_accepts Superoptimize.ShiftRule.run_sound \
             Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
             Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
             Superoptimize.carry_matters Superoptimize.Raw.accepts_iff \
@@ -278,7 +295,7 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.101.0
         run: |
           set -o pipefail
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
           bin="$(rustc --print target-libdir)/../bin"
           lake env lean -DwarningAsError=true --run Images.lean --targets > .lake/targets
           test "$(cut -d ' ' -f1 .lake/targets | sort -u | wc -l)" -eq 11
@@ -292,25 +309,73 @@ jobs:
               --lib --target "$target" -- \
               -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
               --emit=obj="$object"
-            # LLVM may alias identical functions. Retain just the requested
-            # entry point, even when its section bears another symbol's name.
+            # Keep losing candidates and count helper calls before linking.
+            "$bin/llvm-objdump" -tCd --no-show-raw-insn --disassemble-zeroes "$object" > ".lake/$target.dump"
+            SUPEROPTIMIZE_DUMP="$PWD/.lake/$target.dump" cargo test --locked \
+              --manifest-path ../../rust/Cargo.toml -p superoptimize-core --lib compiled_profile -- --ignored
+            # Retained function pointers can keep other functions live.
+            # Extract just the named symbol, including any literal pool.
+            # Aliases can have different names but share the same range.
             entries=(negate_ct negate_public negate_size add_ct add_mixed add_left_public
                      subtract_ct subtract_mixed subtract_left_public subtract_public subtract_size
+                     subtract_baseline difference_public_size
                      product15_ct product15_mixed product15_left_public product15_public
                      product31_ct product31_mixed product31_left_public product31_public
                      scale_ct scale_x_public scale_factor_public scale_public)
             for entry in "${entries[@]}"; do
               symbol=$(nm -jg --defined-only "$object" | grep "[0-9]$entry")
               "$bin/rust-lld" -flavor gnu --gc-sections -e "$symbol" "$object" -o .lake/probe.elf
-              "$bin/rust-objcopy" --dump-section ".text=.lake/$entry.bin" .lake/probe.elf /dev/null
+              "$bin/rust-objcopy" --dump-section .text=.lake/text.bin .lake/probe.elf /dev/null
+              read -r _ _ extent base _ <<< "$("$bin/llvm-objdump" -h .lake/probe.elf | grep ' \.text ')"
+              read -r start _ _ section size _ <<< "$("$bin/llvm-objdump" -t .lake/probe.elf | grep -E "[[:space:]]${symbol}$")"
+              test "$section" = .text
+              offset=$((16#$start - 16#$base))
+              count=$((16#$size))
+              test "$offset" -ge 0
+              test "$count" -gt 0
+              test "$((offset + count))" -le "$((16#$extent))"
+              dd if=.lake/text.bin of=".lake/$entry.bin" bs=1 skip="$offset" count="$count" status=none
+              test "$(wc -c < ".lake/$entry.bin")" -eq "$count"
             done
+            if [[ "$target" == thumbv6m-none-eabi ]]; then
+              # Link an actual caller. With a public zero on the left,
+              # inlining once turned saturation into a secret branch.
+              # After the measured callee, expect push, frame setup,
+              # mov r1,r0, movs r0,#0, bl back to byte zero, and pop.
+              cp .lake/subtract_left_public.bin .lake/expected.bin
+              printf '\x80\xb5\x00\xaf\x01\x46\x00\x20\xff\xf7\xeb\xff\x80\xbd' >> .lake/expected.bin
+              # Even without inlining, the compiler can specialize a
+              # private callee when only one use survives in the binary.
+              (
+                export CARGO_TARGET_DIR="$PWD/.lake/caller"
+                for opt in 3 s; do
+                  for lto in off thin fat; do
+                    CARGO_PROFILE_RELEASE_OPT_LEVEL="$opt" CARGO_PROFILE_RELEASE_LTO="$lto" \
+                      CARGO_PROFILE_RELEASE_PANIC=abort CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+                      cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
+                        --target "$target" --example caller -- -C link-arg=-ecaller
+                    "$bin/rust-objcopy" --dump-section .text=.lake/single.bin \
+                      "$CARGO_TARGET_DIR/$target/release/examples/caller" /dev/null
+                    cmp .lake/expected.bin .lake/single.bin
+                  done
+                done
+              )
+            fi
             cmp .lake/negate_ct.bin .lake/negate_public.bin
             cmp .lake/negate_ct.bin .lake/negate_size.bin
             cmp .lake/add_ct.bin .lake/add_mixed.bin
             cmp .lake/add_ct.bin .lake/add_left_public.bin
             cmp .lake/subtract_ct.bin .lake/subtract_mixed.bin
             cmp .lake/subtract_ct.bin .lake/subtract_left_public.bin
-            cmp .lake/subtract_public.bin .lake/subtract_size.bin
+            cmp .lake/difference_public_size.bin .lake/subtract_size.bin
+            # RV32IMAC trades one instruction for two bytes only for size.
+            # The speed profile retains the original subtraction.
+            if [[ "$target" == riscv32imac-* ]]; then
+              cmp .lake/subtract_public.bin .lake/subtract_baseline.bin
+              test "$(wc -c < .lake/subtract_public.bin)" -eq 26
+            else
+              cmp .lake/subtract_public.bin .lake/subtract_size.bin
+            fi
             for op in product15 product31; do
               cmp ".lake/${op}_ct.bin" ".lake/${op}_mixed.bin"
               cmp ".lake/${op}_ct.bin" ".lake/${op}_left_public.bin"
@@ -336,6 +401,29 @@ jobs:
                 ;;
             esac
           done 3< .lake/targets
+          # An ABI and atomic widths can match a different instruction set.
+          # Check the regular build first, then require both the secret
+          # subtraction and all-public shift to fail on the triple check.
+          manifest=../../tests/superoptimize/Cargo.toml
+          mismatch='constant_time requires a matching measured target triple'
+          for target in thumbv8m.base-none-eabi thumbv8m.main-none-eabihf; do
+            rustup target add "$target"
+            cargo check --locked --manifest-path "$manifest" --lib --target "$target"
+            if cargo rustc --color never --release --locked --manifest-path "$manifest" \
+              --lib --target "$target" -- --cfg probe_unmeasured 2> .lake/rejection.log; then
+              echo "Accepted unmeasured target $target"
+              exit 1
+            fi
+            test "$(grep -Fc "$mismatch" .lake/rejection.log)" = 2
+          done
+          # Both RV32 triples are measured. Selecting the other profile
+          # by enabling additional features must still fail the check.
+          if cargo rustc --color never --release --locked --manifest-path "$manifest" \
+            --lib --target riscv32i-unknown-none-elf -- -Ctarget-feature=+a,+m,+c 2> .lake/rejection.log; then
+            echo "Accepted RV32IMAC certificate for RV32I"
+            exit 1
+          fi
+          grep -Fq "$mismatch" .lake/rejection.log
       - name: Check byte contracts, admission, and interface identity
         run: |
           lake env lean -DwarningAsError=true --run Main.lean check ../examples/fingerprint.shk
@@ -464,6 +552,11 @@ jobs:
             --crate-name cost_policy --edition=2024 --crate-type=lib ../../rust/superoptimize-core/src/policy.rs
           charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/shift_check.llbc -- \
             --crate-name shift_check --edition=2024 --crate-type=lib ../../rust/superoptimize-core/src/checker.rs
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings \
+            --start-from crate::finish --include 'core::option::_::copied' \
+            --dest-file=.lake/vm.llbc -- --crate-name vm --edition=2024 \
+            --crate-type=lib ../../rust/src/lib.rs
+          aeneas -backend lean -warnings-as-errors -checks -strict-joins -dest .lake/generated .lake/vm.llbc
           for crate in quota quota_aot cost_policy shift_check; do
             aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated ".lake/$crate.llbc"
           done
@@ -472,12 +565,13 @@ jobs:
           MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
           lake exe cache get Aeneas
           lake build Shikaku.Quota Rules
-          for module in Quota QuotaAot CostPolicy ShiftCheck; do
+          for module in Quota QuotaAot CostPolicy ShiftCheck Vm; do
             lake env lean -DwarningAsError=true -R .lake/generated \
               -o ".lake/build/lib/lean/$module.olean" ".lake/generated/$module.lean"
           done
           lake env lean -DwarningAsError=true QuotaProof.lean
           lake env lean -DwarningAsError=true OptimizerProof.lean
+          lake env lean -DwarningAsError=true VmProof.lean
 
   rust:
     runs-on: ubuntu-24.04

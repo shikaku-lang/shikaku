@@ -1,6 +1,6 @@
 //! How can a cross-compiled caller check a choice made on the build host?
 //!
-//! A pi32v2 addition may admit a blend for public inputs and require XOR
+//! An RV32IMAC subtraction can use a blend for public inputs but needs XOR
 //! for a secret operand. Search each profile on the host. Put the recipe
 //! and its certificate in the same cfg branch so rustc checks the active
 //! profile against the caller's copy of the measured tables.
@@ -160,9 +160,19 @@ fn checked<T: ToTokens>(
         Recipe::Halve => quote!(api::Recipe::Halve),
         Recipe::Shift(_) => quote!(api::Recipe::Shift(WITNESS)),
     };
+    // Bind the certificate to the destination. Sharing an ABI and atomic
+    // widths with Thumbv7E-M cannot justify its trace on Thumbv8-M Main.
+    // Both shifts and saturation pass through this check, even if unused.
+    let destination = request.constant_time.then(|| quote! {
+        rust::assert!(
+            rust::matches!(api::__MEASURED_TARGET, rust::option::Option::Some(api::Target::#target)),
+            "constant_time requires a matching measured target triple"
+        );
+    });
     let check = quote! {
         extern crate #library as api;
         extern crate core as rust;
+        #destination
         rust::assert!(
             #input.verify(api::Target::#target, #candidate),
             "invalid superoptimize compilation certificate"
@@ -230,15 +240,8 @@ pub(super) fn select<T: ToTokens>(
                 quote! { #body }
             };
         } else {
-            // On Rust 1.85, Armv4T and Armv5TE share Thumbv6-M's cfg
-            // but lack its 32-bit atomic loads and stores.
-            let guard = (request.constant_time && target == Target::Thumbv6m).then(|| {
-                quote! {
-                    const _: usize = ::core::mem::size_of::<::core::sync::atomic::AtomicU32>();
-                }
-            });
             selectors.push(selector);
-            bodies.push(quote! { #guard #body });
+            bodies.push(body.into_token_stream());
         }
     }
     Ok(quote! {

@@ -110,7 +110,10 @@ private def profiles : List Profile :=
      Schedule.product15Probe, Schedule.product31Probe⟩]
 
 private def probes : List Probe :=
-  profiles.flatMap fun p => [p.negate, p.add, p.scale, p.subtract, p.product15, p.product31]
+  -- Both of these shorter subtraction paths observe overflow. Keep
+  -- their certificates separate from the fixed-trace probes.
+  [RiscV.rv32imacSubtractSizeProbe, Schedule.subtractSizeProbe] ++
+    profiles.flatMap fun p => [p.negate, p.add, p.scale, p.subtract, p.product15, p.product31]
 
 private def load (probe : Probe) : IO ((source : String) × CompiledPattern source) := do
   let source ← IO.FS.readFile ("../../superoptimize/" ++ probe.name ++ ".shk")
@@ -188,6 +191,13 @@ def main (args : List String) : IO Unit := do
   | ["--targets"] =>
     for p in profiles do
       IO.println s!"{p.target} {p.negate.name}"
+  | ["--synthesis", directory] =>
+    -- Recreate the obligations independently, then require the solver's
+    -- binary witnesses to pass the same checks as rustc's output.
+    Replay.checkFiles directory
+    let dir : System.FilePath := directory
+    checkFile Schedule.addProbe (dir / "add.bin")
+    checkFile Schedule.subtractProbe (dir / "subtract.bin")
   | ["--target", target, directory] =>
     let some p := profiles.find? (·.target == target)
       | throw <| IO.userError s!"unknown target {target}"
@@ -196,10 +206,14 @@ def main (args : List String) : IO Unit := do
     checkFile p.add (dir / "add_ct.bin")
     checkFile p.scale (dir / "scale_ct.bin")
     checkFile p.subtract (dir / "subtract_ct.bin")
+    if target == "riscv32imac-unknown-none-elf" then
+      checkFile RiscV.rv32imacSubtractSizeProbe (dir / "difference_public_size.bin")
+    if target == "pi32v2-unknown-none" then
+      checkFile Schedule.subtractSizeProbe (dir / "difference_public_size.bin")
     checkFile p.product15 (dir / "product15_ct.bin")
     checkFile p.product31 (dir / "product31_ct.bin")
   | [name, path] =>
     let some probe := probes.find? (·.name == name)
       | throw <| IO.userError s!"unknown probe {name}"
     checkFile probe path
-  | _ => throw <| IO.userError "expected --targets, --target TRIPLE DIR, or NAME FILE"
+  | _ => throw <| IO.userError "expected --targets, --synthesis DIR, --target TRIPLE DIR, or NAME FILE"

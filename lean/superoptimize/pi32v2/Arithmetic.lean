@@ -2,6 +2,7 @@ import Abs
 import Probe
 import Saturation
 import Pi32v2
+import pi32v2.Window
 
 /-!
 # What value do the straight-line pi32v2 probes return?
@@ -48,13 +49,9 @@ def add (r0 r1 : Word) : Word :=
 /-- The returned word clips the exact integer sum at the signed limits. -/
 theorem add_correct (x y : Word) :
     (add x y).toInt = clamp (x.toInt + y.toInt) := by
-  -- The two-address instructions reuse the left operand as the
-  -- destination. Commute the operands to expose addMask and xor.
-  unfold add
-  dsimp only
-  rw [BitVec.add_comm y x, BitVec.xor_comm x (x + y), BitVec.xor_comm y (x + y),
-    BitVec.xor_comm ((x + y).sshiftRight 31), BitVec.xor_comm _ (x + y)]
-  exact Saturation.add_xor x y
+  -- Evaluating the recovered witness and its correction reduces to
+  -- the same register writes as add, so its proof applies directly.
+  exact Window.sum x y
 
 /-- The 26-byte scale probe (`scale_ct`) takes the unsigned low byte
 of r1 in units of 1/128. The other 24 incoming bits are arbitrary. -/
@@ -113,6 +110,11 @@ def addCode : List UInt8 :=
   [0x12, 0x1c, 0x28, 0x19, 0x29, 0x19, 0x90, 0x19, 0xa9, 0xbf, 0x29, 0x19,
    0x39, 0x3f, 0x88, 0xbf, 0x90, 0x19, 0x28, 0x19, 0x80, 0x00]
 
+/-- The reviewed add image is exactly the encoded SAT witness between
+the wrapping addition and the fixed correction. Swapping independent
+XORs would give the same value but a different image. -/
+theorem addCode_eq_window : addCode = Replay.image false := by rfl
+
 def scaleCode : List UInt8 :=
   [0x11, 0x17, 0xf8, 0xe1, 0x10, 0x10, 0xd0, 0xe1, 0x07, 0x0c, 0x8a, 0xbf,
    0x90, 0xe1, 0x21, 0x31, 0x0a, 0x19, 0x3a, 0x3f, 0xb2, 0x19, 0x28, 0x19,
@@ -138,7 +140,6 @@ def result : List UInt8 → Regs → Option Int
     let q := ((r 1).signExtend 64 * (r 0).signExtend 64).sshiftRight n
     result rest (put (put r 0 (q.setWidth 32)) 1 ((q.sshiftRight 32).setWidth 32))
   | 0x90 :: 0xe1 :: 0x21 :: 0x31 :: rest, r => result rest (put r 3 (r 2 ^^^ r 1))
-  | 0x90 :: 0xe1 :: 0x21 :: 0x30 :: rest, r => result rest (put r 3 (r 2 ^^^ r 0))
   | lo :: hi :: rest, r => do
     -- Two-address forms read the destination before overwriting it.
     -- For an ASR, obtain both registers and the effective count from
@@ -148,7 +149,7 @@ def result : List UInt8 → Regs → Option Int
       | 0x99, 0x17 => some (put r 1 (((r 1).setWidth 16).signExtend 32))
       | 0x12, 0x1c => some (put r 2 (r 1 + r 0))
       | 0x0a, 0x1e => some (put r 2 (r 0 - r 1))
-      | 0xb0, 0x19 => some (put r 0 (r 0 &&& r 3))
+      | 0x09, 0x19 => some (put r 1 (r 1 ^^^ r 0))
       | 0x18, 0x19 => some (put r 0 (r 0 ^^^ r 1))
       | 0x28, 0x19 => some (put r 0 (r 0 ^^^ r 2))
       | 0x29, 0x19 => some (put r 1 (r 1 ^^^ r 2))

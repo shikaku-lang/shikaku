@@ -134,12 +134,29 @@ The expected digest in hex is
    Check **each load** against the locally permitted slots. A maximum
    index would miss a load from a gap. Require the complete byte
    contract table to match the local one, including unused contracts.
+   Reject local destinations that shadow a declared host slot of the
+   same sort, even if the decision never loads that slot.
 3. Check the packer can supply every required value. For the lease
    update, a packer built for the old loads may emit an empty ID
    table. Reject that update unless the host can supply the actual IDs
    at slots 3 and 4. Never pass padding for a newly required fact.
 4. [Install one immutable revision](DEPLOYMENT.md#replace-a-policy-between-requests).
    Check the budgets, coverage, and byte lengths on each invocation.
+
+For marker `03`, [`patterns::Installed::new`](../rust/src/patterns/install.rs)
+checks step 2 and the three execution budgets. Build its profile from
+the local bindings. For example, if a host declares words 0, 1, and 2
+and only grants reads of 0 and 2, put 0 and 2 in `words` and 1 in
+`reserved_words`. This excludes captures at all three addresses.
+Changing a capture destination can otherwise change which value a word
+load sees while leaving the maximum index and cost unchanged.
+
+Supply all byte contracts in slot order and authorize split sources
+and body loads separately from those length obligations. An unused
+contract still requires a view of the right length on each call.
+The installed object borrows the exact program bytes. Keep it with the
+corresponding input packer and authenticated revision. The host still
+checks identity, metadata, and freshness and supplies the actual facts.
 
 The [checked interface](../lean/Shikaku/Surface/Plan.lean) retains root
 and leaf types. [Flattening](../lean/Shikaku/Surface/Schema.lean)

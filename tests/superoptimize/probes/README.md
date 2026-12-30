@@ -1,10 +1,30 @@
 # Where does saturation get smaller?
 
+On AArch64, saturating absolute value takes 24 bytes and six instructions
+in the baseline build. The size winner needs 16 bytes and four
+instructions. Both counts include the return.
+
 In [magnitude.rs](magnitude.rs), `baseline` and `optimized` have the same
 body, `x.saturating_abs()`. The first uses `#[superoptimize(none)]` to
 leave LLVM the ordinary Rust expression. The second uses
 `#[superoptimize(size)]`. The functions `xor` and `add` let us measure
-both candidates independently of the search.
+both candidates independently of the search. The probes and the macro
+share the code that emits each recipe.
+
+## Can the caller change a trace?
+
+In [caller.rs](caller.rs) the only call is `subtract(0, y)`. Try
+`y = i32::MIN` and `y = i32::MIN + 1`. Both differences saturate
+to MAX. Even with a separate call, LLVM specialized the callee on
+Thumb-1 and branched on whether `y` was MIN.
+
+The attribute also retains a pointer to the function. On the pinned
+build the 30 bytes of the general subtraction survive unchanged.
+CI checks the complete 44-byte text section, including the caller's
+argument setup, call target, and return. It tries optimization levels
+`3` and `s` with LTO disabled, thin LTO, and fat LTO. This is a
+regression test for those builds. The per-function costs below omit
+the pointer, any other retained data, and caller overhead.
 
 ## Measure the object
 
@@ -14,13 +34,43 @@ Replace the triple below to inspect another standard Rust target. Keep
 uncalled functions for inspection with `-Clink-dead-code`.
 
 ```sh
-triple=x86_64-unknown-linux-gnu
+triple=aarch64-unknown-none
 cargo rustc --release --locked --lib --target "$triple" -- \
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
   --emit=obj=target/"$triple".o,asm=target/"$triple".s
 llvm-nm -S --radix=d --demangle target/"$triple".o
 llvm-objdump -Cd target/"$triple".o
 ```
+
+### Do the costs in the search table still match?
+
+The [profile check](../../../rust/superoptimize-core/src/search/measurements.rs)
+looks up each recipe in the original object, including candidates that
+lose or fail a trace requirement. A change to a losing row can change
+the winner. The shift row uses `rescale` as its 23-bit proxy.
+
+Use the matching `llvm-objdump` from Rust's `llvm-tools-preview` component.
+CI runs this check on each of the ten standard targets. For pi32v2,
+use the [local build](#inspect-pi32v2) and its own LLVM tools.
+
+```sh
+bin="$(rustc --print target-libdir)/../bin"
+"$bin/llvm-objdump" -tCd --no-show-raw-insn --disassemble-zeroes \
+  "target/$triple.o" > "target/$triple.dump"
+SUPEROPTIMIZE_DUMP="$PWD/target/$triple.dump" cargo test --locked \
+  --manifest-path ../../rust/Cargo.toml -p superoptimize-core --lib compiled_profile -- --ignored
+```
+
+For example, the Thumbv6-M Q15 baseline and subtraction Blend each
+return at offset `0x24` on the last path. The assembler inserts a
+two-byte `mov r8, r8` at `0x26` to align a four-byte literal at `0x28`.
+Both functions occupy 44 bytes. The padding and literal contribute
+zero instructions. The Q15 baseline has 18 instructions and Blend has
+19 because their mixes of two-byte and four-byte instructions differ.
+The check counts a call once and excludes the helper's body. It checks
+these two costs only. Trace classifications need separate evidence.
+
+### How much does each magnitude recipe cost?
 
 Each cell gives **bytes / static instructions** for a single function.
 Use the second column of `llvm-nm` for size. Count instructions on all
@@ -213,22 +263,28 @@ The last column is the measured `subtract_ct` function with two secrets.
 | --- | ---: | ---: | ---: | ---: |
 | Armv7-A (A32) | 16 / 4 | 40 / 10 | 40 / 10 | 16 / 4 |
 | AArch64 | 20 / 5 | 36 / 9 | 32 / 8 | 20 / 5 |
-| Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 20 | 30 / 15 |
+| Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 19 | 30 / 15 |
 | Thumbv7-M | 18 / 7 | 28 / 11 | 28 / 11 | Wide (30 / 11) |
 | Thumbv7E-M | 10 / 4 | 28 / 11 | 28 / 11 | 10 / 4 |
-| x86 | 27 / 9 | 43 / 18 | 36 / 15 | 27 / 9 |
-| x86-64 | 18 / 7 | 33 / 14 | 26 / 11 | 18 / 7 |
+| x86 | 27 / 9 | 39 / 15 | 34 / 14 | 27 / 9 |
+| x86-64 | 18 / 7 | 30 / 13 | 24 / 10 | 18 / 7 |
 | RV32I | 36 / 9 | 48 / 12 | 40 / 10 | 48 / 12 |
-| RV32IMAC | 26 / 9 | 30 / 12 | 26 / 10 | 30 / 12 |
-| RV64GC | 22 / 8 | 32 / 12 | 28 / 10 | 32 / 12 |
-| pi32v2 | 28 / 12 | 24 / 11 | 22 / 9 | 24 / 11 |
+| RV32IMAC | 26 / 9 | 30 / 12 | 24 / 10 | 30 / 12 |
+| RV64GC | 22 / 8 | 32 / 12 | 26 / 10 | 32 / 12 |
+| pi32v2 | 28 / 12 | 22 / 11 | 20 / 9 | 22 / 11 |
 
-Both objectives keep the original on every target except pi32v2 when
-the inputs are public. There the 22-byte blend uses predication. Naming
-the endpoint before the last XOR in `difference_regrouped` produces the
-same predication. With either input secret, the left-associated XOR
-keeps the trace fixed at 24 bytes. Armv7-M instead uses a widened
-difference to avoid conditional execution. See [the patterns](../../../superoptimize/#how-do-the-targets-add-and-scale)
+On RV32IMAC, `difference_public_size` saves two bytes. The
+[synthesized overflow test](../../solvers/sat-window/) compiles to two
+compressed XORs and a compressed AND. A branch skips the correction
+when the result fits. With both inputs public, `speed` keeps the
+nine-instruction original and `size` chooses the ten-instruction blend.
+With either input secret, the fixed XOR wins both objectives under
+`constant_time`.
+
+Only one other target improves on the original for public inputs.
+See [the pi32v2 disassembly](#inspect-pi32v2) below. For secrets,
+Armv7-M uses a widened difference to avoid conditional execution.
+See [the patterns](../../../superoptimize/#how-do-the-targets-add-and-scale)
 for the exact bytes checked on each target.
 
 ## Which signed product can overflow?
@@ -255,7 +311,7 @@ The secret columns show `size, constant_time` with two secret arguments.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Armv7-A (A32) | 48 / 12 | 40 / 10 | 40 / 10 | 44 / 11 | 32 / 8 | 32 / 8 |
 | AArch64 | 28 / 7 | 28 / 7 | 28 / 7 | 24 / 6 | 24 / 6 | 24 / 6 |
-| Thumbv6-M | 44 / 19 | 32 / 15 | 90 / 45 | 44 / 19 | 32 / 15 | 88 / 44 |
+| Thumbv6-M | 44 / 18 | 32 / 15 | 90 / 45 | 44 / 19 | 32 / 15 | 88 / 44 |
 | Thumbv7-M | 34 / 13 | 28 / 10 | 28 / 10 | 32 / 12 | 24 / 8 | 24 / 8 |
 | Thumbv7E-M | 34 / 13 | 28 / 10 | 28 / 10 | 32 / 12 | 24 / 8 | 24 / 8 |
 | x86 | 33 / 9 | 24 / 8 | 24 / 8 | 32 / 9 | 20 / 7 | 20 / 7 |
@@ -304,6 +360,12 @@ measures cycles or establishes hardware timing.
 
 ## Inspect pi32v2
 
+The synthesized subtraction mask lets this target reuse the second
+argument register. Both objectives choose the 20-byte blend for
+public inputs. Naming the endpoint before the last XOR in
+`difference_regrouped` produces the same predication. With either input
+secret, the left-associated XOR keeps the trace fixed at 22 bytes.
+
 Use [pi32v2 Rust](https://github.com/tidelands/pi32v2-rust) 1.101.0-1
 (`b06238ccd`) with its matching LLVM tools. This build reproduces
 the earlier probes measured with 1.100.1-4 (`ed3fc0aee`) and 1.100.1-3
@@ -318,6 +380,10 @@ RUSTC=/path/to/pi32v2/bin/rustc cargo rustc --release --locked --lib \
   --emit=obj=target/pi32v2.o,asm=target/pi32v2.s
 llvm-nm -S --radix=d --demangle target/pi32v2.o
 llvm-objdump -Cd target/pi32v2.o
+llvm-objdump -tCd --no-show-raw-insn --disassemble-zeroes \
+  target/pi32v2.o > target/pi32v2-unknown-none.dump
+SUPEROPTIMIZE_DUMP="$PWD/target/pi32v2-unknown-none.dump" cargo test --locked \
+  --manifest-path ../../rust/Cargo.toml -p superoptimize-core --lib compiled_profile -- --ignored
 ```
 
 On pi32v2, `optimized` takes 14 bytes instead of 40, a 65% reduction.

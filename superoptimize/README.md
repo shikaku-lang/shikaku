@@ -1,11 +1,14 @@
 # Shikaku programs for superoptimize
 
-A compiler emits `88 bf` on pi32v2. Is that the instruction we wanted?
-It shifts register `r0` right by 31, copying the sign bit. In
-[saturating addition](pi32v2/add.shk), that turns an overflow bit
-into a mask. Changing just the last byte to `be` would copy a second
-bit into the mask. The instruction would still decode, but the
-function could return the wrong sum.
+An AArch64 compiler emits `00 7d 89 4a` in a [saturating negation](aarch64/negate.shk).
+Is that the instruction we wanted? It decodes as `EOR W0, W8, W9, ASR #31`.
+Register W8 holds the wrapping opposite of the input. The sign bit
+of W9 tells us whether to flip every bit of W8 to correct overflow.
+
+Change `7d` to `79` and the shift drops to 30. For an input of
+`0x40000000`, W9 holds `0x40000000`. Shifting by 30 gives 1, so the
+XOR flips a bit even though the opposite fits. The pattern reads the
+six-bit shift amount from the second byte and requires exactly 31.
 
 The [bootstrapping guide](../docs/BOOTSTRAPPING.md#a-shikaku-program-can-check-another-shikaku-program)
 checks a proposed translation of a time window into Shikaku bytecode.
@@ -88,7 +91,14 @@ Each cell links to the pattern and the value proof for the complete
 | RV32I | [48 bytes](rv32i/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [244 bytes](rv32i/scale.shk) ([proof](../lean/superoptimize/riscv/ScaleByte.lean)) | [48 bytes](rv32i/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | RV32IMAC | [30 bytes](rv32imac/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [38 bytes](rv32imac/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [30 bytes](rv32imac/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | RV64GC | [32 bytes](rv64gc/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [30 bytes](rv64gc/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [32 bytes](rv64gc/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
-| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [24 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
+| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [22 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
+
+On two targets the [synthesized comparison](../tests/solvers/sat-window/)
+also shortens a subtraction that exposes overflow. The
+[24-byte RV32IMAC probe](rv32imac/subtract_size.shk) branches around
+the correction. The [20-byte pi32v2 probe](pi32v2/subtract_size.shk)
+predicates a move. Under `constant_time`, both inputs must be public
+to use either sequence. The table above covers the fixed alternatives.
 
 ## How do the targets multiply by signed fractions?
 
@@ -98,18 +108,20 @@ the coefficient is an `i16` divided by 2^15. In Q31 it is an `i32`
 divided by 2^31. Both probes round down and saturate to `i32`.
 For example, multiplying -3 by one half gives -2 in both formats.
 
-The [pi32v2 Q31 pattern](pi32v2/product31.shk) checks a signed
-multiply and a shift of the register pair. Why do the following
-two XORs suffice? For a result that fits, the high word is the
-replicated sign of the low word. XOR cancels those two copies.
-At the only overflow, `i32::MIN` times -1, the high word is zero
-and the low word is `0x80000000`. XOR with its replicated sign
-gives `0x7fffffff`.
+The [AArch64 Q31 pattern](aarch64/product31.shk) checks that `SMULL`
+forms the signed product in X8 and `ASR` shifts it right by 31. Why
+does the [correction](../lean/superoptimize/aarch64/Product.lean)
+use two `EOR` instructions? The first combines the high and low
+words. The second XORs in the replicated sign of the low word.
+For a result that fits, the high word equals that replicated sign,
+so the two cancel. At the only overflow, `i32::MIN` times -1,
+the high word is zero and the low word is `0x80000000`. XOR with
+its replicated sign gives `0x7fffffff`.
 
 Each cell below links to the complete `product15_ct` or `product31_ct`
 pattern for two secret operands. The [driver](../lean/superoptimize/Images.lean)
-checks these 22 functions alongside the 44 earlier probes, for a total
-of 66. Sizes include the return and count each loop body once.
+checks these 22 functions alongside the 44 fixed-trace probes and
+two public subtractions. Sizes include the return and count each loop body once.
 
 | Profile | Q15 | Q31 | Lean model |
 | --- | --- | --- | --- |
@@ -133,6 +145,8 @@ the [RV32I branch](rv32i/product31.shk) after each average and the
 [loop proofs](../lean/superoptimize/#why-do-the-loops-take-different-numbers-of-passes)
 explain how both branches can depend solely on a public counter even
 when the operands are secret.
+
+## Where should a new pattern go?
 
 Keep shared predicates here. Put instruction patterns under the
 architecture name and use the operation as the filename. For example,

@@ -174,6 +174,14 @@ Widening both addends before adding rules out a wrap to zero. For
 checks the full host words against the declared widths. Passing 16
 in a four-bit field still causes denial.
 
+Use a separate module as above to keep the generated names local.
+With `include!`, Rust resolves names in the surrounding module. A host
+alias such as `type u128 = u64;` could turn the sum above into zero
+in a release build. The generated code binds the widening type to
+`::core::primitive::u128` inside the function and names the conversion
+trait explicitly where needed. The [namespace test](../rust/tests/generated_namespace.rs)
+checks this case for both the named and table-based quota predicates.
+
 Both named Rust modes currently require flat, non-generic records
 with scalar fields. They reject unsupported names, enum selectors,
 and binary patterns. Use `bindings` when the same host needs to run

@@ -13,6 +13,7 @@ macro_rules! signed {
         }
     };
 }
+#[cfg(superoptimize_measured)]
 pub(super) use signed;
 
 signed!(product15_baseline, i16, 15, [none], [], []);
@@ -22,46 +23,9 @@ signed!(product31_baseline, i32, 31, [none], [], []);
 signed!(product31_size, i32, 31, [size], [], []);
 signed!(product31_speed, i32, 31, [speed], [], []);
 
-/// Compare the high word with the sign extension of the low word.
-/// The only mismatch is +2^31. Complement its low word to get MAX.
-#[inline(always)]
-fn correct(q: i64) -> i32 {
-    let [a, b, c, d, e, f, g, h] = q.to_le_bytes();
-    let low = i32::from_le_bytes([a, b, c, d]);
-    let high = i32::from_le_bytes([e, f, g, h]);
-    low ^ (high ^ (low >> 31))
-}
-
-pub fn product15_xor(x: i32, y: i16) -> i32 {
-    correct((i64::from(x) * i64::from(y)) >> 15)
-}
-
-pub fn product31_xor(x: i32, y: i32) -> i32 {
-    correct((i64::from(x) * i64::from(y)) >> 31)
-}
-
-/// Each low bit selects x or zero. Averaging halves the contribution
-/// of all preceding bits. A final subtraction accounts for the sign.
-#[inline(always)]
-fn halves(x: i32, mut y: i32) -> i32 {
-    let mut part = 0_i32;
-    let mut bit = 1_i32;
-    while bit != i32::MIN {
-        let term = x & -(y & 1);
-        part = (term & part).wrapping_add((term ^ part) >> 1);
-        bit = bit.rotate_left(1);
-        y >>= 1;
-    }
-    super::subtract::difference_xor(part, x & y)
-}
-
-pub fn product15_halves(x: i32, y: i16) -> i32 {
-    halves(x, i32::from(y) << 16)
-}
-
-pub fn product31_halves(x: i32, y: i32) -> i32 {
-    halves(x, y)
-}
+// Force both corrections at each width. A signed product can only
+// overflow at MIN times -1, where complementing MIN gives MAX.
+include!(concat!(env!("OUT_DIR"), "/product.rs"));
 
 #[test]
 fn every_signed_halfword_on_boundaries() {

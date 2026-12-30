@@ -7,8 +7,14 @@ methods compiled into the optimizer. The [cost rule](Policy.lean)
 takes five flags and three words. The [shift rule](ShiftRule.lean)
 takes nine words. In each case Lean proves that the translated
 method returns normally and agrees with the finite VM for every
-assignment to those fields. The separate [ISA proof](pi32v2/Shift.lean)
-adds the bounds guaranteed by the decoder.
+assignment to those fields.
+
+For example, the [RV32IMAC subtraction](../../superoptimize/rv32imac/subtract_size.shk)
+branches on overflow. Even when its 24 bytes fit the size limit,
+[`OptimizerProof.fits`](../../tests/aeneas/OptimizerProof.lean) tells us
+the checker must reject it for a constant-time request if the host
+marks the branch as observing a secret. Establishing which inputs
+the branch observes requires inspecting the actual instructions.
 
 ## Can we compute a saturated result more cheaply?
 
@@ -43,10 +49,11 @@ decisions with the same files the optimizer compiles.
 
 ## Does the cheapest candidate qualify?
 
-On pi32v2 a 20-byte saturating add can execute conditionally on the
-sum's overflow. The 22-byte alternative uses a mask. If either operand
-is secret, the host forbids disclosing the overflow test. How do we
-know the cheaper implementation cannot win a constant-time request?
+On RV32IMAC the [measured subtraction probes](../../tests/superoptimize/probes/#can-subtraction-reuse-the-same-three-gates)
+give different winners for two public inputs. The 24-byte blend
+uses ten instructions. The original takes 26 bytes but only nine
+instructions. If either input is secret, a constant-time request
+excludes both. How do we know the 30-byte XOR correction wins?
 
 [Policy.lean](Policy.lean) proves four results.
 
@@ -119,14 +126,35 @@ including repeated inputs, unused gates, and shared wires. The
 [Saturation.lean](Saturation.lean). This cost counts neither the add
 nor the work of extracting or broadcasting a sign bit.
 
-To reproduce the refutation from this directory, run the following
-after `lake build`. Removing the last line of the proof must cause
-the checker to reject it. A regression test checks that case too.
+### How does the winning circuit reach the macro?
+
+The [offline generator](../../tests/solvers/sat-window/) asks
+`shikaku-sat` to choose each operation, destination, and source.
+It emits three typed register updates for use by the Rust macro.
+The macro checks the sign of the resulting `i32` for all eight sign
+triples at compile time. The same run reproduces the circuit proof
+above and refutes lengths zero through two for each operation.
+
+### What does the pi32v2 encoding establish?
+
+[Window.lean](pi32v2/Window.lean) checks the ordered clauses and replays
+all six length refutations. Its value proofs cover all pairs of input
+words. Its lower bounds translate each destructive update into a single
+binary gate, so they use the stronger circuit theorem even if the new
+length encodings contain a mistake. The pi32v2 decoder proofs use the
+same witnesses. The minimum excludes the wrapping arithmetic, the
+final correction, and instructions outside the search grammar.
+
+After `lake build`, run the following from this directory. The checks
+compare the circuit proof with the kernel-checked copy, match the two
+binary witnesses to their Shikaku patterns, and compare the generated
+Rust with the source shipped in the proc macro.
 
 ```sh
-lake env lean --run Overflow.lean
-cargo run --quiet --locked --manifest-path ../../rust/Cargo.toml -p shikaku-sat --example refute -- .lake/overflow.cnf > .lake/overflow.lrat
-cmp overflow.lrat .lake/overflow.lrat
+output="$(mktemp -d)/synthesis"
+cargo run --locked --manifest-path ../../tests/solvers/sat-window/Cargo.toml -- "$output"
+lake env lean --run Images.lean --synthesis "$output"
+diff -u ../../rust/superoptimize-derive/src/overflow.rs "$output/overflow.rs"
 ```
 
 ### Can a smaller circuit detect subtraction overflow?
@@ -210,8 +238,9 @@ This argument starts at the checked entry. It assumes the parser and
 type checker captured the intended policy. It covers the Lean VM.
 The separate Rust VM tests below check agreement on concrete examples.
 
-Each of the eleven [profiles](Images.lean) supplies six probes, for 66
-in all. Each checks the signed `i32` that the caller receives.
+Each of the eleven [profiles](Images.lean) supplies six probes.
+Two more cover the shorter public subtraction paths on RV32IMAC
+and pi32v2. Each checks the signed `i32` that the caller receives.
 
 | Function | Required result | Shikaku patterns and Lean proofs |
 | --- | --- | --- |
@@ -241,9 +270,11 @@ Run the following commands from this directory. The first check tries
 every single-bit change to each body, as well as a truncation and an
 extra byte. Use `--targets` to list the triples and their negation probes.
 The remaining commands check a fresh AArch64 build with Rust 1.101.0,
-the `aarch64-unknown-none` target, and GNU `nm`. Linking with one entry
-point discards unrelated functions. Extract just the text section to
-exclude unwind data.
+the `aarch64-unknown-none` target, the `llvm-tools-preview` component,
+Bash, and GNU `nm` and `dd`. Each `constant_time` function has a
+retained pointer. Several functions can therefore survive linking.
+Use the symbol's address and size to extract only the intended range.
+Two names can identify the same bytes.
 
 ```sh
 lake build
@@ -256,7 +287,17 @@ cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.t
 bin="$(rustc --print target-libdir)/../bin"
 symbol=$(nm -jg --defined-only .lake/probes.o | grep '[0-9]negate_ct')
 "$bin/rust-lld" -flavor gnu --gc-sections -e "$symbol" .lake/probes.o -o .lake/negate.elf
-"$bin/rust-objcopy" --dump-section .text=.lake/negate.bin .lake/negate.elf /dev/null
+"$bin/rust-objcopy" --dump-section .text=.lake/text.bin .lake/negate.elf /dev/null
+read -r _ _ extent base _ <<< "$("$bin/llvm-objdump" -h .lake/negate.elf | grep ' \.text ')"
+read -r start _ _ section size _ <<< "$("$bin/llvm-objdump" -t .lake/negate.elf | grep -E "[[:space:]]${symbol}$")"
+test "$section" = .text
+offset=$((16#$start - 16#$base))
+count=$((16#$size))
+test "$offset" -ge 0
+test "$count" -gt 0
+test "$((offset + count))" -le "$((16#$extent))"
+dd if=.lake/text.bin of=".lake/negate.bin" bs=1 skip="$offset" count="$count" status=none
+test "$(wc -c < ".lake/negate.bin")" -eq "$count"
 lake env lean --run Images.lean aarch64/negate .lake/negate.bin
 ```
 
@@ -272,25 +313,28 @@ With the six isolated functions in one directory, use
 expects `negate_ct.bin`, `add_ct.bin`, `subtract_ct.bin`, `scale_ct.bin`,
 `product15_ct.bin`, and `product31_ct.bin`. CI exercises the recorded
 pi32v2 functions too. To rebuild those locally, use [the measured pi32v2 toolchain](../../tests/superoptimize/probes/#inspect-pi32v2).
-Set `RUSTC` to its Rust compiler and put its `ld.lld` on `PATH`.
+Set `RUSTC` to its Rust compiler and put its LLVM tools on `PATH`.
 
 ```sh
 cargo rustc --release --locked --manifest-path ../../tests/superoptimize/Cargo.toml \
   --lib --target pi32v2-unknown-none -- \
   -Copt-level=3 -Cpanic=abort -Ccodegen-units=1 -Clink-dead-code=yes \
   --emit=obj="$PWD/.lake/pi.o"
-negate=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]negate_ct')
-add=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]add_ct')
-subtract=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]subtract_ct')
-scale=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]scale_ct')
-product15=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]product15_ct')
-product31=$(nm -jg --defined-only .lake/pi.o | grep '[0-9]product31_ct')
-ld.lld --gc-sections -e "$negate" --oformat=binary .lake/pi.o -o .lake/negate_ct.bin
-ld.lld --gc-sections -e "$add" --oformat=binary .lake/pi.o -o .lake/add_ct.bin
-ld.lld --gc-sections -e "$subtract" --oformat=binary .lake/pi.o -o .lake/subtract_ct.bin
-ld.lld --gc-sections -e "$scale" --oformat=binary .lake/pi.o -o .lake/scale_ct.bin
-ld.lld --gc-sections -e "$product15" --oformat=binary .lake/pi.o -o .lake/product15_ct.bin
-ld.lld --gc-sections -e "$product31" --oformat=binary .lake/pi.o -o .lake/product31_ct.bin
+for entry in negate_ct add_ct subtract_ct scale_ct product15_ct product31_ct; do
+  symbol=$(llvm-nm -jg --defined-only .lake/pi.o | grep "[0-9]$entry")
+  ld.lld --gc-sections -e "$symbol" .lake/pi.o -o .lake/probe.elf
+  llvm-objcopy --dump-section .text=.lake/text.bin .lake/probe.elf /dev/null
+  read -r _ _ extent base _ <<< "$(llvm-objdump -h .lake/probe.elf | grep ' \.text ')"
+  read -r start _ _ section size _ <<< "$(llvm-objdump -t .lake/probe.elf | grep -E "[[:space:]]${symbol}$")"
+  test "$section" = .text
+  offset=$((16#$start - 16#$base))
+  count=$((16#$size))
+  test "$offset" -ge 0
+  test "$count" -gt 0
+  test "$((offset + count))" -le "$((16#$extent))"
+  dd if=.lake/text.bin of=".lake/$entry.bin" bs=1 skip="$offset" count="$count" status=none
+  test "$(wc -c < ".lake/$entry.bin")" -eq "$count"
+done
 lake env lean --run Images.lean --target pi32v2-unknown-none .lake
 ```
 
@@ -301,85 +345,21 @@ Keep the Shikaku source under `superoptimize/<architecture>/`, add the
 model under `lean/superoptimize/<architecture>/`, and include the new
 theorem in the independent replay in [CI](../../.github/workflows/ci.yml).
 
-## Find a pi32v2 instruction with Shikaku
-
-Which instruction can replace two arithmetic right shifts for every
-input? Start with the [fixed-point example](../../rust/superoptimize/).
-Shift register `r0` right by 15 bits and then by 8. Leave the replacement
-blank. From this directory, use the same Lean toolchain as
-[Shikaku](../lean-toolchain).
-
-```sh
-lake build
-lake env lean --run Check.lean 88 af 88 a8
-```
-
-The answer is `88 b7`, an arithmetic right shift by 23. Each pair of
-hexadecimal bytes is one instruction in memory order. Append two bytes
-to check a proposed replacement directly.
-
-```sh
-lake env lean --run Check.lean 88 af 88 a8 88 b7
-```
-
 ## What must the replacement preserve?
 
-Try the sign mask from the crate documentation. Shifting by 31 already fills
-the word with copies of the sign bit. Why keep the final shift by one?
+Try shifting `0x4000_0000` right arithmetically by 31 bits, then
+by one more. The result is already zero after the first shift. A
+Rust function returning just that word can drop the last operation.
+If each shift also records the last bit shifted out, the first shift
+sets carry to one and the second clears it. A later branch on carry
+can distinguish the two versions.
 
-```sh
-lake env lean --run Check.lean 88 bf 88 a1
-```
-
-The answer is `88 a0`. The five-bit count field zero encodes a shift by
-32. The [`carry_matters` theorem](pi32v2/Shift.lean) shows why the
-checker rejects `88 bf` even though it gives the right word for every
-input. Start with `r0 = 0x4000_0000`. Carry records the last bit lost.
-
-| Program | Final r0 | Carry | Bit copied to carry |
-| --- | ---: | ---: | --- |
-| Shift by 31, then by 1 | 0 | 0 | Original bit 31 |
-| Shift by 31 | 0 | 1 | Original bit 30 |
-| Shift by 32 | 0 | 0 | Original bit 31 |
-
-A later instruction can branch on the difference. The corresponding
-Rust function exposes only the word, so a shift by 31 suffices there.
-
-## What does the checker know?
-
-1. The [pi32v2 model](https://github.com/fm1-rust/pi32v2-lean) decodes
-   each instruction into its source, destination, and effective shift
-   count. [Check.lean](Check.lean) rejects other opcodes. Only the
-   decoder or the bounded builder should populate the nine input words.
-2. [The rule](../../superoptimize/pi32v2/asr.shk) requires the second instruction
-   to read and overwrite the first destination. Keeping a second live
-   destination would make the first register write observable at exit.
-   The replacement reads the original source and writes that destination.
-3. [The builder](pi32v2/Shift.lean) tries the 32 count fields. The
-   `complete` theorem shows that fixing both registers cannot miss an
-   accepted witness. The `feasible` theorem guarantees one for every pair
-   with this data flow. The `vm` theorem connects each decision to the
-   Shikaku bytecode interpreter with a budget of 30 instructions.
-4. [Fold.lean](pi32v2/Fold.lean) traces each result bit and the last bit shifted
-   out. The `fetched` theorem compares every register and flag after two
-   steps versus one. Each image preserves its own memory and advances its
-   program counter by four or two bytes respectively. The caller must map
-   the exits and exclude jumps into, or observations inside, the pair.
-5. The `optimal` theorem rules out every cheaper sequence of immediate
-   arithmetic right shifts. Each costs two bytes. The only cheaper
-   sequence is empty, and it cannot set the zero flag on a zero input.
-
-The [Rust optimizer](../../rust/superoptimize-core/src/search.rs) runs its own scan
-using [generated bindings](../../rust/superoptimize-core/src/checker.rs). It works
-on logical registers before register allocation. The `result` theorem
-justifies using a shift by 31 for sign fill when only the word escapes.
-[The Rust test](../../tests/superoptimize/vm.rs) compares the generated predicate with the
-in-tree interpreter on all 32 x 32 x 32 count triples. It supplies the
-same request as nine decoded words and as [two byte slices](../../superoptimize/pi32v2/asr-bytes.shk)
-of four and two bytes. The binary program has 82 instructions and a
-budget of 18 byte reads. `Raw.accepts_iff` and `Raw.minimum` relate the
-rule on extracted fields to the scalar checker and its minimum. The
-recognizer, macro parser, and Rust compiler are outside that proof.
+On [Thumb-1](thumbv6m/Scale.lean), for example, a carry can affect
+the next addition. The [shift checker](ShiftRule.lean) asks for a
+witness preserving carry as well as the word. The
+[architecture-specific proof](pi32v2/) connects the decoded fields
+checked by `OptimizerProof.replaces` to `ShiftRule.run_sound`. It also
+shows how to try a proposed replacement against the actual bytes.
 
 ## Change the rule
 

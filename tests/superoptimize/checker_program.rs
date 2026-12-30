@@ -3,16 +3,16 @@
 
 // Keep each instruction and its operands on one line.
 #[rustfmt::skip]
-pub const PROGRAM: &[u8] = {
-    const WORD: u8 = 2;
-    const EQ_WORD: u8 = 8;
-    const SUM_CMP: u8 = 13;
-    const SUM_EQ: u8 = 0;
-    const CONST: u8 = 4;
-    const SUM_LT: u8 = 1;
-    const NOT: u8 = 5;
-    const AND: u8 = 6;
-    const OR: u8 = 7;
+pub const PROGRAM: &[::core::primitive::u8] = {
+    const WORD: ::core::primitive::u8 = 2;
+    const EQ_WORD: ::core::primitive::u8 = 8;
+    const SUM_CMP: ::core::primitive::u8 = 13;
+    const SUM_EQ: ::core::primitive::u8 = 0;
+    const CONST: ::core::primitive::u8 = 4;
+    const SUM_LT: ::core::primitive::u8 = 1;
+    const NOT: ::core::primitive::u8 = 5;
+    const AND: ::core::primitive::u8 = 6;
+    const OR: ::core::primitive::u8 = 7;
 
     &[
         b'S', b'H', b'K', 1, // scalar program

@@ -3,13 +3,13 @@
 
 // Keep each instruction and its operands on one line.
 #[rustfmt::skip]
-pub const PROGRAM: &[u8] = {
-    const FLAG: u8 = 1;
-    const WORD: u8 = 2;
-    const LE: u8 = 11;
-    const OR: u8 = 7;
-    const NOT: u8 = 5;
-    const AND: u8 = 6;
+pub const PROGRAM: &[::core::primitive::u8] = {
+    const FLAG: ::core::primitive::u8 = 1;
+    const WORD: ::core::primitive::u8 = 2;
+    const LE: ::core::primitive::u8 = 11;
+    const OR: ::core::primitive::u8 = 7;
+    const NOT: ::core::primitive::u8 = 5;
+    const AND: ::core::primitive::u8 = 6;
 
     &[
         b'S', b'H', b'K', 1, // scalar program
