@@ -134,6 +134,7 @@ def result : List UInt8 → Regs → Option Int
     let q := ((r 1).signExtend 64 * (r 0).signExtend 64).sshiftRight 7
     result rest (put (put r 0 (q.setWidth 32)) 1 ((q.sshiftRight 32).setWidth 32))
   | 0x90 :: 0xe1 :: 0x21 :: 0x31 :: rest, r => result rest (put r 3 (r 2 ^^^ r 1))
+  | 0x90 :: 0xe1 :: 0x21 :: 0x30 :: rest, r => result rest (put r 3 (r 2 ^^^ r 0))
   | lo :: hi :: rest, r => do
     -- Two-address forms read the destination before overwriting it.
     -- For an ASR, obtain both registers and the effective count from
@@ -141,6 +142,8 @@ def result : List UInt8 → Regs → Option Int
     let next ← match lo, hi with
       | 0x11, 0x17 => some (put r 1 (((r 1).setWidth 8).setWidth 32))
       | 0x12, 0x1c => some (put r 2 (r 1 + r 0))
+      | 0x0a, 0x1e => some (put r 2 (r 0 - r 1))
+      | 0xb0, 0x19 => some (put r 0 (r 0 &&& r 3))
       | 0x18, 0x19 => some (put r 0 (r 0 ^^^ r 1))
       | 0x28, 0x19 => some (put r 0 (r 0 ^^^ r 2))
       | 0x29, 0x19 => some (put r 1 (r 1 ^^^ r 2))

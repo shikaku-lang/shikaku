@@ -161,7 +161,9 @@ jobs:
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay the ASR program and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation Subtract \
+            arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
+            x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
             Arm arm.Arithmetic arm.Negate arm.Add arm.Scale \
             aarch64.Negate aarch64.Add aarch64.Scale \
             thumbv6m.Arithmetic thumbv6m.Negate thumbv6m.Add thumbv6m.Scale \
@@ -173,7 +175,13 @@ jobs:
             pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Overflow -- \
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
-            Superoptimize.Overflow.minimal > .lake/proofs.ndjson
+            Superoptimize.Overflow.minimal Superoptimize.Overflow.sub_mask \
+            Superoptimize.Overflow.sub_minimal > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Subtract -- \
+            Superoptimize.Saturation.sub_flag Superoptimize.Saturation.sub_overflow \
+            Superoptimize.Saturation.sub_xor Superoptimize.Saturation.sub_blend \
+            Superoptimize.Saturation.wide_sub > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
             Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
@@ -194,6 +202,12 @@ jobs:
             Superoptimize.RiscV.rv32i_correct Superoptimize.RiscV.rv32i_add_correct Superoptimize.RiscV.rv32i_scale_correct \
             Superoptimize.RiscV.rv32imac_correct Superoptimize.RiscV.rv32imac_add_correct Superoptimize.RiscV.rv32imac_scale_correct \
             Superoptimize.RiscV.rv64gc_correct Superoptimize.RiscV.rv64gc_add_correct Superoptimize.RiscV.rv64gc_scale_correct \
+            Superoptimize.Arm.subtract_correct Superoptimize.AArch64.subtract_correct \
+            Superoptimize.Thumbv6m.subtract_correct Superoptimize.Thumbv7m.subtract_correct \
+            Superoptimize.Thumbv7em.subtract_correct Superoptimize.X86.subtract_correct \
+            Superoptimize.X86_64.subtract_correct Superoptimize.Schedule.subtract_correct \
+            Superoptimize.RiscV.rv32i_subtract_correct Superoptimize.RiscV.rv32imac_subtract_correct \
+            Superoptimize.RiscV.rv64gc_subtract_correct \
             Superoptimize.Schedule.negate_image Superoptimize.Schedule.add_image Superoptimize.Schedule.scale_image \
             > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
@@ -239,6 +253,7 @@ jobs:
             # LLVM may alias identical functions. Retain just the requested
             # entry point, even when its section bears another symbol's name.
             entries=(negate_ct negate_public negate_size add_ct add_mixed add_left_public
+                     subtract_ct subtract_mixed subtract_left_public subtract_public subtract_size
                      scale_ct scale_x_public scale_factor_public scale_public)
             for entry in "${entries[@]}"; do
               symbol=$(nm -jg --defined-only "$object" | grep "[0-9]$entry")
@@ -249,6 +264,9 @@ jobs:
             cmp .lake/negate_ct.bin .lake/negate_size.bin
             cmp .lake/add_ct.bin .lake/add_mixed.bin
             cmp .lake/add_ct.bin .lake/add_left_public.bin
+            cmp .lake/subtract_ct.bin .lake/subtract_mixed.bin
+            cmp .lake/subtract_ct.bin .lake/subtract_left_public.bin
+            cmp .lake/subtract_public.bin .lake/subtract_size.bin
             cmp .lake/scale_ct.bin .lake/scale_x_public.bin
             cmp .lake/scale_ct.bin .lake/scale_factor_public.bin
             cmp .lake/scale_ct.bin .lake/scale_public.bin

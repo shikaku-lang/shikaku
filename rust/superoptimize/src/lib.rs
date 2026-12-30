@@ -10,8 +10,8 @@ pub use superoptimize_core::*;
 
 #[cfg(feature = "derive")]
 /// Search a finite family of equivalent integer expressions. Accept
-/// saturating magnitude, negation, addition, two signed shifts, and
-/// the fixed-point scaling expression in the crate documentation.
+/// saturating magnitude, negation, addition, subtraction, two signed
+/// shifts, and the fixed-point scaling expression in the crate documentation.
 /// Minimize modeled bytes with `size` or static instructions with
 /// `speed`. Use `none` as a control.
 ///
@@ -63,8 +63,14 @@ pub use superoptimize_core::*;
 /// fn offset(x: i32) -> i32 { (x + 1).saturating_neg() }
 /// ```
 ///
-/// A repeated operand, a different shift, or a narrower output range
-/// changes the computation.
+/// A repeated operand, reversed subtraction, a different shift, or a
+/// narrower output range changes the computation.
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn reversed(x: i32, y: i32) -> i32 { y.saturating_sub(x) }
+/// ```
 ///
 /// ```compile_fail
 /// use superoptimize::superoptimize;

@@ -1,0 +1,61 @@
+// How does the Armv7-M probe recover the borrow from the low word?
+// Arm DDI 0403 lists Thumb-2 halfwords in fetch order, each little-endian.
+struct Probe {
+    code: [u8; 30],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and MOV r7, sp.
+        128: u8, 181: u8, 111: u8, 70: u8,
+
+        // ASRS r2, r0, #31 saves the sign before SUBS r0, r0, r1.
+        // SBC.W r1, r2, r1, ASR #31 subtracts the other sign
+        // and one extra unit if SUBS cleared C.
+        3: uint<2>, x: uint<3>, sign_x: uint<3>, 23: u8,
+        1: uint<2>, left: uint<3>, low: uint<3>, 26: u8,
+        12: uint<5>, saved: uint<3>, 235: u8,
+        28: uint<5>, y: uint<3>, 14: uint<5>, high: uint<3>,
+
+        // First compare the low word with its own sign. Then
+        // compare its sign with the high word for overflow.
+        16: uint<5>, value: uint<3>, 234: u8,
+        28: uint<5>, sign_low: uint<3>, 14: uint<5>, delta: uint<3>,
+        16: uint<5>, upper: uint<3>, 234: u8,
+        28: uint<5>, expected: uint<3>, 14: uint<5>, mask: uint<3>,
+
+        // Flip bit 31 to complete the correction. AND applies the
+        // overflow mask and EOR repairs the wrapped result.
+        16: uint<5>, diff: uint<3>, 240: u8,
+        0: u8, 8: uint<5>, adjust: uint<3>,
+        0: uint<2>, bits_to_flip: uint<3>, masked: uint<3>, 64: u8,
+        1: uint<2>, correction: uint<3>, result: uint<3>, 64: u8,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require y == 1;
+    require sign_x == 2;
+    require left == x;
+    require low == x;
+    require saved == sign_x;
+    require high == y;
+
+    require value == low;
+    require sign_low == low;
+    require delta == sign_x;
+    require upper == high;
+    require expected == low;
+    require mask == high;
+
+    require diff == delta;
+    require adjust == delta;
+    require bits_to_flip == adjust;
+    require masked == mask;
+    require correction == masked;
+    require result == low;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

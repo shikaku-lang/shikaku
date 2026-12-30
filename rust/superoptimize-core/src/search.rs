@@ -41,6 +41,7 @@ struct Profile {
     magnitude: Saturation,
     negation: Saturation,
     sum: &'static [(Recipe, Cost)],
+    difference: &'static [(Recipe, Cost)],
     scale: &'static [(Recipe, Cost)],
     shift: Cost,
 }
@@ -64,6 +65,11 @@ struct Saturation {
 const PROFILES: &[Profile] = &[
     Profile {
         arch: Target::X86,
+        difference: &[
+            (Recipe::Original, cost(27, 9, Fixed)),
+            (Recipe::Xor, cost(43, 18, Fixed)),
+            (Recipe::Blend, cost(36, 15, Fixed)),
+        ],
         magnitude: Saturation {
             original: cost(30, 12, Input),
             xor: cost(19, 8, Fixed),
@@ -87,6 +93,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::X86_64,
+        difference: &[
+            (Recipe::Original, cost(18, 7, Fixed)),
+            (Recipe::Xor, cost(33, 14, Fixed)),
+            (Recipe::Blend, cost(26, 11, Fixed)),
+        ],
         magnitude: Saturation {
             original: cost(28, 12, Input),
             xor: cost(15, 7, Fixed),
@@ -110,6 +121,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Arm,
+        difference: &[
+            (Recipe::Original, cost(16, 4, Fixed)),
+            (Recipe::Xor, cost(40, 10, Input)),
+            (Recipe::Blend, cost(40, 10, Input)),
+        ],
         magnitude: Saturation {
             original: cost(28, 7, Input),
             xor: cost(24, 6, Input),
@@ -133,6 +149,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Aarch64,
+        difference: &[
+            (Recipe::Original, cost(20, 5, Fixed)),
+            (Recipe::Xor, cost(36, 9, Fixed)),
+            (Recipe::Blend, cost(32, 8, Fixed)),
+        ],
         magnitude: Saturation {
             original: cost(24, 6, Fixed),
             xor: cost(16, 4, Fixed),
@@ -156,6 +177,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv6m,
+        difference: &[
+            (Recipe::Original, cost(18, 9, Input)),
+            (Recipe::Xor, cost(30, 15, Fixed)),
+            (Recipe::Blend, cost(44, 20, Input)),
+        ],
         magnitude: Saturation {
             original: cost(36, 15, Input),
             xor: cost(16, 8, Fixed),
@@ -180,6 +206,12 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv7m,
+        difference: &[
+            (Recipe::Original, cost(18, 7, Input)),
+            (Recipe::Xor, cost(28, 11, Input)),
+            (Recipe::Blend, cost(28, 11, Input)),
+            (Recipe::Wide, cost(30, 11, Fixed)),
+        ],
         magnitude: Saturation {
             original: cost(24, 11, Input),
             xor: cost(16, 7, Input),
@@ -204,6 +236,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Thumbv7em,
+        difference: &[
+            (Recipe::Original, cost(10, 4, Fixed)),
+            (Recipe::Xor, cost(28, 11, Input)),
+            (Recipe::Blend, cost(28, 11, Input)),
+        ],
         magnitude: Saturation {
             original: cost(16, 7, Input),
             xor: cost(16, 7, Input),
@@ -227,6 +264,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv32i,
+        difference: &[
+            (Recipe::Original, cost(36, 9, Input)),
+            (Recipe::Xor, cost(48, 12, Fixed)),
+            (Recipe::Blend, cost(40, 10, Input)),
+        ],
         magnitude: Saturation {
             original: cost(44, 11, Input),
             xor: cost(24, 6, Fixed),
@@ -251,6 +293,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv32imac,
+        difference: &[
+            (Recipe::Original, cost(26, 9, Input)),
+            (Recipe::Xor, cost(30, 12, Fixed)),
+            (Recipe::Blend, cost(26, 10, Input)),
+        ],
         magnitude: Saturation {
             original: cost(36, 11, Input),
             xor: cost(16, 6, Fixed),
@@ -274,6 +321,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Rv64gc,
+        difference: &[
+            (Recipe::Original, cost(22, 8, Input)),
+            (Recipe::Xor, cost(32, 12, Fixed)),
+            (Recipe::Blend, cost(28, 10, Input)),
+        ],
         magnitude: Saturation {
             original: cost(32, 10, Input),
             xor: cost(16, 6, Fixed),
@@ -297,6 +349,11 @@ const PROFILES: &[Profile] = &[
     },
     Profile {
         arch: Target::Pi32v2,
+        difference: &[
+            (Recipe::Original, cost(28, 12, Input)),
+            (Recipe::Xor, cost(24, 11, Fixed)),
+            (Recipe::Blend, cost(22, 9, Input)),
+        ],
         magnitude: Saturation {
             original: cost(40, 14, Unknown),
             xor: cost(14, 5, Unknown),
@@ -376,6 +433,7 @@ impl Optimizer {
             Operation::Magnitude => &profile.magnitude.recipes()[..],
             Operation::Negation => &profile.negation.recipes()[..],
             Operation::Sum => profile.sum,
+            Operation::Difference => profile.difference,
             Operation::Scale => profile.scale,
             Operation::Shift { first, second } => {
                 if !valid_shifts(first, second) {
@@ -476,6 +534,7 @@ impl Request {
             Operation::Magnitude => self.minimum(recipe, &profile.magnitude.recipes()),
             Operation::Negation => self.minimum(recipe, &profile.negation.recipes()),
             Operation::Sum => self.minimum(recipe, profile.sum),
+            Operation::Difference => self.minimum(recipe, profile.difference),
             Operation::Scale => self.minimum(recipe, profile.scale),
             Operation::Shift { .. } => {
                 // Every immediate has the same modeled cost. Only the
@@ -652,6 +711,9 @@ mod tests {
                         _ => Recipe::Xor,
                     };
                     compare(Operation::Sum, Some(sum));
+                    // These two independent measurements currently agree
+                    // on the winner, including the Armv7-M wide correction.
+                    compare(Operation::Difference, Some(sum));
                     compare(Operation::Scale, Some(scale));
 
                     // Armv7-A and Armv7E-M have a shorter saturating subtraction.

@@ -59,6 +59,8 @@ pub enum Operation {
     Negation,
     /// Saturating addition.
     Sum,
+    /// Saturating subtraction of the second operand from the first.
+    Difference,
     /// Multiply by a byte, divide by 128 rounding down, and saturate.
     Scale,
     /// Two consecutive arithmetic right shifts on the same word.
@@ -84,7 +86,7 @@ pub enum Recipe {
     Blend,
     /// Compute a scaled product using two narrower products.
     Split,
-    /// Widen before adding and compare the high word with the sign mask.
+    /// Widen before adding or subtracting and compare the high word with the sign mask.
     Wide,
     /// Scale using seven signed averages and a saturating addition.
     Halve,

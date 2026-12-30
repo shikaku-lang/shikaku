@@ -45,6 +45,22 @@ bit 32 tells us which limit to return. In the first example it's
 zero, so the positive sum saturates at `i32::MAX`. In the second
 it's one, so the low word already represents the exact sum.
 
+Subtraction also needs 33 bits. Negating the second input and adding
+can lose the extra bit too early. For example, subtracting MIN from
+itself gives zero. Adding its saturating negation gives -1.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(speed, constant_time)]
+const fn difference(x: i32, y: i32) -> i32 {
+    x.saturating_sub(y)
+}
+
+assert_eq!(difference(i32::MIN, i32::MIN), 0);
+assert_eq!(difference(0, i32::MIN), i32::MAX);
+```
+
 The same test works for signed fixed-point scaling. The byte
 `factor` represents the multiplier `factor / 128`. A value of 64
 halves `x`, 128 preserves it, and 255 nearly doubles it. Even when
@@ -125,12 +141,12 @@ to answer three separate questions.
 - **What did the compiler emit?** We use Shikaku
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
   to check isolated functions for saturating negation, saturating
-  addition, and fixed-point scaling on all eleven profiles. Lean
+  addition, subtraction, and fixed-point scaling on all eleven profiles. Lean
   proves that each compiled pattern agrees with its checked source
   on every input byte string.
   The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
   also requires an exact match with the bytes in the return-value
-  proof. Each of the 33 proofs covers every valid input under a small
+  proof. Each of the 44 proofs covers every valid input under a small
   model of the instructions and argument locations.
 
 There is also a [minimum over a whole family of circuits](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Overflow.lean).
@@ -140,7 +156,10 @@ The expression `(sz ^ sx) & (sz ^ sy)` uses three gates. Lean checks a
 refutation from `shikaku-sat` and proves that even if each gate can
 compute **any** Boolean function of two inputs, two gates cannot do it.
 The sign bits are available for free in this model. A processor may
-already report overflow in a flag.
+already report overflow in a flag. The same lower bound holds for
+subtraction. If `x + y` wraps to `z`, then `z - y` wraps back to `x`
+with the same overflow bit. Swapping those two input wires costs
+no gates.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Shikaku frontend,
@@ -254,7 +273,8 @@ error with `size` or `speed`.
 
 - For one `i32`, use `x.saturating_abs()`, `x.saturating_neg()`, or two
   arithmetic right shifts by unsuffixed integer literals in 1 through 31.
-- For two `i32` inputs, use `x.saturating_add(y)` in parameter order.
+- For two `i32` inputs, use `x.saturating_add(y)` or `x.saturating_sub(y)`
+  in parameter order.
 - For `i32` and `u8`, use the two statements in `scale` above. You can
   rename the parameters and local variable and change the string literal.
   The shift, bounds, conversions, and order of operations are significant.
@@ -325,12 +345,13 @@ less. On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
 uses conditional execution. The model treats predication as observable,
 so only a public magnitude qualifies on these profiles.
 
-Negation, addition, and scaling admit secret inputs on all eleven profiles.
+Negation, addition, subtraction, and scaling admit secret inputs on
+all eleven profiles.
 On Thumbv7-M, LLVM predicates the ordinary sum and both corrections
 based on a wrapping sum. Widening before adding retains the overflow
 bit and lets us reuse the overflow mask from `scale`. That costs
 30 bytes for secret inputs. Two public operands let us keep the
-18-byte original.
+18-byte original. Subtraction has the same tradeoff on this target.
 
 RV32I lacks a multiply instruction. The 88-byte version of `scale`
 calls a helper whose trace is unknown. Even two public inputs cannot

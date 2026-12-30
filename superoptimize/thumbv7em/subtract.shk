@@ -1,0 +1,27 @@
+// Does the Armv7E-M T32 QSUB compute r0 - r1?
+struct Probe {
+    code: [u8; 10],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // PUSH {r7, lr} and MOV r7, sp.
+        128: u8, 181: u8, 111: u8, 70: u8,
+
+        // Arm DDI 0403, QSUB T1. The subtrahend appears first
+        // in memory. The nibble 10 selects subtraction.
+        8: uint<4>, right: uint<4>, 250: u8,
+        10: uint<4>, left: uint<4>, 15: uint<4>, result: uint<4>,
+
+        // POP {r7, pc}.
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require left == 0;
+    require right == 1;
+    require result == left;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}

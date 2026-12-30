@@ -41,7 +41,7 @@ def blend (z m : Word) : Word :=
 
 /-- Arithmetic right shift divides by 2^31 and rounds down. The signed
 range leaves only two quotients, -1 for negative words and 0 otherwise. -/
-private theorem sign (x : Word) :
+theorem sign (x : Word) :
     x.sshiftRight 31 = if x.toInt < 0 then BitVec.allOnes 32 else 0#32 := by
   apply BitVec.eq_of_toInt_eq
   have low := BitVec.le_toInt x
@@ -54,7 +54,7 @@ private theorem sign (x : Word) :
     omega
 
 /-- Once the sign is known, each endpoint is a constant word. -/
-private theorem correction (z : Word) :
+theorem correction (z : Word) :
     (endpoint z).toInt = if z.toInt < 0 then 2^31 - 1 else -(2^31) := by
   rw [endpoint, sign]
   split <;> decide
@@ -62,7 +62,7 @@ private theorem correction (z : Word) :
 /-- Let q be the exact signed 33-bit result and z its low 32 bits.
 Signed reduction (bmod) can move q by at most one multiple of 2^32.
 Below MIN the wrapped word is nonnegative. Above MAX it is negative. -/
-private theorem wrap (z : Word) (q : Int) (lo : -(2^32) ≤ q) (hi : q < 2^32)
+theorem wrap (z : Word) (q : Int) (lo : -(2^32) ≤ q) (hi : q < 2^32)
     (hz : z.toInt = q.bmod (2^32)) :
     z.toInt = q ∨ (q < -(2^31) ∧ z.toInt = q + 2^32) ∨
       (2^31 ≤ q ∧ z.toInt = q - 2^32) := by
@@ -170,12 +170,15 @@ def narrowMask {n : Nat} (q : BitVec n) : Word :=
   (q.sshiftRight 32).setWidth 32 ^^^ (q.setWidth 32).sshiftRight 31
 
 /-- Narrowing a word retains its signed value modulo 2^32. -/
-private theorem lowWord {n : Nat} (h : 32 ≤ n) (q : BitVec n) :
+theorem lowWord {n : Nat} (h : 32 ≤ n) (q : BitVec n) :
     (q.setWidth 32).toInt = q.toInt.bmod (2^32) := by
   rw [← BitVec.signExtend_eq_setWidth_of_le q h, BitVec.toInt_signExtend,
     Nat.min_eq_left h]
 
-private theorem narrow {n : Nat} (h : 32 ≤ n) (q : BitVec n)
+/-- The register can be wider than 33 bits, provided the signed
+value fits in 33. In that range the mismatch mask selects the exact
+clipped result for both correction expressions. -/
+theorem narrow {n : Nat} (h : 32 ≤ n) (q : BitVec n)
     (lo : -(2^32) ≤ q.toInt) (hi : q.toInt < 2^32) :
     (xor (q.setWidth 32) (narrowMask q)).toInt = clamp q.toInt ∧
     (blend (q.setWidth 32) (narrowMask q)).toInt = clamp q.toInt := by

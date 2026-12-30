@@ -18,9 +18,13 @@ pub(super) fn recognize(x: &Ident, y: &Ident, ty: &Type, body: &Block) -> syn::R
         if *body == sum {
             return Ok(Operation::Sum);
         }
+        let difference: Block = parse_quote!({ #x.saturating_sub(#y) });
+        if *body == difference {
+            return Ok(Operation::Difference);
+        }
         return Err(Error::new_spanned(
             body,
-            "expected saturating_add of the two parameters",
+            "expected saturating_add or saturating_sub of the two parameters",
         ));
     }
 
@@ -62,7 +66,7 @@ pub(super) fn recognize(x: &Ident, y: &Ident, ty: &Type, body: &Block) -> syn::R
 /// could otherwise silently invalidate the 33-bit bound.
 pub(super) fn guards(op: Operation, y: &Ident, body: &Block) -> impl ToTokens {
     match op {
-        Operation::Sum => quote! { let [#y, _] = [#y, 0_i32]; },
+        Operation::Sum | Operation::Difference => quote! { let [#y, _] = [#y, 0_i32]; },
         Operation::Scale => quote! {
             let [#y, _] = [#y, 0_u8];
             let _: i64 = 0_i64;
@@ -127,21 +131,36 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
                 let #x = #x.0;
             }
         }
-        Operation::Sum | Operation::Scale => {
+        Operation::Difference if recipe != Recipe::Wide => {
+            // Subtraction can overflow only for unlike signs. In that
+            // case the wrapped difference changes the minuend's sign.
+            // Negating the second operand first would fail at MIN.
+            quote! {
+                let #x = (#x.wrapping_sub(#y), #x);
+                let #y = ((#x.1 ^ #x.0) & (#x.1 ^ #y)) >> 31;
+                let #x = #x.0;
+            }
+        }
+        Operation::Sum | Operation::Difference | Operation::Scale => {
             // Two i32 values sum to a signed 33-bit result. The product
             // has magnitude at most 2^31 * 255 < 2^39 before the shift,
             // so its quotient fits too. In either case the high word
             // repeats bit 32. Overflow means bit 31 differs from it.
             let wide = if recipe == Recipe::Wide {
-                // On Cortex-M3 LLVM predicates the wrapped-sum correction.
-                // Widen first to get the exact sum, then use the same
+                // On Cortex-M3 LLVM predicates both wrapping corrections.
+                // Widen first to get the exact result, then use the same
                 // 33-bit clipping rule as scaling. Both casts widen and are
                 // available in const functions, unlike i64::from.
                 // Bind core locally so a caller cannot redirect either cast.
+                let operator = match op {
+                    Operation::Sum => quote!(+),
+                    Operation::Difference => quote!(-),
+                    _ => unreachable!("only sums and differences have a wide recipe"),
+                };
                 quote! {{
                     extern crate core as __superoptimize_core;
                     (#x as __superoptimize_core::primitive::i64)
-                        + (#y as __superoptimize_core::primitive::i64)
+                        #operator (#y as __superoptimize_core::primitive::i64)
                 }}
             } else if recipe == Recipe::Split {
                 // Avoid a wide multiply on Thumbv6-M. Write x = 256a + b

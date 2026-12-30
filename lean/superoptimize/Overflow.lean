@@ -1,7 +1,7 @@
 import Lean.Elab.Deriving.ToExpr
 import Lean.Elab.Term
 import Std.Tactic.BVDecide
-import Saturation
+import Subtract
 
 /-!
 # How many binary gates does signed overflow need?
@@ -17,6 +17,10 @@ The mask in `Saturation.addMask` uses two XORs and an AND. To rule out
 every circuit with at most two gates, we reduce the possible values of
 its intermediate wire to three SAT variables. Lean checks the solver's
 LRAT refutation of the resulting six clauses.
+
+The same lower bound applies to subtraction. Relabel the signs of
+the operands and result using the identity (x + y) - y = x, which
+also holds for wrapping arithmetic.
 -/
 
 set_option autoImplicit false
@@ -271,10 +275,94 @@ theorem minimal :
           | some i, none => exact cascade a b i f (fun p q => g q p) ok
           | none, none => exact cascade a b a f (fun p _ => g p p) ok
 
+/-! ## Does subtraction need the same number of gates?
+
+Write z for the wrapping sum x + y. The wrapping difference z - y
+then gives x, even when the addition overflowed. So the input and
+result signs simply exchange places. Relabeling the wires costs no
+gates and lets both directions share the same checked refutation.
+-/
+
+/-- Rename only the input wires. At each gate, preserve the new
+wire named by `none` and carry the renaming through `some`. -/
+private def Circuit.relabel {ι κ : Type} {n : Nat} (c : Circuit ι n) (f : ι → κ) : Circuit κ n :=
+  match c with
+  | .read i => .read (f i)
+  | .gate g a b next => .gate g (f a) (f b) (next.relabel (Option.map f))
+
+/-- Reading renamed wires is equivalent to supplying renamed inputs.
+The first gate sees the same bits, so the induction hypothesis applies
+to the remaining gates with the same new intermediate bit. -/
+private theorem Circuit.eval_relabel {ι κ : Type} {n : Nat} (c : Circuit ι n)
+    (f : ι → κ) (s : κ → Bool) : (c.relabel f).eval s = c.eval (s ∘ f) := by
+  induction c generalizing κ with
+  | read => rfl
+  | gate g a b next ih =>
+    simp only [relabel, eval]
+    rw [ih]
+    congr 1
+    funext i
+    cases i <;> rfl
+
+private def swapXZ : Input → Input
+  | .x => .z
+  | .y => .y
+  | .z => .x
+
+def subSigns (x y : Word) : Bits
+  | .x => x.msb
+  | .y => y.msb
+  | .z => (x - y).msb
+
+/-- The two XORs now compare the minuend with the difference and
+the subtrahend. The AND requires both comparisons to find a mismatch. -/
+def subProgram : Circuit Input 3 := program.relabel swapXZ
+
+/-- Enumerating the sign triples equates this circuit with signed
+subtraction overflow, including the cases where the result is zero. -/
+theorem sub_correct (x y : Word) : subProgram.eval (subSigns x y) = x.ssubOverflow y := by
+  change ((x.msb ^^ (x - y).msb) && (x.msb ^^ y.msb)) = _
+  rw [BitVec.ssubOverflow_eq]
+  cases x.msb <;> cases y.msb <;> cases (x - y).msb <;> decide
+
+/-- Broadcasting this bit gives the mask used in the Rust subtraction. -/
+theorem sub_mask (x y : Word) : subMask x y (x - y) =
+    if subProgram.eval (subSigns x y) then BitVec.allOnes 32 else 0#32 := by
+  rw [sub_correct, sub_flag]
+
+/-- Any cheaper detector for signed subtraction would give one for
+signed addition with exactly the same gates and shared intermediates. -/
+theorem sub_minimal :
+    (∀ x y, subProgram.eval (subSigns x y) = x.ssubOverflow y) ∧
+    ∀ {n} (c : Circuit Input n), (∀ x y, c.eval (subSigns x y) = x.ssubOverflow y) → 3 ≤ n := by
+  refine ⟨sub_correct, ?_⟩
+  intro n c ok
+  apply minimal.2 (c.relabel swapXZ)
+  intro x y
+
+  -- All three signs in the renamed inputs come from the real
+  -- subtraction (x + y) - y, with both operations modulo 2^32.
+  have same : signs x y ∘ swapXZ = subSigns (x + y) y := by
+    funext i
+    cases i with
+    | x | y => rfl
+    | z =>
+      change x.msb = (x + y - y).msb
+      rw [BitVec.add_sub_cancel]
+
+  -- Use the proposed detector on these operands. Unwinding the
+  -- three-gate program swaps the signs back to their original order.
+  rw [Circuit.eval_relabel, same, ok, ← sub_correct, ← same]
+  exact correct x y
+
 -- Keep certificate replay inside the kernel, even after refactoring.
 /-- info: 'Superoptimize.Overflow.minimal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms minimal
+
+/-- info: 'Superoptimize.Overflow.sub_minimal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms sub_minimal
 
 end Superoptimize.Overflow
 

@@ -4,7 +4,7 @@ Both saturating absolute value and saturating negation need a correction
 at `i32::MIN`. A compiler could return the [proved value](../../../lean/superoptimize/Abs.lean)
 for every input and still branch on that one case. Use BINSEC's
 `checkct` plugin to check the control flow and data addresses of the
-[compiled functions](../probes/magnitude.rs). Saturating addition and
+[compiled functions](../probes/magnitude.rs). Saturating addition, subtraction, and
 fixed-point scaling also depend on a second input. Can either argument
 change the trace?
 
@@ -50,7 +50,7 @@ Both use `black_box` to encourage LLVM to keep the branch. Check for
 both leaks because a compiler change could remove either one.
 
 ```sh
-for entry in magnitude_ct negate_ct add_ct scale_ct branch factor_branch; do
+for entry in magnitude_ct negate_ct add_ct scale_ct subtract_ct branch factor_branch; do
   case "$entry" in
     branch|factor_branch) object="$work/control.o" ;;
     *) object="$work/probes.o" ;;
@@ -65,6 +65,9 @@ for entry in magnitude_ct negate_ct add_ct scale_ct branch factor_branch; do
   grep -F '[checkct:result]' "$work/$entry.log"
 done
 ```
+
+CI also requires a single secure path for `subtract_ct` on both targets.
+The negative controls must still reveal each argument independently.
 
 ## Results
 

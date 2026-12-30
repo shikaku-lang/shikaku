@@ -1,9 +1,9 @@
 import Arm
 
 /-!
-# Which Thumb-1 operations implement addition and scaling?
+# Which Thumb-1 operations implement saturation?
 
-The two Armv6-M probes save r4, r6, r7, and lr, then set r7 to sp + 8.
+These Armv6-M probes save r4, r6, r7, and lr, then set r7 to sp + 8.
 The arithmetic can use r4 as a temporary. Restrict the decoder to r0
 through r4, so the frame and return cannot influence the result. Assume
 a valid stack and return address. The only flag read is the carry
@@ -44,6 +44,12 @@ private def step (w : Nat) (r : Regs) (flag : Option Word) :
     let n := w / 64 % 8
     guard (n ≤ 4)
     return (write r d (r m + r n), some (carry (r m) (r n)))
+  if w / 512 = 0x1a00 / 512 then
+    -- SUBS T1 takes the minuend from bits 5..3 and subtrahend
+    -- from bits 8..6. No following instruction needs its flags.
+    let n := w / 64 % 8
+    guard (n ≤ 4)
+    return (write r d (r m - r n), none)
 
   -- Immediate shifts put the count in bits 10..6. An encoded
   -- zero means 32 only for right shifts. The MOV form below

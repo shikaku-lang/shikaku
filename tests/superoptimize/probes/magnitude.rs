@@ -9,6 +9,7 @@
 use optimizer::superoptimize;
 
 pub mod binary;
+pub mod subtract;
 
 /// The ordinary Rust implementation defines the required result at MIN.
 #[superoptimize(none)]
@@ -98,6 +99,26 @@ pub fn scale_size(x: i32, factor: u8) -> i32 {
 ))]
 pub mod traces {
     use super::*;
+
+    #[superoptimize(speed, constant_time)]
+    pub fn subtract_ct(x: i32, y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn subtract_mixed(x: i32, #[public] y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
+
+    #[superoptimize(size, constant_time)]
+    pub fn subtract_left_public(#[public] x: i32, y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
+
+    #[superoptimize(speed, constant_time)]
+    pub fn subtract_public(#[public] x: i32, #[public] y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
 
     /// Each of these probes has two independent secret inputs.
     #[superoptimize(speed, constant_time)]
@@ -195,6 +216,11 @@ pub mod traces {
                 assert_eq!(add_mixed(x, y), sum);
                 assert_eq!(add_left_public(x, y), sum);
                 assert_eq!(add_public(x, y), sum);
+                let difference = x.saturating_sub(y);
+                assert_eq!(subtract_ct(x, y), difference);
+                assert_eq!(subtract_mixed(x, y), difference);
+                assert_eq!(subtract_left_public(x, y), difference);
+                assert_eq!(subtract_public(x, y), difference);
             }
             for factor in 0..=u8::MAX {
                 let scaled = scale_baseline(x, factor);

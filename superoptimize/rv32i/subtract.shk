@@ -1,0 +1,49 @@
+// Does RV32I subtract a1 from a0 before comparing both with a0?
+// The low nibble of rs2 occupies the high nibble of byte 2.
+struct Probe {
+    code: [u8; 48],
+}
+
+predicate subtract(p: Probe) {
+    let bits [
+        // SUB a2, a0, a1. Compare the inputs before replacing a0
+        // by the comparison between the difference and the minuend.
+        51: u8, 6: u8, y: uint<4>, 5: uint<4>, 64: u8,
+        179: u8, 197: u8, x: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 69: u8, minuend: uint<4>, 6: uint<4>, 0: u8,
+
+        // The high bit after AND is one exactly on signed overflow.
+        // LUI supplies MIN and SRAI broadcasts the sign of a2.
+        183: u8, 6: u8, 0: u8, 128: u8,
+        51: u8, 117: u8, other: uint<4>, 5: uint<4>, 0: u8,
+        147: u8, 85: u8, sign_shift: uint<4>, 6: uint<4>, 65: u8,
+
+        // XOR the difference, MIN, and the sign to find all bits
+        // that must change. Broadcast the overflow bit into a0.
+        179: u8, 70: u8, endpoint: uint<4>, 6: uint<4>, 0: u8,
+        179: u8, 197: u8, sign: uint<4>, 6: uint<4>, 0: u8,
+        19: u8, 85: u8, mask_shift: uint<4>, 5: uint<4>, 65: u8,
+
+        // Mask the correction, XOR with the difference, and return.
+        51: u8, 117: u8, delta: uint<4>, 5: uint<4>, 0: u8,
+        51: u8, 69: u8, difference: uint<4>, 5: uint<4>, 0: u8,
+        103: u8, 128: u8, 0: u8, 0: u8,
+    ] = p.code;
+
+    require x == 10;
+    require y == 11;
+    require minuend == x;
+    require other == y;
+    require endpoint == 13;
+    require sign == y;
+    require delta == sign;
+    require difference == 12;
+
+    // Bit 24 supplies 16 to both shift counts.
+    require sign_shift == 15;
+    require mask_shift == sign_shift;
+}
+
+entry subtract {
+    p.code = bytes:0;
+}
