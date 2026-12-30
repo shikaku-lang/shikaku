@@ -413,9 +413,10 @@ RUSTFLAGS="-Zmir-opt-level=3" cargo kani --tests --harness status_packing_preser
 
 The [harness](../rust/tests/status_bindings.rs) maps symbolic tables to
 named fields in the independent fixture order. It checks that packing
-returns the original tables and that `Inputs::allowed` agrees with the
-raw array function. This checks the generated status module against a
-specific field assignment. It cannot check how a host samples a clock.
+returns the original tables and that both the named `Inputs::status`
+and the adapter's `Inputs::allowed` agree with the raw array function.
+This checks a specific field assignment. It cannot check how a host
+samples a clock.
 
 For the separate comparison of the raw array function with the VM,
 run the following from `rust/` with Kani 0.68.0:
@@ -449,13 +450,20 @@ exclude a shared mistake, prove the printer for other programs, or
 verify the host's mapping of real requests to slots. Review that mapping
 against [the entry block](../examples/status.shk) and `Status.facts`.
 
-For the quota, [run the Aeneas proof](../tests/aeneas/README.md).
-Charon reads the same `quota.rs` that CI compares with the printer's
-output. Aeneas translates it to Lean. For every triple of words,
-[`QuotaProof.agrees`](../tests/aeneas/QuotaProof.lean) proves that
-the translation returns normally and agrees with `executeFinite` on
+For the quota, [run the Aeneas proofs](../tests/aeneas/README.md).
+Charon reads the same `quota.rs` and `quota_aot.rs` that CI compares
+with the printers' output. Aeneas translates them to Lean. For every
+triple of words, [`QuotaProof`](../tests/aeneas/QuotaProof.lean) proves
+that both translations return normally and agree with `executeFinite` on
 the twelve literal bytes at budget four. This check trusts the Rust
 translation and its library models. It does not cover the Rust VM.
+
+[OptimizerProof](../tests/aeneas/OptimizerProof.lean) applies the same
+check to the named Rust predicates for the [cost policy](../superoptimize/policy.shk)
+and [decoded shifts](../superoptimize/pi32v2/asr.shk). Here the Rust
+side uses records directly while the VM takes tables. The two
+independent input layouts make a wrong field access observable in
+the proof whenever it changes the answer.
 
 The [quota harness](../rust/tests/quota.rs) compares each Rust path
 with a separate `u128` sum. CI checks the file against the same 12

@@ -30,5 +30,5 @@ roots = [
     "x86.WordOps", "x86.Saturate", "x86.Negate", "x86.Add", "x86.Scale",
     "x86_64.Negate", "x86_64.Add", "x86_64.Scale",
     "riscv.Instructions", "riscv.Negate", "riscv.Add", "riscv.Scale", "riscv.Halving", "riscv.ScaleByte",
-    "pi32v2.Arithmetic", "pi32v2.Fold", "pi32v2.Shift",
+    "ShiftRule", "pi32v2.Arithmetic", "pi32v2.Fold", "pi32v2.Shift",
 ]

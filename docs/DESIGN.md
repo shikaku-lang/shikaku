@@ -318,8 +318,10 @@ at runtime.
 Lean proves the transformation to a typed expression. The Rust printer
 is outside that proof. [Check the actual Rust](AUDIT.md#check-the-generated-rust)
 against the interpreter for the fixed status program with Kani.
-For the quota, [Aeneas](../tests/aeneas/README.md) lets us compare the
-generated function with the Lean bytecode semantics for every input.
+For the quota, [Aeneas](../tests/aeneas/README.md) lets us compare both
+the packed function and the [named Rust method](../rust/tests/fixtures/quota_aot.rs)
+with the Lean bytecode semantics for every input. We also check the two
+named methods used by `superoptimize` this way.
 
 The [WebAssembly backend](WASM.md) uses the same typed expression.
 It already has the properties we need in an intermediate representation:

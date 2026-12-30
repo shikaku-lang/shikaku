@@ -1,4 +1,5 @@
 import Quota
+import QuotaAot
 import Shikaku.Quota
 
 /-!
@@ -8,8 +9,9 @@ With 90 bytes used, a 10-byte request fits a 100-byte limit exactly.
 With a full word already used, even one more byte exceeds any word-sized
 limit. Check both boundaries by proving agreement for every input.
 
-Aeneas generates `quota.allowed` from the Rust fixture. The other side
-executes the twelve bytes in `Shikaku.Quota.program` with a budget of four.
+Aeneas translates the table-based and named Rust fixtures independently.
+Both must agree with execution of the twelve bytes in
+`Shikaku.Quota.program` with a budget of four.
 -/
 
 set_option autoImplicit false
@@ -47,5 +49,22 @@ theorem agrees (used request limit : UInt64) :
 /-- info: 'QuotaProof.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms QuotaProof.agrees
+
+/-- The standalone method reads the named fields directly. Supply
+the same words to both sides without passing through a table adapter. -/
+theorem fits (used request limit : UInt64) :
+    quota_aot.Inputs.fits
+      { q := { used := word used, request := word request, limit := word limit } } ⦃ b =>
+      Shikaku.executeFinite { words := [used, request, limit] }
+        Shikaku.Quota.program 4 = some b ⦄ := by
+  -- Only the widened addition can fail. As in the packed version,
+  -- its exact result fits in 65 bits, with 63 more bits to spare.
+  simp [Shikaku.Quota.finite_decision, quota_aot.Inputs.fits, lift]
+  step
+  simp_all
+
+/-- info: 'QuotaProof.fits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms QuotaProof.fits
 
 end QuotaProof

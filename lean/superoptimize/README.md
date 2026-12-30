@@ -1,5 +1,15 @@
 # Check a proposed optimization
 
+## Does the host evaluate the proved rules?
+
+[The Aeneas proofs](../../tests/aeneas/README.md) check the actual Rust
+methods compiled into the optimizer. The [cost rule](Policy.lean)
+takes five flags and three words. The [shift rule](ShiftRule.lean)
+takes nine words. In each case Lean proves that the translated
+method returns normally and agrees with the finite VM for every
+assignment to those fields. The separate [ISA proof](pi32v2/Shift.lean)
+adds the bounds guaranteed by the decoder.
+
 ## Can we compute a saturated result more cheaply?
 
 The [Rust caller](../../tests/superoptimize/probes/magnitude.rs) asks for the same result on

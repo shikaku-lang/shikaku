@@ -1,5 +1,5 @@
-name = "quota"
-defaultTargets = ["QuotaProof"]
+name = "rust_proofs"
+defaultTargets = ["QuotaProof", "OptimizerProof"]
 leanOptions = { warningAsError = true }
 
 [[require]]
@@ -11,8 +11,17 @@ name = "Shikaku"
 srcDir = "../../lean"
 
 [[lean_lib]]
-name = "Quota"
+name = "Generated"
 srcDir = ".lake/generated"
+roots = ["Quota", "QuotaAot", "CostPolicy", "ShiftCheck"]
+
+[[lean_lib]]
+name = "Rules"
+srcDir = "../../lean/superoptimize"
+roots = ["Policy", "ShiftRule"]
 
 [[lean_lib]]
 name = "QuotaProof"
+
+[[lean_lib]]
+name = "OptimizerProof"

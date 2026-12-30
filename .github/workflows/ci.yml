@@ -185,7 +185,7 @@ jobs:
             x86.WordOps x86.Saturate x86.Negate x86.Add x86.Scale \
             x86_64.Negate x86_64.Add x86_64.Scale \
             riscv.Instructions riscv.Negate riscv.Add riscv.Scale riscv.Halving riscv.ScaleByte \
-            pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
+            ShiftRule pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Overflow -- \
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
             Superoptimize.Overflow.minimal Superoptimize.Overflow.sub_mask \
@@ -249,6 +249,7 @@ jobs:
             > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Shift -- \
+            Superoptimize.ShiftRule.decision \
             Superoptimize.vm Superoptimize.complete Superoptimize.feasible \
             Superoptimize.optimal Superoptimize.fetched Superoptimize.result \
             Superoptimize.carry_matters Superoptimize.Raw.accepts_iff \
@@ -448,19 +449,31 @@ jobs:
           toolchain=$(.lake/aeneas/charon toolchain-version)
           rustup toolchain install "$toolchain" --profile minimal --no-self-update
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-      - name: Translate the same Rust fixture checked by the Lean job
+      - name: Translate the exact Rust modules checked by the Lean job
         run: |
           mkdir -p .lake/generated
           charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/quota.llbc -- \
             --crate-name quota --edition=2024 --crate-type=lib ../../rust/tests/fixtures/quota.rs
-          aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated .lake/quota.llbc
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/quota_aot.llbc -- \
+            --crate-name quota_aot --edition=2024 --crate-type=lib ../../rust/tests/fixtures/quota_aot.rs
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/cost_policy.llbc -- \
+            --crate-name cost_policy --edition=2024 --crate-type=lib ../../rust/superoptimize-core/src/policy.rs
+          charon rustc --preset=aeneas --sysroot=default --error-on-warnings --dest-file=.lake/shift_check.llbc -- \
+            --crate-name shift_check --edition=2024 --crate-type=lib ../../rust/superoptimize-core/src/checker.rs
+          for crate in quota quota_aot cost_policy shift_check; do
+            aeneas -backend lean -warnings-as-errors -checks -dest .lake/generated ".lake/$crate.llbc"
+          done
       - name: Prove agreement with the finite VM
         run: |
           MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
           lake exe cache get Aeneas
-          lake build Shikaku.Quota
-          lake env lean -DwarningAsError=true -R .lake/generated -o .lake/build/lib/lean/Quota.olean .lake/generated/Quota.lean
+          lake build Shikaku.Quota Rules
+          for module in Quota QuotaAot CostPolicy ShiftCheck; do
+            lake env lean -DwarningAsError=true -R .lake/generated \
+              -o ".lake/build/lib/lean/$module.olean" ".lake/generated/$module.lean"
+          done
           lake env lean -DwarningAsError=true QuotaProof.lean
+          lake env lean -DwarningAsError=true OptimizerProof.lean
 
   rust:
     runs-on: ubuntu-24.04
