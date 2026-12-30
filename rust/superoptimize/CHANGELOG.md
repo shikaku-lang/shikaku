@@ -4,6 +4,9 @@
 
 ### Added
 
+- Optimize clamped products of an `i32` and a signed Q15 or Q31
+  coefficient. Check the emitted functions on all eleven profiles,
+  including the fixed-count loops on Thumb-1 and RV32I.
 - Optimize `i32::saturating_sub` on all eleven profiles. Check secret
   operands against the trace policy and prove that the three-gate
   overflow minimum also applies to subtraction.

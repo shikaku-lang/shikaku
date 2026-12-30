@@ -1,0 +1,54 @@
+// How does Armv7-M align the high 15 bits of a shifted long product?
+// Arm DDI 0403. Read each Thumb-2 halfword low byte first.
+struct Probe {
+    code: [u8; 28],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        // PUSH, MOV, SXTH r1, r1, and SMULL r0, r1, r1, r0.
+        128: u8, 181: u8, 111: u8, 70: u8,
+        0: uint<2>, y: uint<3>, factor: uint<3>, 178: u8,
+        16: uint<5>, factor_in: uint<3>, 251: u8, 0: uint<5>, x: uint<3>,
+        0: uint<1>, low: uint<3>, 0: uint<1>, high: uint<3>,
+
+        // LSRS #15 leaves 17 bits at the bottom of r0.
+        // ORR with LSL #17 fills the rest from r1.
+        3: uint<2>, low_in: uint<3>, lower: uint<3>, 11: u8,
+        8: uint<5>, lower_in: uint<3>, 234: u8,
+        8: uint<5>, upper: uint<3>, 8: uint<5>, scaled: uint<3>,
+
+        // EOR with ASR #15 includes the upper quotient word.
+        // LSL #17 moves bit 14 into place for EOR with ASR #31.
+        16: uint<5>, value: uint<3>, 234: u8,
+        28: uint<5>, upper_in: uint<3>, 6: uint<5>, delta: uint<3>,
+        1: uint<2>, high_in: uint<3>, left: uint<3>, 4: u8,
+        16: uint<5>, delta_in: uint<3>, 234: u8,
+        28: uint<5>, sign: uint<3>, 14: uint<5>, result: uint<3>,
+        128: u8, 189: u8,
+    ] = p.code;
+
+    require x == 0;
+    require y == 1;
+    require factor == y;
+    require factor_in == factor;
+    require low == x;
+    require high == y;
+    require low_in == low;
+    require lower == low;
+    require lower_in == lower;
+    require upper == high;
+    require scaled == low;
+    require value == scaled;
+    require upper_in == high;
+    require delta == scaled;
+    require high_in == high;
+    require left == high;
+    require delta_in == delta;
+    require sign == left;
+    require result == x;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

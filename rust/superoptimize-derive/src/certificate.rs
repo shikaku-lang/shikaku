@@ -115,6 +115,8 @@ fn problem(request: Request) -> impl ToTokens {
         Operation::Sum => quote!(api::Operation::Sum),
         Operation::Difference => quote!(api::Operation::Difference),
         Operation::Scale => quote!(api::Operation::Scale),
+        Operation::Product15 => quote!(api::Operation::Product15),
+        Operation::Product31 => quote!(api::Operation::Product31),
         Operation::Shift { first, second } => {
             quote!(api::Operation::Shift { first: #first, second: #second })
         }

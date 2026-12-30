@@ -72,6 +72,21 @@ def full {width : Nat} (hasMC : Bool) (w : Nat) (r : Regs width) : Option (Regs 
     else if op = 0x13 ∧ f3 = 5 ∧ w / 2^26 = 0 ∧ width = 64 then
       some (x >>> (w / 2^20 % 64))
 
+    -- The signed product loop moves registers and initializes its
+    -- accumulator and counter with ADDI immediates zero and one.
+    -- The two shifts and OR rotate the one-bit counter to the left.
+    else if op = 0x13 ∧ f3 = 0 ∧ w / 2^20 = 0 then some x
+    else if op = 0x13 ∧ f3 = 0 ∧ w / 2^20 = 1 then some (x + 1)
+    else if op = 0x13 ∧ f3 = 5 ∧ f7 = 0 ∧ width = 32 then some (x >>> n)
+    else if op = 0x33 ∧ f3 = 6 ∧ f7 = 0 then some (x ||| y)
+
+    -- RV64 uses SRAI on the full signed product. SEXT.W is ADDIW
+    -- with immediate zero and therefore replicates bit 31.
+    else if op = 0x13 ∧ f3 = 5 ∧ w / 2^26 = 16 ∧ width = 64 then
+      some (x.sshiftRight (w / 2^20 % 64))
+    else if op = 0x1b ∧ f3 = 0 ∧ w / 2^20 = 0 ∧ width = 64 then
+      some ((x.setWidth 32).signExtend width)
+
     -- MUL and MULH on RV32 read the low and high halves of the same
     -- signed product. Signed and unsigned multiplication agree modulo
     -- 2^32. On RV64 the single MUL already gives all 64 result bits.

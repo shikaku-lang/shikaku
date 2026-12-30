@@ -11,7 +11,7 @@ pub use superoptimize_core::*;
 #[cfg(feature = "derive")]
 /// Search a finite family of equivalent integer expressions. Accept
 /// saturating magnitude, negation, addition, subtraction, two signed
-/// shifts, and the fixed-point scaling expression in the crate documentation.
+/// shifts, and the fixed-point products in the crate documentation.
 /// Minimize modeled bytes with `size` or static instructions with
 /// `speed`. Use `none` as a control.
 ///
@@ -109,6 +109,29 @@ pub use superoptimize_core::*;
 /// #[superoptimize(size)]
 /// fn wider(x: i32, y: u8) -> i32 {
 ///     let q = (i64::from(x) * i64::from(y)) >> 7;
+///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+/// }
+/// ```
+///
+/// The shift must agree with the coefficient's actual width. Both of
+/// these functions can overflow at many points besides MIN times MIN.
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[superoptimize(size)]
+/// fn wrong_shift(x: i32, y: i32) -> i32 {
+///     let q = (i64::from(x) * i64::from(y)) >> 15;
+///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use superoptimize::superoptimize;
+/// #[allow(non_camel_case_types)]
+/// type i16 = i32;
+/// #[superoptimize(size)]
+/// fn wider_coefficient(x: i32, y: i16) -> i32 {
+///     let q = (i64::from(x) * i64::from(y)) >> 15;
 ///     i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
 /// }
 /// ```

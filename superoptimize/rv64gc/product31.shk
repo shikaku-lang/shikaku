@@ -1,0 +1,36 @@
+// Why must the Q31 probe sign-extend the low word of the quotient?
+// Bit 31 must fill the upper positions before the second SRAI.
+struct Probe {
+    code: [u8; 22],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // MUL a0, a1, a0. SRAI a1, a0, 31. SEXT.W a2, a1 is ADDIW
+        // with immediate zero, so it replicates the low word's sign.
+        51: u8, 133: u8, x: uint<4>, 5: uint<4>, 2: u8,
+        147: u8, 85: u8, shift: uint<4>, 5: uint<4>, 65: u8,
+        27: u8, 134: u8, 5: u8, 0: u8,
+
+        // C.XOR the extended word with the product. Extract the
+        // high quotient with C.SRLI. C.SRAI now combines the low
+        // word with its sign, and the final C.XOR adds the high word.
+        1: uint<3>, extended: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<1>, upper_low: uint<5>, 1: uint<2>, 145: u8,
+        0: uint<1>, combine: uint<5>, 1: uint<2>, 133: u8,
+        1: uint<3>, high: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x == 10;
+    // Bit 24 supplies 16 for SRAI. Bit 12 supplies 32 for C.SRLI.
+    require shift == 15;
+    require upper_low == 0;
+    require combine == 31;
+    require extended == 4;
+    require high == 3;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

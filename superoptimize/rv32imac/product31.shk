@@ -1,0 +1,41 @@
+// Can RV32IMAC compare the sign bits before joining the shifted product?
+struct Probe {
+    code: [u8; 24],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // MULH a2, a1, a0 and MUL a0, a1, a0. The high product
+        // must be computed before the low one overwrites an input.
+        51: u8, 150: u8, x_hi: uint<4>, 5: uint<4>, 2: u8,
+        51: u8, 133: u8, x_lo: uint<4>, 5: uint<4>, 2: u8,
+
+        // SLLI a1, a2, 1 moves bit 62 into the sign position.
+        // C.SRLI keeps just bit 31, the low bit of the quotient.
+        147: u8, 21: u8, align: uint<4>, 6: uint<4>, 0: u8,
+        0: uint<1>, lo_shift: uint<5>, 1: uint<2>, 129: u8,
+
+        // C.XOR compares bits 63 and 62. C.OR joins both halves.
+        // C.SRAI broadcasts the comparison before C.XOR applies it.
+        1: uint<3>, sign: uint<3>, 1: uint<2>, 142: u8,
+        2: uint<3>, carry: uint<3>, 1: uint<2>, 141: u8,
+        0: uint<1>, mask_shift: uint<5>, 1: uint<2>, 134: u8,
+        1: uint<3>, mask: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x_hi == 10;
+    require x_lo == x_hi;
+    require align == 1;
+    require lo_shift == 31;
+    require mask_shift == lo_shift;
+
+    // Compressed indices 3 and 4 designate a1 and a2.
+    require sign == 3;
+    require carry == sign;
+    require mask == 4;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

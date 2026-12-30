@@ -120,6 +120,46 @@ the function from 62 bytes to 36 and from 20 instructions to 12.
 On AArch64 the original comparisons take 40 bytes and the mask takes
 44, so the search keeps the original.
 
+## When can we clip a product with two XORs?
+
+Use a signed fraction to multiply by a value from -1 inclusive to 1
+exclusive. A Q15 coefficient stores the numerator in an `i16` with a
+denominator of `2^15`. Q31 uses an `i32` and `2^31`. Both functions
+return an integer rounded down and clamped to the range of `i32`.
+
+```rust
+use superoptimize::superoptimize;
+
+#[superoptimize(size, constant_time)]
+fn product15(x: i32, y: i16) -> i32 {
+    let q = (i64::from(x) * i64::from(y)) >> 15;
+    i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+}
+
+#[superoptimize(speed)]
+fn product31(x: i32, y: i32) -> i32 {
+    let q = (i64::from(x) * i64::from(y)) >> 31;
+    i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+}
+
+assert_eq!(product15(-3, 1 << 14), -2);
+assert_eq!(product31(-3, 1 << 30), -2);
+assert_eq!(product15(i32::MIN, i16::MIN), i32::MAX);
+assert_eq!(product31(i32::MIN, i32::MIN), i32::MAX);
+```
+
+The [only overflow](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Product.lean)
+is `i32::MIN` times -1. The exact result is `2^31`, one above MAX.
+Its low word is MIN. Complementing that word gives MAX, so the entire
+correction is `low ^ (high ^ (low >> 31))`. For every other input
+the two sign words cancel and the low word passes through unchanged.
+
+On pi32v2 this cuts the Q15 function from 44 to 18 bytes and Q31 from
+42 to 16. On x86-64 the mask saves two bytes but costs two extra
+instructions, so `size` and `speed` disagree. See the
+[measurements](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes#which-signed-product-can-overflow)
+for all eleven profiles.
+
 ## What have we proved?
 
 We use [Lean](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
@@ -141,12 +181,13 @@ to answer three separate questions.
 - **What did the compiler emit?** We use Shikaku
   [`bits` patterns](https://github.com/shikaku-lang/shikaku/tree/main/superoptimize)
   to check isolated functions for saturating negation, saturating
-  addition, subtraction, and fixed-point scaling on all eleven profiles. Lean
+  addition, subtraction, and three fixed-point products on all eleven
+  profiles. Lean
   proves that each compiled pattern agrees with its checked source
   on every input byte string.
   The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
   also requires an exact match with the bytes in the return-value
-  proof. Each of the 44 proofs covers every valid input under a small
+  proof. Each of the 66 proofs covers every valid input under a small
   model of the instructions and argument locations.
 
 There is also a [minimum over a whole family of circuits](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Overflow.lean).
@@ -275,7 +316,8 @@ error with `size` or `speed`.
   arithmetic right shifts by unsuffixed integer literals in 1 through 31.
 - For two `i32` inputs, use `x.saturating_add(y)` or `x.saturating_sub(y)`
   in parameter order.
-- For `i32` and `u8`, use the two statements in `scale` above. You can
+- For a product, use `scale` with a `u8`, `product15` with an `i16`, or
+  `product31` with an `i32` as the second argument. You can
   rename the parameters and local variable and change the string literal.
   The shift, bounds, conversions, and order of operations are significant.
 
@@ -345,8 +387,8 @@ less. On Armv7-A, Thumbv7-M, and Thumbv7E-M every measured magnitude
 uses conditional execution. The model treats predication as observable,
 so only a public magnitude qualifies on these profiles.
 
-Negation, addition, subtraction, and scaling admit secret inputs on
-all eleven profiles.
+Negation, addition, subtraction, and all three products admit secret
+inputs on all eleven profiles.
 On Thumbv7-M, LLVM predicates the ordinary sum and both corrections
 based on a wrapping sum. Widening before adding retains the overflow
 bit and lets us reuse the overflow mask from `scale`. That costs
@@ -360,6 +402,12 @@ and a final saturating addition give the same result without a call.
 The measured function takes 244 bytes. The
 [proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/riscv/Halving.lean)
 explains why rounding down after every average is exact.
+
+With signed coefficients, Thumbv6-M and RV32I use 31 averages and
+a final saturating subtraction to avoid an opaque multiply helper.
+On RV64GC, the 20-byte Q31 original branches on the product. Marking
+both inputs public admits that branch. With either input secret the
+optimizer chooses the 22-byte correction instead.
 
 The pi32v2 profile still rejects constant-time magnitude and shifts
 because their traces are unmodeled.

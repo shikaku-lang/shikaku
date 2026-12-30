@@ -1,0 +1,37 @@
+// Does the Q15 correction compare the high quotient with the low sign?
+// Both inputs arrive sign-extended to 64 bits.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        // MUL a0, a1, a0 and C.SRAI a0, 15 form the signed quotient.
+        51: u8, 133: u8, x: uint<4>, 5: uint<4>, 2: u8,
+        0: uint<1>, shift: uint<5>, 1: uint<2>, 133: u8,
+
+        // SRLI a1, a0, 32 extracts bits 63..32. SRAIW a2, a0, 31
+        // broadcasts bit 31, independent of those high bits.
+        147: u8, 85: u8, shift_low: uint<4>, 5: uint<4>,
+        0: uint<6>, shift_high: uint<2>,
+        27: u8, 86: u8, sign_shift: uint<4>, 5: uint<4>, 65: u8,
+
+        // C.XOR a0, a1 and C.XOR a0, a2. C.JR ra returns the word.
+        1: uint<3>, high: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, sign: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x == 10;
+    require shift == 15;
+    // SRLI encodes 2 * 16 + 0. SRAIW encodes 16 + 15.
+    require shift_low == 0;
+    require shift_high == 2;
+    require sign_shift == 15;
+    require high == 3;
+    require sign == 4;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

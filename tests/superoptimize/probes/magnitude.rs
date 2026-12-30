@@ -9,6 +9,7 @@
 use optimizer::superoptimize;
 
 pub mod binary;
+pub mod product;
 pub mod subtract;
 
 /// The ordinary Rust implementation defines the required result at MIN.
@@ -99,6 +100,45 @@ pub fn scale_size(x: i32, factor: u8) -> i32 {
 ))]
 pub mod traces {
     use super::*;
+
+    // The public annotation changes only the disclosure policy. The
+    // probe body and signed coefficient format stay identical.
+    product::signed!(product15_ct, i16, 15, [size, constant_time], [], []);
+    product::signed!(product15_left_public, i16, 15, [size, constant_time], [#[public]], []);
+    product::signed!(product15_mixed, i16, 15, [size, constant_time], [], [#[public]]);
+    product::signed!(product15_public, i16, 15, [size, constant_time], [#[public]], [#[public]]);
+    product::signed!(product31_ct, i32, 31, [size, constant_time], [], []);
+    product::signed!(product31_left_public, i32, 31, [size, constant_time], [#[public]], []);
+    product::signed!(product31_mixed, i32, 31, [size, constant_time], [], [#[public]]);
+    product::signed!(product31_public, i32, 31, [size, constant_time], [#[public]], [#[public]]);
+
+    #[test]
+    fn signed_products() {
+        for x in INPUTS {
+            for y in INPUTS {
+                let expected = product::product31_baseline(x, y);
+                for f in [
+                    product31_ct,
+                    product31_left_public,
+                    product31_mixed,
+                    product31_public,
+                ] {
+                    assert_eq!(f(x, y), expected);
+                }
+            }
+            for y in [i16::MIN, i16::MIN + 1, -1, 0, 1, i16::MAX] {
+                let expected = product::product15_baseline(x, y);
+                for f in [
+                    product15_ct,
+                    product15_left_public,
+                    product15_mixed,
+                    product15_public,
+                ] {
+                    assert_eq!(f(x, y), expected);
+                }
+            }
+        }
+    }
 
     #[superoptimize(speed, constant_time)]
     pub fn subtract_ct(x: i32, y: i32) -> i32 {

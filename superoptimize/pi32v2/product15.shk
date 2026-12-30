@@ -1,0 +1,29 @@
+// The pair shift encodes 15 as two fields. Its low four bits are
+// all ones and the next byte contributes bit four of the count.
+struct Probe {
+    code: [u8; 18],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        153: u8, 23: u8,                       // sign-extend the low half of r1
+        248: u8, 225: u8, 16: u8, 16: u8,      // r1_r0 = signed r1 * r0
+        208: u8, 225: u8, 0: uint<4>, low: uint<4>, 6: uint<7>, high: uint<1>,
+
+        // r1 and the low word's sign cancel except at positive overflow.
+        1: uint<1>, source: uint<3>, 1: uint<1>, sign: uint<3>,
+        5: uint<3>, count: uint<5>,             // r2 = r0 >>> 31
+        24: u8, 25: u8,                        // r0 ^= r1
+        40: u8, 25: u8,                        // r0 ^= r2
+        128: u8, 0: u8,                        // rts
+    ] = p.code;
+    require low == 15;
+    require high == 0;
+    require source == 0;
+    require sign == 2;
+    require count == 31;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

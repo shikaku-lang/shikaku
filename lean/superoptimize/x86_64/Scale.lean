@@ -48,7 +48,7 @@ def scaleResult (bytes : List UInt8) (r : X86.Regs) : Option Int := do
 
 /-- Taking the low 32 bits discards the entire region where SAR
 and SHR by 32 can differ. -/
-private theorem high (q : BitVec 64) :
+theorem high (q : BitVec 64) :
     (q >>> 32).setWidth 32 = (q.sshiftRight 32).setWidth 32 := by
   -- Interpret the shifts as divisions and reduce the result modulo
   -- 2^32. Sign extension contributes a multiple of this modulus.

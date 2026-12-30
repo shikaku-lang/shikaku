@@ -1,0 +1,44 @@
+// Does RV32IMAC split a Q15 product into the right two shifted words?
+// The signed halfword coefficient arrives sign-extended in a1.
+struct Probe {
+    code: [u8; 26],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        // MUL a2, a1, a0 and MULH a0, a1, a0 read both original inputs.
+        51: u8, 134: u8, x_lo: uint<4>, 5: uint<4>, 2: u8,
+        51: u8, 149: u8, x_hi: uint<4>, 5: uint<4>, 2: u8,
+
+        // SLLI by 17 places the lower 15 bits of the high product
+        // above the 17 retained by C.SRLI. C.OR joins them in a2.
+        147: u8, 21: u8, align: uint<4>, 5: uint<4>, 1: u8,
+        0: uint<1>, lo_shift: uint<5>, 1: uint<2>, 130: u8,
+        2: uint<3>, carry: uint<3>, 1: uint<2>, 142: u8,
+
+        // C.SRAI scales the upper word and broadcasts bit 31 of
+        // the new low word from a1. C.XOR combines all three words.
+        0: uint<1>, hi_shift: uint<5>, 1: uint<2>, 133: u8,
+        1: uint<1>, sign_shift: uint<5>, 1: uint<2>, 133: u8,
+        1: uint<3>, low: uint<3>, 1: uint<2>, 141: u8,
+        1: uint<3>, sign: uint<3>, 1: uint<2>, 141: u8,
+        130: u8, 128: u8,
+    ] = p.code;
+
+    require x_lo == 10;
+    require x_hi == x_lo;
+    require lo_shift == 15;
+    require hi_shift == lo_shift;
+    // Bit 24 supplies the remaining 16 of the left shift.
+    require align == 1;
+    require sign_shift == 31;
+
+    // Compressed registers count from x8. Read a1 and a2.
+    require low == 4;
+    require carry == 3;
+    require sign == carry;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

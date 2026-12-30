@@ -116,7 +116,10 @@ def fraction (x y : Word) : Nat → Word
   | 0 => 0#32
   | n + 1 => mean (mask y n &&& x) (fraction x y n)
 
-private theorem fraction_value (x y : Word) (n : Nat) (h : n ≤ 7) :
+/-- After n averages the low n coefficient bits contribute exactly
+their fraction of x, rounded down. At most 31 steps leave one bit for
+the integral term, which can be positive or negative. -/
+theorem fraction_value (x y : Word) (n : Nat) (h : n ≤ 31) :
     (fraction x y n).toInt = x.toInt * (y.toNat % 2^n : Nat) / 2^n := by
   induction n with
   | zero => simp [fraction]
@@ -140,6 +143,44 @@ theorem scaled (x y : Word) (h : y.toNat < 256) :
   conv => rhs; rw [split, Int.mul_add, ← Int.mul_assoc, Int.add_mul_ediv_right _ _ (by decide)]
   rfl
 
+/-- In a signed coefficient with 31 fractional bits, the top bit
+contributes minus one copy of x. Keep this subtraction in the integers
+until saturation, since subtracting MIN from zero gives MAX + 1. -/
+theorem signed31 (x y : Word) :
+    (fraction x y 31).toInt - (mask y 31 &&& x).toInt = x.toInt * y.toInt / 2147483648 := by
+  -- Split off the sign bit with weight -2^31. Its contribution to the
+  -- product is an exact multiple of the divisor, so it can pass through
+  -- floor division without changing the fractional rounding.
+  have split : y.toInt = ↑(y.toNat % 2^31 : Nat) - ↑(y.toNat / 2^31 % 2 : Nat) * 2^31 := by
+    have bound := y.isLt
+    unfold BitVec.toInt
+    split <;> omega
+  rw [fraction_value x y 31 (by decide), term x y 31 (by decide)]
+  conv =>
+    rhs
+    rw [split, Int.mul_sub, ← Int.mul_assoc, show (2147483648 : Int) = 2^31 by decide,
+      Int.sub_mul_ediv_right _ _ (by decide)]
+
+/-- Left-aligning a 16-bit coefficient discards all higher input bits
+and multiplies its signed value by 2^16. The quotient is unchanged
+because 2^31 = 2^15 * 2^16. -/
+theorem scaled15 (x y : Word) :
+    x.toInt * (y <<< 16).toInt / 2147483648 = x.toInt * (y.setWidth 16).toInt / 32768 := by
+  have align : (y <<< 16).toInt = (y.setWidth 16).toInt * 65536 := by
+    -- In each width, use the nonnegative remainder and subtract the
+    -- modulus if the sign bit is set. The shift preserves that bit.
+    rw [BitVec.toInt_shiftLeft, Nat.shiftLeft_eq, BitVec.toInt_setWidth,
+      Int.bmod_eq_emod, Int.bmod_eq_emod]
+    split <;> split <;> omega
+  rw [align, ← Int.mul_assoc, show (2147483648 : Int) = 32768 * 65536 by decide,
+    Int.mul_ediv_mul_of_pos_left _ _ (by decide)]
+
+/-- Use the same 31-step routine for signed 16-bit coefficients.
+The first sixteen steps see zero and leave the accumulator at zero. -/
+theorem signed15 (x y : Word) :
+    (fraction x (y <<< 16) 31).toInt - (mask (y <<< 16) 31 &&& x).toInt =
+      x.toInt * (y.setWidth 16).toInt / 32768 :=
+  (signed31 x (y <<< 16)).trans (scaled15 x y)
 
 /-- LLVM moves the first halving ahead of its mask. An all-zero
 mask discards the shift, and an all-one mask preserves it. -/

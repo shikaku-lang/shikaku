@@ -1,0 +1,101 @@
+// How does Thumb-1 process 31 signed fractional bits in 16 passes?
+// Arm DDI 0419. Read each Thumb instruction low byte first.
+struct Probe {
+    code: [u8; 88],
+}
+
+predicate product31(p: Probe) {
+    let bits [
+        // PUSH {r4-r7, lr} and ADD r7, sp, #12.
+        240: u8, 181: u8, 3: u8, 175: u8,
+
+        // MOVS r2, #1 and MOVS r4, #0. Copy r2 to the counter in r3.
+        1: u8, 4: uint<5>, one: uint<3>,
+        0: u8, 4: uint<5>, part: uint<3>,
+        0: uint<2>, start: uint<3>, counter: uint<3>, 70: u8,
+
+        // Select x in r5 with the negated low bit of r1.
+        0: uint<2>, factor: uint<3>, first: uint<3>, 70: u8,
+        0: uint<2>, unit: uint<3>, bit: uint<3>, 64: u8,
+        109: u8, 66: u8,
+        0: uint<2>, x: uint<3>, term: uint<3>, 64: u8,
+
+        // MOV and AND save common bits. EOR, ASR #1, and ADD
+        // combine those with half the differing bits.
+        46: u8, 70: u8, 38: u8, 64: u8, 101: u8, 64: u8,
+        108: u8, 16: u8, 52: u8, 25: u8,
+
+        // CMP r3, r5 compares the counter with 1 << 30.
+        // BEQ skips the second average on the last pass.
+        2: uint<2>, base: uint<3>, limit: uint<3>, 7: u8,
+        2: uint<2>, stop: uint<3>, current: uint<3>, 66: u8,
+        skip: u8, 208: u8,
+
+        // LSLS #30 and ASRS #31 broadcast bit one. Select x
+        // under that mask, then repeat the five averaging operations.
+        141: u8, 7: u8,
+        237: u8, 23: u8, 5: u8, 64: u8,
+        46: u8, 70: u8, 38: u8, 64: u8, 101: u8, 64: u8,
+        108: u8, 16: u8, 52: u8, 25: u8,
+
+        // RORS advances the counter by two positions to the left.
+        // ASRS drops the two bits just consumed. B returns to MOV.
+        rotate: u8, 4: uint<5>, count: uint<3>,
+        3: uint<2>, count_in: uint<3>, next: uint<3>, 65: u8,
+        2: uint<2>, bits_old: uint<3>, bits_new: uint<3>, 16: u8,
+        back: u8, 231: u8,
+
+        // Consume the remaining sign. Subtract x for a negative
+        // coefficient and zero otherwise. The second source is r2.
+        1: uint<2>, last: uint<3>, sign: uint<3>, 16: u8,
+        2: u8, 64: u8,
+        2: uint<2>, accumulator: uint<3>, difference: uint<3>, 26: u8,
+
+        // Prepare the correction and compute the overflow mask.
+        200: u8, 23: u8, 72: u8, 64: u8, 1: u8, 35: u8,
+        219: u8, 7: u8, 67: u8, 64: u8, 98: u8, 64: u8,
+        76: u8, 64: u8, 20: u8, 64: u8, 224: u8, 23: u8,
+        24: u8, 64: u8,
+
+        // EOR applies the correction before POP returns through pc.
+        1: uint<2>, original: uint<3>, result: uint<3>, 64: u8,
+        240: u8, 189: u8,
+    ] = p.code;
+
+    require one == 2;
+    require part == 4;
+    require start == one;
+    require counter == 3;
+    require factor == 1;
+    require first == 5;
+    require unit == one;
+    require bit == first;
+    require x == 0;
+    require term == first;
+
+    // The branch tests only the counter, independently of both
+    // arguments. PC reads four bytes ahead of each branch.
+    require base == one;
+    require limit == first;
+    require stop == limit;
+    require current == counter;
+    require skip == 11;
+    require rotate == 30;
+    require count == 5;
+    require count_in == count;
+    require next == counter;
+    require bits_old == factor;
+    require bits_new == factor;
+    require back == 231;
+
+    require last == factor;
+    require sign == 2;
+    require accumulator == part;
+    require difference == 1;
+    require original == difference;
+    require result == x;
+}
+
+entry product31 {
+    p.code = bytes:0;
+}

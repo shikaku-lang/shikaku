@@ -1,6 +1,6 @@
 #![cfg(feature = "derive")]
 
-//! Compare saturating addition and scaling with exact i64 arithmetic.
+//! Compare addition and fractional products with exact i64 arithmetic.
 //! A factor of 128 encodes one and must preserve both endpoints.
 
 use superoptimize::superoptimize;
@@ -76,6 +76,35 @@ fn floor_before_clipping_at_both_limits() {
                 let exact = (i64::from(x) * i64::from(factor)).div_euclid(128);
                 assert_eq!(scales.map(|f| f(x, factor)), [clip(exact); 2]);
             }
+        }
+    }
+}
+
+#[superoptimize(size)]
+fn product15(x: i32, y: i16) -> i32 {
+    let q = (i64::from(x) * i64::from(y)) >> 15;
+    i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+}
+
+#[superoptimize(speed)]
+fn product31(x: i32, y: i32) -> i32 {
+    let q = (i64::from(x) * i64::from(y)) >> 31;
+    i32::try_from(q.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).expect("fits")
+}
+
+#[test]
+fn signed_fractions_round_down_and_clip_only_the_positive_endpoint() {
+    // MIN encodes -1. Only -MIN needs to saturate. Adjacent coefficients
+    // must retain all low bits, even when their product is negative.
+    for x in [i32::MIN, i32::MIN + 1, -3, -1, 0, 1, i32::MAX] {
+        for y in [i16::MIN, i16::MIN + 1, -1, 0, 1, i16::MAX] {
+            let exact = (i64::from(x) * i64::from(y)).div_euclid(1 << 15);
+            assert_eq!(product15(x, y), clip(exact));
+            assert_eq!(product31(x, i32::from(y) << 16), clip(exact));
+        }
+        for y in [i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX] {
+            let exact = (i64::from(x) * i64::from(y)).div_euclid(1 << 31);
+            assert_eq!(product31(x, y), clip(exact));
         }
     }
 }

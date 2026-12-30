@@ -1,0 +1,30 @@
+// Read the signed halfword coefficient and multiply it by the first
+// argument. SHRD takes bits from EDX to fill the top of EAX.
+struct Probe {
+    code: [u8; 24],
+}
+
+predicate product15(p: Probe) {
+    let bits [
+        15: u8, 191: u8, 68: u8, 36: u8, factor: u8,
+        247: u8, 108: u8, 36: u8, value: u8,  // IMUL [ESP+4]
+        15: u8, 172: u8, 3: uint<2>, high: uint<3>, low: uint<3>, count: u8,
+        193: u8, 250: u8, upper: u8,          // SAR EDX,15
+
+        // Keep the XOR of both halves before broadcasting the low sign.
+        49: u8, 194: u8,                       // XOR EDX,EAX
+        193: u8, 248: u8, sign: u8,           // SAR EAX,31
+        49: u8, 208: u8, 195: u8,              // XOR EAX,EDX and RET
+    ] = p.code;
+    require factor == 8;
+    require value == 4;
+    require high == 2;
+    require low == 0;
+    require count == 15;
+    require upper == count;
+    require sign == 31;
+}
+
+entry product15 {
+    p.code = bytes:0;
+}

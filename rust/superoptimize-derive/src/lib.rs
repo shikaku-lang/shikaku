@@ -200,7 +200,7 @@ fn expand(mut f: ItemFn, goal: Goal, constant_time: bool) -> syn::Result<TokenSt
     let bad_sig = || {
         Error::new_spanned(
             sig,
-            "expected fn(i32), fn(i32, i32), or fn(i32, u8) returning i32",
+            "expected i32 and an optional i32, i16, or u8 coefficient, returning i32",
         )
     };
     let Some(first) = sig.inputs.first() else {
