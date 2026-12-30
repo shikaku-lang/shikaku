@@ -1,15 +1,22 @@
-// The difference in r2 has the wrong sign precisely when x and y
-// have different signs and the sign of x differs from that of r2.
+// Signed subtraction overflows exactly when x and y have different
+// signs and the wrapped difference in r2 has a different sign from x.
 struct Probe {
-    code: [u8; 24],
+    code: [u8; 22],
 }
 
 predicate subtract(p: Probe) {
     let bits [
         10: u8, 30: u8,                         // r2 = r0 - r1
-        144: u8, 225: u8, 33: u8, 48: u8,       // r3 = r2 ^ r0
-        24: u8, 25: u8,                         // r0 ^= r1
-        176: u8, 25: u8,                        // r0 &= r3
+
+        // Each update reads its destination before writing it. Save
+        // the operand comparison in r1 while r0 still holds x. Then
+        // r0 can hold the second comparison and finally their AND.
+        0: uint<1>, lhs: uint<3>, 1: uint<1>, signs: uint<3>,
+        25: u8,                                 // r1 ^= r0
+        0: uint<1>, wrapped: uint<3>, 1: uint<1>, changed: uint<3>,
+        25: u8,                                 // r0 ^= r2
+        1: uint<1>, pair: uint<3>, 0: uint<1>, overflow: uint<3>,
+        25: u8,                                 // r0 &= r1
 
         // Form the bits to change, including bit 31 of the endpoint.
         1: uint<1>, difference: uint<3>, 1: uint<1>, sign: uint<3>,
@@ -24,10 +31,19 @@ predicate subtract(p: Probe) {
         40: u8, 25: u8,                         // r0 ^= r2
         128: u8, 0: u8,                         // rts
     ] = p.code;
-    require difference == 2;
-    require sign == 1;
+
+    // Pin the incoming registers and follow both comparisons to the
+    // mask. The shift that prepares the correction can now reuse r1.
+    require lhs == 0;
+    require signs == 1;
+    require wrapped == 2;
+    require changed == lhs;
+    require pair == signs;
+    require overflow == changed;
+    require difference == wrapped;
+    require sign == signs;
     require count == 31;
-    require source == 0;
+    require source == overflow;
     require mask == source;
     require spread == count;
 }

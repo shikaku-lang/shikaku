@@ -88,7 +88,14 @@ Each cell links to the pattern and the value proof for the complete
 | RV32I | [48 bytes](rv32i/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [244 bytes](rv32i/scale.shk) ([proof](../lean/superoptimize/riscv/ScaleByte.lean)) | [48 bytes](rv32i/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | RV32IMAC | [30 bytes](rv32imac/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [38 bytes](rv32imac/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [30 bytes](rv32imac/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
 | RV64GC | [32 bytes](rv64gc/add.shk) ([proof](../lean/superoptimize/riscv/Add.lean)) | [30 bytes](rv64gc/scale.shk) ([proof](../lean/superoptimize/riscv/Scale.lean)) | [32 bytes](rv64gc/subtract.shk) ([proof](../lean/superoptimize/riscv/Subtract.lean)) |
-| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [24 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
+| pi32v2 | [22 bytes](pi32v2/add.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [26 bytes](pi32v2/scale.shk) ([proof](../lean/superoptimize/pi32v2/Arithmetic.lean)) | [22 bytes](pi32v2/subtract.shk) ([proof](../lean/superoptimize/pi32v2/Subtract.lean)) |
+
+On two targets the [synthesized comparison](../tests/solvers/sat-window/)
+also shortens a subtraction that exposes overflow. The
+[24-byte RV32IMAC probe](rv32imac/subtract_size.shk) branches around
+the correction. The [20-byte pi32v2 probe](pi32v2/subtract_size.shk)
+predicates a move. Under `constant_time`, both inputs must be public
+to use either sequence. The table above covers the fixed alternatives.
 
 ## How do the targets multiply by signed fractions?
 
@@ -108,8 +115,8 @@ gives `0x7fffffff`.
 
 Each cell below links to the complete `product15_ct` or `product31_ct`
 pattern for two secret operands. The [driver](../lean/superoptimize/Images.lean)
-checks these 22 functions alongside the 44 earlier probes, for a total
-of 66. Sizes include the return and count each loop body once.
+checks these 22 functions alongside the 44 fixed-trace probes and
+two public subtractions. Sizes include the return and count each loop body once.
 
 | Profile | Q15 | Q31 | Lean model |
 | --- | --- | --- | --- |

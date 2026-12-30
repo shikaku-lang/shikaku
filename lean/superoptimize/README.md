@@ -119,14 +119,32 @@ including repeated inputs, unused gates, and shared wires. The
 [Saturation.lean](Saturation.lean). This cost counts neither the add
 nor the work of extracting or broadcasting a sign bit.
 
-To reproduce the refutation from this directory, run the following
-after `lake build`. Removing the last line of the proof must cause
-the checker to reject it. A regression test checks that case too.
+### How does the winning circuit reach the macro?
+
+The [offline generator](../../tests/solvers/sat-window/) asks
+`shikaku-sat` to choose each operation, destination, and source.
+It emits Rust for the selected expressions and the corresponding
+pi32v2 instruction bytes. The same run reproduces the circuit proof
+above and refutes lengths zero through two for each operation.
+
+[Window.lean](pi32v2/Window.lean) checks the ordered clauses and replays
+all six length refutations. Its value proofs cover all pairs of input
+words. Its lower bounds translate each destructive update into a single
+binary gate, so they use the stronger circuit theorem even if the new
+length encodings contain a mistake. The pi32v2 decoder proofs use the
+same witnesses. The minimum excludes the wrapping arithmetic, the
+final correction, and instructions outside the search grammar.
+
+After `lake build`, run the following from this directory. The checks
+compare the circuit proof with the kernel-checked copy, match the two
+binary witnesses to their Shikaku patterns, and compare the generated
+Rust with the source shipped in the proc macro.
 
 ```sh
-lake env lean --run Overflow.lean
-cargo run --quiet --locked --manifest-path ../../rust/Cargo.toml -p shikaku-sat --example refute -- .lake/overflow.cnf > .lake/overflow.lrat
-cmp overflow.lrat .lake/overflow.lrat
+output="$(mktemp -d)/synthesis"
+cargo run --locked --manifest-path ../../tests/solvers/sat-window/Cargo.toml -- "$output"
+lake env lean --run Images.lean --synthesis "$output"
+diff -u ../../rust/superoptimize-derive/src/overflow.rs "$output/overflow.rs"
 ```
 
 ### Can a smaller circuit detect subtraction overflow?
@@ -210,8 +228,9 @@ This argument starts at the checked entry. It assumes the parser and
 type checker captured the intended policy. It covers the Lean VM.
 The separate Rust VM tests below check agreement on concrete examples.
 
-Each of the eleven [profiles](Images.lean) supplies six probes, for 66
-in all. Each checks the signed `i32` that the caller receives.
+Each of the eleven [profiles](Images.lean) supplies six probes.
+Two more cover the shorter public subtraction paths on RV32IMAC
+and pi32v2. Each checks the signed `i32` that the caller receives.
 
 | Function | Required result | Shikaku patterns and Lean proofs |
 | --- | --- | --- |

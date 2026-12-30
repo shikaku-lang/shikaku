@@ -24,6 +24,30 @@ const _: () = {
     assert!(!PUBLIC.verify(Target::Pi32v2, Recipe::Xor));
 };
 
+// The same synthesized comparison drives two different corrections.
+// The RV32IMAC branch saves two bytes, costs one more instruction,
+// and observes both inputs. Only one combination admits it as best.
+const _: () = {
+    let short = Request {
+        operation: Operation::Difference,
+        goal: Goal::Size,
+        ..PUBLIC
+    };
+    let fast = Request {
+        goal: Goal::Speed,
+        ..short
+    };
+    let hidden = Request {
+        public_input: false,
+        ..short
+    };
+    assert!(short.verify(Target::Rv32imac, Recipe::Blend));
+    assert!(!fast.verify(Target::Rv32imac, Recipe::Blend));
+    assert!(fast.verify(Target::Rv32imac, Recipe::Original));
+    assert!(!hidden.verify(Target::Rv32imac, Recipe::Blend));
+    assert!(hidden.verify(Target::Rv32imac, Recipe::Xor));
+};
+
 #[test]
 fn same_search_with_or_without_derive() {
     // Compiling the predicates ahead of time removes interpreter state.

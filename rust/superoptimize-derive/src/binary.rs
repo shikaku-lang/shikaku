@@ -173,22 +173,37 @@ pub(super) fn expression(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) ->
     };
 
     let setup = match op {
-        Operation::Sum if recipe != Recipe::Wide => {
-            // Overflow requires equal input signs and a different sum
-            // sign. AND the two changes of sign, then broadcast bit 31.
+        Operation::Sum | Operation::Difference if recipe != Recipe::Wide => {
+            // The offline solver chooses a bitwise expression over x, y,
+            // and their wrapped result z. Check the very same tokens here
+            // and use them below, including in the halving recipes.
+            let (wrapped, mask, expected) = if op == Operation::Sum {
+                (
+                    quote!(#x.wrapping_add(#y)),
+                    super::overflow::add(x, y).into_token_stream(),
+                    0x18_u8,
+                )
+            } else {
+                (
+                    quote!(#x.wrapping_sub(#y)),
+                    super::overflow::subtract(x, y).into_token_stream(),
+                    0x42_u8,
+                )
+            };
+
+            // Each bit of a byte is one sign triple, indexed by x+2y+4z.
+            // Addition overflows on rows 3 and 4 (equal inputs, z changed).
+            // Subtraction needs unequal inputs and z different from x,
+            // rows 1 and 6. AND, OR, and XOR never mix rows.
             quote! {
-                let #x = (#x.wrapping_add(#y), #x);
-                let #y = ((#x.0 ^ #x.1) & (#x.0 ^ #y)) >> 31;
-                let #x = #x.0;
-            }
-        }
-        Operation::Difference if recipe != Recipe::Wide => {
-            // Subtraction can overflow only for unlike signs. In that
-            // case the wrapped difference changes the minuend's sign.
-            // Negating the second operand first would fail at MIN.
-            quote! {
-                let #x = (#x.wrapping_sub(#y), #x);
-                let #y = ((#x.1 ^ #x.0) & (#x.1 ^ #y)) >> 31;
+                const _: () = {
+                    extern crate core as rust;
+                    let #x = (0xf0_u8, 0xaa_u8);
+                    let #y = 0xcc_u8;
+                    rust::assert!((#mask) == #expected, "invalid synthesized overflow mask");
+                };
+                let #x = (#wrapped, #x);
+                let #y = (#mask) >> 31;
                 let #x = #x.0;
             }
         }

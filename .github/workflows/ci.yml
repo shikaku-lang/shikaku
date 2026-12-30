@@ -168,14 +168,19 @@ jobs:
           lake build
           # Regenerate both Rust methods and the VM fixtures kept under tests/.
           lake env lean -DwarningAsError=true --run Check.lean
-          # Check the committed proof before asking the offline solver to reproduce it.
-          lake env lean -DwarningAsError=true --run Overflow.lean
-          ../../rust/target/debug/examples/refute .lake/overflow.cnf > .lake/overflow.lrat
-          cmp overflow.lrat .lake/overflow.lrat
+          # One offline run produces the macro's expressions, the two
+          # instruction witnesses, and all seven refutations. Do not
+          # reuse files from a previous run or trust a solver verdict.
+          generator=../../tests/solvers/sat-window/Cargo.toml
+          cargo +stable test --locked --manifest-path "$generator"
+          output="$(mktemp -d)/synthesis"
+          cargo +stable run --locked --manifest-path "$generator" -- "$output"
+          lake env lean -DwarningAsError=true --run Images.lean --synthesis "$output"
+          diff -u ../../rust/superoptimize-derive/src/overflow.rs "$output/overflow.rs"
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay both scalar rules and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow Policy Probe Source Saturation Subtract \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow pi32v2.Window Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
             x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
             Product riscv.ProductLoop \
@@ -194,6 +199,11 @@ jobs:
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
             Superoptimize.Overflow.minimal Superoptimize.Overflow.sub_mask \
             Superoptimize.Overflow.sub_minimal > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport pi32v2.Window -- \
+            Window.sum Window.difference Window.add_bit Window.sub_bit \
+            Window.add_bound Window.sub_bound Replay.add_minimum_bytes \
+            Replay.sub_minimum_bytes > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Subtract -- \
             Superoptimize.Saturation.sub_flag Superoptimize.Saturation.sub_overflow \
@@ -247,7 +257,11 @@ jobs:
             Superoptimize.Thumbv6m.subtract_correct Superoptimize.Thumbv7m.subtract_correct \
             Superoptimize.Thumbv7em.subtract_correct Superoptimize.X86.subtract_correct \
             Superoptimize.X86_64.subtract_correct Superoptimize.Schedule.subtract_correct \
+            Superoptimize.Schedule.addCode_eq_window Superoptimize.Schedule.subtractCode_eq_window \
+            Superoptimize.Schedule.subtract_size_correct Superoptimize.Schedule.subtract_size_overflow \
+            Superoptimize.Schedule.subtract_size_observes_both \
             Superoptimize.RiscV.rv32i_subtract_correct Superoptimize.RiscV.rv32imac_subtract_correct \
+            Superoptimize.RiscV.rv32imac_subtract_size_overflow Superoptimize.RiscV.rv32imac_subtract_size_correct \
             Superoptimize.RiscV.rv64gc_subtract_correct \
             Superoptimize.Schedule.negate_image Superoptimize.Schedule.add_image Superoptimize.Schedule.scale_image \
             > .lake/proofs.ndjson
@@ -296,6 +310,7 @@ jobs:
             # entry point, even when its section bears another symbol's name.
             entries=(negate_ct negate_public negate_size add_ct add_mixed add_left_public
                      subtract_ct subtract_mixed subtract_left_public subtract_public subtract_size
+                     subtract_baseline difference_public_size
                      product15_ct product15_mixed product15_left_public product15_public
                      product31_ct product31_mixed product31_left_public product31_public
                      scale_ct scale_x_public scale_factor_public scale_public)
@@ -310,7 +325,15 @@ jobs:
             cmp .lake/add_ct.bin .lake/add_left_public.bin
             cmp .lake/subtract_ct.bin .lake/subtract_mixed.bin
             cmp .lake/subtract_ct.bin .lake/subtract_left_public.bin
-            cmp .lake/subtract_public.bin .lake/subtract_size.bin
+            cmp .lake/difference_public_size.bin .lake/subtract_size.bin
+            # RV32IMAC trades one instruction for two bytes only for size.
+            # The speed profile retains the original subtraction.
+            if [[ "$target" == riscv32imac-* ]]; then
+              cmp .lake/subtract_public.bin .lake/subtract_baseline.bin
+              test "$(wc -c < .lake/subtract_public.bin)" -eq 26
+            else
+              cmp .lake/subtract_public.bin .lake/subtract_size.bin
+            fi
             for op in product15 product31; do
               cmp ".lake/${op}_ct.bin" ".lake/${op}_mixed.bin"
               cmp ".lake/${op}_ct.bin" ".lake/${op}_left_public.bin"

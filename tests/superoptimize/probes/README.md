@@ -216,18 +216,25 @@ The last column is the measured `subtract_ct` function with two secrets.
 | Thumbv6-M | 18 / 9 | 30 / 15 | 44 / 20 | 30 / 15 |
 | Thumbv7-M | 18 / 7 | 28 / 11 | 28 / 11 | Wide (30 / 11) |
 | Thumbv7E-M | 10 / 4 | 28 / 11 | 28 / 11 | 10 / 4 |
-| x86 | 27 / 9 | 43 / 18 | 36 / 15 | 27 / 9 |
-| x86-64 | 18 / 7 | 33 / 14 | 26 / 11 | 18 / 7 |
+| x86 | 27 / 9 | 39 / 15 | 34 / 14 | 27 / 9 |
+| x86-64 | 18 / 7 | 30 / 13 | 24 / 10 | 18 / 7 |
 | RV32I | 36 / 9 | 48 / 12 | 40 / 10 | 48 / 12 |
-| RV32IMAC | 26 / 9 | 30 / 12 | 26 / 10 | 30 / 12 |
-| RV64GC | 22 / 8 | 32 / 12 | 28 / 10 | 32 / 12 |
-| pi32v2 | 28 / 12 | 24 / 11 | 22 / 9 | 24 / 11 |
+| RV32IMAC | 26 / 9 | 30 / 12 | 24 / 10 | 30 / 12 |
+| RV64GC | 22 / 8 | 32 / 12 | 26 / 10 | 32 / 12 |
+| pi32v2 | 28 / 12 | 22 / 11 | 20 / 9 | 22 / 11 |
 
-Both objectives keep the original on every target except pi32v2 when
-the inputs are public. There the 22-byte blend uses predication. Naming
-the endpoint before the last XOR in `difference_regrouped` produces the
-same predication. With either input secret, the left-associated XOR
-keeps the trace fixed at 24 bytes. Armv7-M instead uses a widened
+The [synthesized mask](../../solvers/sat-window/) lets pi32v2 reuse
+the second argument register. Both objectives choose the 20-byte blend
+for public inputs. Naming the endpoint before the last XOR in
+`difference_regrouped` produces the same predication. With either input
+secret, the left-associated XOR keeps the trace fixed at 22 bytes.
+
+On RV32IMAC, `difference_public_size` saves two bytes with a compressed
+XOR. Its branch depends on overflow. With both inputs public, `speed`
+keeps the nine-instruction original and `size` chooses the ten-instruction
+blend. With either input secret the fixed XOR wins both objectives.
+All other targets keep the original for public inputs. For secrets,
+Armv7-M uses a widened
 difference to avoid conditional execution. See [the patterns](../../../superoptimize/#how-do-the-targets-add-and-scale)
 for the exact bytes checked on each target.
 

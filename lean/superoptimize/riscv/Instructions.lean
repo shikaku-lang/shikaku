@@ -12,9 +12,10 @@ multiplication operations, and [C](https://docs.riscv.org/reference/isa/unpriv/c
 integer computation and control transfer. The two profiles used here
 either have both M and C (RV32IMAC, RV64GC) or neither (RV32I).
 
-Assume normal straight-line execution through the return. Observe the
-result in a0 (x10). Instruction fetch, the destination of the return,
-and timing, including any multiplier latency, are outside the model.
+Observe the result in a0 (x10). The straight-line executor stops at
+the return. Probes with a branch can also decode a block preceding
+that branch. Instruction fetch, the destination of the return, and
+timing, including any multiplier latency, are outside the model.
 -/
 
 set_option autoImplicit false
@@ -97,10 +98,20 @@ def full {width : Nat} (hasMC : Bool) (w : Nat) (r : Regs width) : Option (Regs 
     else none
   return put r d value
 
-/-- Compressed register operations overwrite their first operand. The
-three-bit register indices in bits 9..7 and 4..2 name x8 through x15.
-For C.SRLI and C.SRAI, bit 12 extends the five low shift bits on RV64. -/
+/-- Compressed instructions in quadrant 2 use full register indices.
+Quadrant 1 uses three-bit indices in bits 9..7 and 4..2 for x8 through
+x15. For C.SRLI and C.SRAI, bit 12 extends the shift amount on RV64. -/
 private def compressed {width : Nat} (h : Nat) (r : Regs width) : Option (Regs width) := do
+  -- C.MV copies rs2 to rd. C.ADD adds rs2 to rd in place. Exclude
+  -- zero fields, which can denote jumps, a breakpoint, or hints.
+  if h % 4 = 2 then
+    let d := h / 2^7 % 32
+    let s := h / 2^2 % 32
+    guard (d != 0 && s != 0)
+    if h / 2^12 = 8 then return put r d (r s)
+    guard (h / 2^12 == 9)
+    return put r d (r d + r s)
+
   guard (h % 4 == 1)
   let d := 8 + h / 2^7 % 8
   let y := r (8 + h / 2^2 % 8)
@@ -110,6 +121,7 @@ private def compressed {width : Nat} (h : Nat) (r : Regs width) : Option (Regs w
   -- operation, or a shift with its high distance bit.
   let value ←
     if h / 2^10 = 0b100011 ∧ h / 2^5 % 4 = 3 then some (r d &&& y)
+    else if h / 2^10 = 0b100011 ∧ h / 2^5 % 4 = 0 then some (r d - y)
     else if h / 2^10 = 0b100011 ∧ h / 2^5 % 4 = 1 then some (r d ^^^ y)
     else if h / 2^10 = 0b100011 ∧ h / 2^5 % 4 = 2 then some (r d ||| y)
     else if h / 2^13 = 4 ∧ h / 2^10 % 4 = 0 ∧ 0 < amount ∧ amount < width then
@@ -118,6 +130,15 @@ private def compressed {width : Nat} (h : Nat) (r : Regs width) : Option (Regs w
       some ((r d).sshiftRight amount)
     else none
   return put r d value
+
+/-- Run a sequence of two-byte instructions up to the next block
+boundary. The public RV32IMAC subtraction tests a1 after ten bytes.
+An incomplete parcel or an unmodeled instruction rejects the block. -/
+def compressedBlock : List UInt8 → Regs 32 → Option (Regs 32)
+  | [], r => some r
+  | a :: b :: rest, r => do
+    compressedBlock rest (← compressed (parcel a b) r)
+  | _, _ => none
 
 /-- The low two bits distinguish a compressed instruction from the
 start of a longer one. Stop only at JALR x0, 0(x1) or C.JR x1 with

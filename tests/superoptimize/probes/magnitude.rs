@@ -160,6 +160,13 @@ pub mod traces {
         x.saturating_sub(y)
     }
 
+    // The RV32IMAC short blend can branch on overflow only when both
+    // signs are public. The speed objective still keeps the original.
+    #[superoptimize(size, constant_time)]
+    pub fn difference_public_size(#[public] x: i32, #[public] y: i32) -> i32 {
+        x.saturating_sub(y)
+    }
+
     /// Each of these probes has two independent secret inputs.
     #[superoptimize(speed, constant_time)]
     pub fn add_ct(x: i32, y: i32) -> i32 {
@@ -261,6 +268,7 @@ pub mod traces {
                 assert_eq!(subtract_mixed(x, y), difference);
                 assert_eq!(subtract_left_public(x, y), difference);
                 assert_eq!(subtract_public(x, y), difference);
+                assert_eq!(difference_public_size(x, y), difference);
             }
             for factor in 0..=u8::MAX {
                 let scaled = scale_baseline(x, factor);

@@ -61,7 +61,8 @@ Both use `black_box` to encourage LLVM to keep the branch. Check for
 both leaks because a compiler change could remove either one.
 
 ```sh
-for entry in magnitude_ct negate_ct add_ct scale_ct subtract_ct product15_ct product31_ct branch factor_branch; do
+for entry in magnitude_ct negate_ct add_ct scale_ct subtract_ct product15_ct product31_ct \
+             sum_xor sum_blend difference_xor difference_blend branch factor_branch; do
   case "$entry" in
     branch|factor_branch) object="$work/control.o" ;;
     *) object="$work/probes.o" ;;
@@ -78,13 +79,15 @@ done
 ```
 
 CI requires a single secure path for each attributed probe on both
-targets. The negative controls must still reveal each argument
-independently.
+targets. Both profiles keep LLVM's original sum and difference, so also
+check the XOR and blend candidates separately. The negative controls
+must still reveal each argument independently.
 
 ## Results
 
 These runs used rustc 1.101.0, LLVM 23.1.8, and BINSEC 0.11.2
-(`dfe4739`). They predate the subtraction and signed product checks.
+(`dfe4739`). The synthesized mask probes below exercise the expressions
+in [binary.rs](../probes/binary.rs) and [subtract.rs](../probes/subtract.rs).
 To check the four original Rust expressions too, include
 `baseline negate_baseline add_baseline scale_baseline` in the loop.
 
@@ -93,6 +96,10 @@ To check the four original Rust expressions too, include
 | `magnitude_ct` | Secure, 1 path | Secure, 1 path |
 | `negate_ct` | Secure, 1 path | Secure, 1 path |
 | `add_ct` | Secure, 1 path | Secure, 1 path |
+| `subtract_ct` | Secure, 1 path | Secure, 1 path |
+| `sum_xor` and `sum_blend` | Secure, 1 path each | Secure, 1 path each |
+| `difference_xor` and `difference_blend` | Secure, 1 path each | Secure, 1 path each |
+| `product15_ct` and `product31_ct` | Secure, 1 path each | Secure, 1 path each |
 | `scale_ct` | Secure, 1 path | Secure, 1 path |
 | `branch` | Branch leak, 2 paths | Branch leak, 2 paths |
 | `factor_branch` | Branch leak, 2 paths | Branch leak, 2 paths |

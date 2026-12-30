@@ -10,6 +10,7 @@ use syn::{
 
 mod binary;
 mod certificate;
+mod overflow;
 
 /// Search for a cheaper equivalent expression and emit a checked recipe.
 /// Import this attribute through the `superoptimize` crate.

@@ -7,7 +7,7 @@
 /// Broadcast this bit to select the correction in every bit position.
 pub fn sum_xor(x: i32, y: i32) -> i32 {
     let z = x.wrapping_add(y);
-    let m = ((z ^ x) & (z ^ y)) >> 31;
+    let m = ((x ^ z) & (y ^ z)) >> 31;
     z ^ (m & (z ^ (z >> 31) ^ i32::MIN))
 }
 
@@ -16,7 +16,7 @@ pub fn sum_xor(x: i32, y: i32) -> i32 {
 /// under complementary masks to let the compiler select an endpoint.
 pub fn sum_blend(x: i32, y: i32) -> i32 {
     let z = x.wrapping_add(y);
-    let m = ((z ^ x) & (z ^ y)) >> 31;
+    let m = ((x ^ z) & (y ^ z)) >> 31;
     (z & !m) ^ (m & ((z >> 31) ^ i32::MIN))
 }
 

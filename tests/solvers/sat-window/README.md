@@ -1,8 +1,8 @@
-# Synthesize a pi32v2 overflow check with shikaku-sat
+# Synthesize the overflow checks in superoptimize
 
 What should replace the three lines between the wrapping subtraction and the saturation correction? Give the solver the registers and the desired result. Let it choose the instructions.
 
-This is an offline experiment. It leaves the shipped optimizer, its profiles, and its proc macro unchanged. The solver and Lean files used here are from [Shikaku at bb22d36b](https://github.com/shikaku-lang/shikaku/tree/bb22d36ba9802026a1033d4e9a7e1c33fbf503aff23b1426b65539f6f11be66a).
+The [offline generator](src/main.rs) emits [the proc macro's Rust expressions](../../../rust/superoptimize-derive/src/overflow.rs) and the evidence used to check them. All eleven profiles can use the expressions. The register choices model the compact pi32v2 instructions. Other targets use rustc's register allocation. The solver runs during regeneration and CI, with no new dependency for users of the attribute.
 
 ## What changed?
 
@@ -27,11 +27,11 @@ Here r0 initially holds x, r1 holds y, and r2 holds z, the wrapped difference. T
 | Isolated signed subtraction on pi32v2 | Bytes | Static instructions including return |
 | --- | ---: | ---: |
 | Rust i32::saturating_sub | 28 | 12 |
-| Current XOR expression | 24 | 11 |
+| Previous XOR expression | 24 | 11 |
 | Generated Rust | 22 | 11 |
 | Reordered XOR expression | 22 | 11 |
 
-The existing input-dependent blend also costs 22 bytes and uses nine instructions in the upstream profile. It is ineligible when the operands are secret under the fixed-trace policy. The saving here is two bytes over the current fixed sequence. The synthesized addition ties its fixed counterpart at 22 bytes and 11 instructions.
+Using the mask in the blend also saves two bytes on pi32v2, from 22 to 20. The blend predicates a move on overflow. Either secret operand excludes it under the fixed-trace policy. Addition ties its earlier fixed counterpart at 22 bytes and 11 instructions. The [full measurements](../../superoptimize/probes/#can-subtraction-reuse-the-same-three-gates) include the separate RV32IMAC size and speed winners.
 
 In the subtraction probes, the only expression that needs changing to reproduce the result is the overflow mask. The tuple x holds (z, original x).
 
@@ -50,7 +50,15 @@ These are separate compilations of isolated functions. The order of two commutat
 4. Each operation acts on each bit independently. All eight triples of sign bits therefore suffice. For addition, require equal operand signs and a changed result sign to signal overflow. For subtraction, require opposite operand signs and a changed sign relative to x.
 5. Ask the CDCL solver about zero, one, two, and three slots. A satisfying assignment names a concrete sequence. Check every original clause and replay the instructions against a packed truth table. Save an LRAT refutation for each impossible length. An interrupted solve stops the experiment without a conclusion.
 
-Each operation first succeeds with 126 variables and 3,086 clauses. The solver never receives a list of whole programs. The three-slot search space has only 18^3 = 5,832 possibilities, so a direct loop would also be practical. This experiment measures the resulting code, not solver performance.
+Each operation first succeeds with 126 variables and 3,086 clauses. The solver never receives a list of whole programs. The three-slot search space has only 18^3 = 5,832 possibilities, so a direct loop would also be practical.
+
+The generator orders independent writes by destination and replays the result. It substitutes expressions for registers, putting the earlier comparison first. The macro uses exactly those tokens in a constant assertion and the live arithmetic. In the assertion, bit i of each byte represents the sign triple whose index is x + 2y + 4z. The output must be 0x18 for addition or 0x42 for subtraction.
+
+## What is minimal?
+
+The old four-byte XOR and the new two-byte XOR each count as one gate. Both overflow checks meet the three-gate lower bound. In this restricted instruction set, each update occupies two bytes. Lean proves the encoded six-byte witnesses have minimum length among windows computing the specified bit. The proof says nothing about a processor with an overflow flag, a different way to apply the correction, or an entire function's execution time.
+
+Separately, the compilation certificate compares the eligible implementations in one target profile. A new implementation can improve on yesterday's winner. The measurements must then change with the code.
 
 ## Reproduce offline
 
@@ -61,14 +69,13 @@ cargo test --offline --locked
 cargo run --release --offline --locked -- found
 ```
 
-The standalone archive includes a populated `found`. To compare a fresh run there, use these commands instead.
+Compare the generated module with the one compiled by Cargo. If it changes, review the expressions and remeasure the affected probes before updating the shipped file.
 
 ```sh
-cargo run --release --offline --locked -- trial
-diff -ru found trial
+diff -u ../../../rust/superoptimize-derive/src/overflow.rs found/overflow.rs
 ```
 
-Each result contains the ordered DIMACS instances, six LRAT refutations across the two operations, and two witnesses as assembly, binary code, and Rust. No cross compiler or Lean installation is needed to run the search.
+The same invocation generates the six length refutations, the stronger circuit refutation, their ordered DIMACS instances, and the two witnesses as assembly, binary code, and Rust. No cross compiler or Lean installation is needed to run the search.
 
 ## Check the proof
 
@@ -78,12 +85,9 @@ From the same crate directory, run the following with Lean 4.37.1. Use a subshel
 (
   set -e
   cd ../../../lean/superoptimize
-  export LEAN_PATH="$(mktemp -d)"
-  lean -DwarningAsError=true -o "$LEAN_PATH/Saturation.olean" Saturation.lean
-  lean -DwarningAsError=true -o "$LEAN_PATH/Subtract.olean" Subtract.lean
-  lean -DwarningAsError=true -o "$LEAN_PATH/Overflow.olean" Overflow.lean
-  lean -DwarningAsError=true -R pi32v2 -o "$LEAN_PATH/Window.olean" pi32v2/Window.lean
-  leanchecker --verbose Window
+  lake build
+  lake env lean --run Images.lean --synthesis ../../tests/solvers/sat-window/found
+  lake env leanchecker --verbose Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
 )
 ```
 
@@ -125,4 +129,4 @@ cmp found/subtract.bin target/reordered.bin
 cmp found/add.bin target/add.bin
 ```
 
-The observed windows contain register operations only. The arithmetic proof models the return value and excludes flags, interrupts, the return instruction, and timing. This experiment does not verify the compiler, the ISA implementation, or hardware constant time. The existing Shikaku subtraction predicate pins the old 24-byte form. Shipping the new result requires checking the new bytes, updating the target model and cost, and rerunning the cross-target and trace checks.
+The observed windows contain register operations only. The arithmetic proof models the return value and excludes flags, interrupts, the return instruction, and timing. The [Shikaku subtraction predicate](../../../superoptimize/pi32v2/subtract.shk) checks the 22-byte fixed sequence. Check the [attributed probes](../../superoptimize/probes/) separately. These results do not verify the compiler, the ISA implementation, or hardware constant time.

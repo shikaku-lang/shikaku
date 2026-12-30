@@ -18,7 +18,7 @@ pub const fn subtract_size(x: i32, y: i32) -> i32 {
 /// of x, the mask is all ones. Flip just the bits that need changing.
 pub fn difference_xor(x: i32, y: i32) -> i32 {
     let z = x.wrapping_sub(y);
-    let m = ((x ^ z) & (x ^ y)) >> 31;
+    let m = ((y ^ x) & (x ^ z)) >> 31;
     z ^ (m & (z ^ (z >> 31) ^ i32::MIN))
 }
 
@@ -26,7 +26,7 @@ pub fn difference_xor(x: i32, y: i32) -> i32 {
 /// predicate the selection. Keep this as a control for the fixed trace.
 pub fn difference_regrouped(x: i32, y: i32) -> i32 {
     let z = x.wrapping_sub(y);
-    let m = ((x ^ z) & (x ^ y)) >> 31;
+    let m = ((y ^ x) & (x ^ z)) >> 31;
     let endpoint = (z >> 31) ^ i32::MIN;
     z ^ (m & (z ^ endpoint))
 }
@@ -34,7 +34,7 @@ pub fn difference_regrouped(x: i32, y: i32) -> i32 {
 /// Either keep all of z or select all of the endpoint.
 pub fn difference_blend(x: i32, y: i32) -> i32 {
     let z = x.wrapping_sub(y);
-    let m = ((x ^ z) & (x ^ y)) >> 31;
+    let m = ((y ^ x) & (x ^ z)) >> 31;
     (z & !m) ^ (m & ((z >> 31) ^ i32::MIN))
 }
 

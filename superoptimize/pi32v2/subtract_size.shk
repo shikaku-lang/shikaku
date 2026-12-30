@@ -1,0 +1,44 @@
+// The shorter subtraction tests the sign of r1 to decide whether to
+// copy the wrapped difference. Either input can change that decision.
+// A constant-time request can use this probe only for two public inputs.
+struct Probe {
+    code: [u8; 20],
+}
+
+predicate subtract_size(p: Probe) {
+    let bits [
+        // Save x - y in r2. The two XORs compare the signs of x and y,
+        // then of x and the difference. AND leaves the overflow bit in
+        // r1, freeing r0 to hold the saturation limit.
+        10: u8, 30: u8,                         // r2 = r0 - r1
+        9: u8, 25: u8,                          // r1 ^= r0
+        40: u8, 25: u8,                         // r0 ^= r2
+        1: uint<1>, changed: uint<3>, 0: uint<1>, overflow: uint<3>,
+        25: u8,                                 // r1 &= r0
+
+        // On overflow the sign is reversed. Replicate it and flip the
+        // top bit to select MAX for a negative difference, MIN otherwise.
+        1: uint<1>, difference: uint<3>, 1: uint<1>, limit: uint<3>,
+        5: uint<3>, count: uint<5>,              // r0 = r2 >>> 31
+        56: u8, 63: u8,                         // r0 ^= 0x80000000
+
+        // The signed comparison uses a zero immediate. The top two
+        // fields of the last byte encode one then instruction and no
+        // else instructions. The return always runs.
+        3: uint<4>, 0: uint<1>, tested: uint<3>, 237: u8,
+        0: u8, 0: uint<2>, 0: uint<2>, 0: uint<4>, // ifs (r1 >= 0)
+        32: u8, 22: u8,                         //     r0 = r2
+        128: u8, 0: u8,                         // rts
+    ] = p.code;
+
+    require changed == 0;
+    require overflow == 1;
+    require difference == 2;
+    require limit == changed;
+    require count == 31;
+    require tested == overflow;
+}
+
+entry subtract_size {
+    p.code = bytes:0;
+}

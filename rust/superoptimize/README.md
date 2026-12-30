@@ -18,8 +18,10 @@ meantime, we want to see how it performs in a few toy applications.
 At compile time, the `superoptimize` attribute searches for a cheaper
 way to compute the same integer result. It runs on the build host,
 emits ordinary Rust, and works with `no_std`. Rust checks a compilation
-certificate in the expansion. Cargo consumers need neither Lean nor
-a SAT solver.
+certificate in the expansion. We synthesize the bitwise overflow
+checks for signed addition and subtraction offline with
+[`shikaku-sat`](https://crates.io/crates/shikaku-sat).
+Cargo consumers need neither Lean nor a SAT solver.
 
 ## What does one extra bit buy us?
 
@@ -193,8 +195,24 @@ to answer four separate questions.
   checked source on every input byte string.
   The [checker](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Source.lean)
   also requires an exact match with the bytes in the return-value
-  proof. Each of the 66 proofs covers every valid input under a small
+  proof. Each of the 68 proofs covers every valid input under a small
   model of the instructions and argument locations.
+
+## What does the SAT solver choose?
+
+The [generator](https://github.com/shikaku-lang/shikaku/tree/main/tests/solvers/sat-window)
+fixes the wrapping operation and the final saturation correction.
+Between them it chooses AND, OR, or XOR and two registers per instruction.
+For `z = x.wrapping_sub(y)` it found `(y ^ x) & (x ^ z)`. Evaluating
+the left comparison first lets pi32v2 overwrite `y` while `x` is still
+available. The fixed subtraction probe shrank from 24 to 22 bytes.
+
+One run produces the [Rust expressions](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-derive/src/overflow.rs)
+used by the macro and LRAT proofs for shorter sequences. CI regenerates
+the module, checks the proofs against independently constructed clauses,
+and matches both pi32v2 witnesses to their proved instruction bytes.
+Other targets lower the same expressions through rustc. The host still
+selects among measured implementations, including the original.
 
 There is also a [minimum over a whole family of circuits](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Overflow.lean).
 Let `sx` and `sy` be the sign bits of two operands and `sz` the sign bit
@@ -207,6 +225,13 @@ already report overflow in a flag. The same lower bound holds for
 subtraction. If `x + y` wraps to `z`, then `z - y` wraps back to `x`
 with the same overflow bit. Swapping those two input wires costs
 no gates.
+
+Both the old and new subtraction checks use three gates. The former
+used a four-byte XOR and two two-byte operations. The
+[byte-count proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/pi32v2/Window.lean)
+shows that six bytes suffice and are minimal for the overflow bit
+using the compact register operations. It leaves open whether a
+different implementation of the entire function could do better.
 
 We still need to connect the Rust macro's parsing, search, and code
 generation to these proofs. We also rely on the Shikaku frontend,
@@ -335,6 +360,12 @@ Choose an objective for each function.
   cycles in your application before drawing conclusions about speed.
 - `#[superoptimize(none)]` passes a function through for comparison.
 
+The first eligible entry wins a tie. We test the measured tables so
+that among equal instruction counts, `speed` picks the smallest encoding.
+Among equal byte counts, `size` picks the fewest instructions. For
+example, RV32IMAC negation takes five instructions with either correction.
+XOR occupies 12 bytes and ADD occupies 14, so both objectives pick XOR.
+
 The search chooses an expression for each target. When profiles disagree,
 `cfg` selects the winner in the caller's crate. For targets outside the
 model, ordinary requests use a portable fallback.
@@ -373,6 +404,12 @@ profile, declaring both public admits a 20-byte implementation with
 conditional execution. Keeping either operand secret selects a 22-byte
 implementation with a fixed trace. In `scale`, marking `factor`
 public still requires the trace to be independent of `x`.
+
+For RV32IMAC subtraction, marking both operands public lets `size`
+choose a 24-byte implementation that branches on overflow. The
+26-byte original uses one fewer instruction and wins for `speed`.
+With either operand secret, both objectives choose the 30-byte
+fixed sequence.
 
 ```rust
 # #[cfg(any(target_arch = "x86_64", all(target_arch = "aarch64", target_endian = "little")))]
@@ -550,8 +587,11 @@ if the function is never called. An ordinary portable fallback reuses
 the pi32v2 choice and only certifies it against that reference profile.
 `none` skips both search and verification.
 
-The assertion checks selection before LLVM runs. It relies on the
-macro translating the source and emitting the named recipe correctly.
+When a recipe uses a synthesized mask, a second `const` assertion
+evaluates the emitted expression on all eight triples of sign bits
+packed into a byte. This works because the three bitwise operators
+act independently on each bit. We still rely on the macro to recognize
+the source and emit the surrounding arithmetic correctly.
 The [Lean checker](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
 separately certifies the isolated functions after code generation.
 Neither check covers an arbitrary caller's final binary.
