@@ -290,6 +290,61 @@ shows why satisfying the derived demands is equivalent to satisfying
 the original request. The two-update bound excludes the prefix. The
 ordinary three-update selector starts with different registers.
 
+### When is preserving information enough?
+
+Try synthesizing the signed addition overflow test, `0x18`. If our
+first update is `X &= Z`, rows 2 and 3 both become `(0, 1, 0)`. Only
+row 3 should signal overflow. We can abandon this prefix and every
+extension of it. We only needed two rows to demonstrate the mistake.
+
+What if we try every pair and find no conflict? For a general machine,
+this tells us that *some function* of the live registers gives the
+answer. We may lack the instructions to compute it. For example,
+the original registers distinguish all eight rows, but even then we
+cannot compute the function `0x01`. It requires one on three zeros.
+
+For this machine we can say exactly when the converse holds.
+
+1. Start with a target that returns zero on three zeros. Every prefix
+   of AND, OR, and XOR updates leaves those zeros intact.
+2. Give each reachable register triple its required answer. The pair
+   test guarantees that every input reaching that triple agrees. In
+   particular, any input that reaches three zeros must want zero.
+3. Fill the unreachable rows with zero. The resulting complete truth
+   table has bit zero clear. We already have a program of at most
+   five updates for every such table.
+
+So **five remaining updates suffice for every prefix that passes the
+test**. [`prefix_complete`](../lean/superoptimize/BooleanPrefix.lean)
+proves this for prefixes of arbitrary length. For registers supplied
+by the caller, `finish_iff` retains the separate check on the all-zero
+state. The caller could have used operations outside our grammar.
+
+How much does this prune? The [Rust test](../rust/superoptimize/tests/prefixes.rs)
+counts every program of each exact length, including redundant updates.
+A state here is the pair of complete truth tables in X and Y. Z stays
+fixed. A viable state admits some suffix, with no tighter budget imposed.
+
+| Updates | Programs | Viable programs | Distinct states | Viable states |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 18 | 8 | 15 | 5 |
+| 2 | 324 | 68 | 127 | 18 |
+| 3 | 5,832 | 600 | 746 | 51 |
+| 4 | 104,976 | 5,472 | 2,907 | 153 |
+| 5 | 1,889,568 | 51,608 | 6,669 | 397 |
+
+Suppose the **whole program** must fit in three updates. Of the 18
+possible first instructions, eight preserve enough information.
+Only two leave a two-update finish, `X ^= Z` and `Y ^= Z`.
+
+Compare `X ^= Y` with `X ^= Z`. Both are reversible, so both keep
+all eight rows distinct. After `X ^= Z` we can finish with `Y ^= Z`
+and `X &= Y`. After `X ^= Y` the shortest suffix costs three updates.
+The partition tells us which answers we can still distinguish.
+[`budget_iff`](../lean/superoptimize/BooleanPrefix.lean) shows why
+comparing the returned length with the remaining budget settles
+whether **any** suffix fits.
+
 ### Where have we seen this byte before?
 
 In a bitmap operation, let X be the destination pixel, Y the source
@@ -1026,17 +1081,21 @@ Hunt, Sands, and Stucki give a common language for all three rows in
 Information*, section 2.1, Proposition 1](https://arxiv.org/pdf/2211.10099#page=6).
 Say A reveals at most as much as B if agreement on B implies
 agreement on A. Equivalently, we can recover A by applying a
-function to B. Read the last column as A and the middle column
-as B. For the optimizer this puts a *lower* bound on what the
-registers must remember. For the policy it puts an *upper* bound
-on what the replies may reveal.
+function to B. The [Lean theorem `determines_iff`](../lean/superoptimize/Dependency.lean)
+uses a default answer outside the image of B. Read the last column
+as A and the middle column as B. For the optimizer this puts a *lower*
+bound on what the registers must remember. For the policy it puts an
+*upper* bound on what the replies may reveal.
 
 In the last row, the returned **values** can legitimately differ.
 The arithmetic check still has to prove the right value for each run.
 A search that merges two candidates solely because they compute the
 same value could discard the only one with an acceptable trace.
 The [selection policy](../superoptimize/policy.shk) filters candidates
-by disclosure before comparing costs. The [BINSEC probes](../tests/superoptimize/binsec/)
+by disclosure before comparing costs. In the [RV32IMAC subtraction proof](../lean/superoptimize/README.md#can-we-justify-a-trace-label-from-the-instructions)
+the blend's branch can reveal either operand's influence on overflow.
+The XOR correction returns the same arithmetic result with an empty
+conditional branch trace. The [BINSEC probes](../tests/superoptimize/binsec/)
 check specific compiled functions under a trace model. Hardware timing
 and the behavior of an arbitrary linked caller require separate evidence.
 
@@ -1073,7 +1132,9 @@ of programs. Here is one possible division of work.
 1. **Before compilation**, prove a rule for rejecting a prefix. If
    two admitted input rows agree on the complete live state and need
    different results, no deterministic suffix using only that state
-   can be correct.
+   can be correct. [`Determines.before` and `Determines.sample`](../lean/superoptimize/Dependency.lean)
+   justify pruning even when the conflict appeared on a sample. A
+   successful test on that sample cannot certify the unseen inputs.
 2. **During synthesis**, let the search propose the two rows. A checker
    can replay just the prefix on both and evaluate the independent
    specification. Reject a bad prefix and all its extensions. If the

@@ -180,7 +180,11 @@ to answer four separate questions.
   picks a permitted candidate of minimum cost from the supplied list, or
   reports that none qualifies. In the model, a successful certificate
   check implies the scan would pick the same entry, including on ties.
-  The host supplies the list, costs, and trace classifications.
+  The host supplies the list, costs, and trace classifications. For
+  the RV32IMAC subtraction blend and XOR correction, a [separate proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/riscv/Disclosure.lean)
+  connects the constant-time filter to the conditional branches in
+  the decoded bodies. Either operand can change the blend's branch
+  direction. The XOR correction has no conditional branches.
   The [probes](https://github.com/shikaku-lang/shikaku/tree/main/tests/superoptimize/probes)
   use the attribute's emitter for each correction, even when it loses.
   The cost test counts bytes and instructions before linking. It does

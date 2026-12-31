@@ -908,6 +908,28 @@ mod tests {
     }
 
     #[test]
+    fn rv32imac_subtraction_labels_match_the_branch_proof() {
+        // Check both inputs to the policy, including the losing recipe.
+        // The Lean model in riscv/Disclosure.lean observes the direction
+        // of the blend's BGE. Either operand can change that direction.
+        // The XOR correction has no conditional branch.
+        let candidates = PROFILES[Target::Rv32imac as usize].difference;
+        let request = Request {
+            operation: Operation::Difference,
+            goal: Goal::Size,
+            constant_time: true,
+            public_input: false,
+        };
+        for (recipe, observes) in [(Recipe::Blend, true), (Recipe::Xor, false)] {
+            let &(_, cost) = candidates.iter().find(|(r, _)| *r == recipe).unwrap();
+            let facts = request.inputs(cost, u64::MAX);
+            assert!(facts.c.known);
+            assert_eq!(facts.c.observes_input, observes);
+            assert_eq!(facts.fits(), !observes);
+        }
+    }
+
+    #[test]
     fn public_inputs_change_the_cheapest_admissible_recipe() {
         let optimizer = Optimizer::new().unwrap();
         let candidates = [

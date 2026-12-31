@@ -91,9 +91,10 @@ theorem run_row (p : List (Fin 18)) (x y z : Bool) :
   have h := congrArg Prod.fst (fold_row (index x y z) p initial)
   cases x <;> cases y <;> cases z <;> exact h
 
-/-- Odd masks are impossible. Bit zero records the answer for three
-zero inputs, and no available operation can make a one from zeros. -/
-theorem preserves_zero (p : List (Fin 18)) : (run p).1.toNat % 2 = 0 := by
+/-- A suffix can read both writable registers, so we need to know
+that both bits stay clear on the all-zero input. -/
+theorem zero_row (p : List (Fin 18)) :
+    ((run p).1.toNat.testBit 0, (run p).2.toNat.testBit 0) = (false, false) := by
   -- No matter which operands are chosen, the first step leaves the
   -- two writable registers clear. The suffix starts in the same state.
   have zeros : ∀ l : List (Fin 18), runRow l false false false = (false, false) := by
@@ -104,10 +105,13 @@ theorem preserves_zero (p : List (Fin 18)) : (run p).1.toNat % 2 = 0 := by
       have h : rowStep false (false, false) i = (false, false) := by simp [rowStep]
       simpa only [runRow, List.foldl_cons, h] using ih
 
-  -- The Boolean result on that triple is exactly the low bit of X.
-  have h := run_row p false false false
-  rw [zeros, show index false false false = 0 from rfl, Nat.testBit_zero] at h
-  simp at h
+  exact (fold_row 0 p initial).trans (zeros p)
+
+/-- Odd masks are impossible. Bit zero records the answer for three
+zero inputs, and no available operation can make a one from zeros. -/
+theorem preserves_zero (p : List (Fin 18)) : (run p).1.toNat % 2 = 0 := by
+  have h := congrArg Prod.fst (zero_row p)
+  simp [Nat.testBit_zero] at h
   omega
 
 /-! ## Which outputs can short programs reach? -/

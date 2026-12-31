@@ -90,25 +90,29 @@ theorem rv32imac_subtract_size_overflow (r : Regs 32) :
 the B-immediate are 6 and its higher bits are zero. The branch target
 is therefore 12 bytes from the start of the four-byte instruction,
 eight bytes past the start of the fallthrough block. Both paths must
-reach a return with no trailing data. -/
-def rv32imacSubtractSizeResult (bytes : List UInt8) (r : Regs 32) : Option Int := do
+reach a return with no trailing data. Keep the branch decision beside
+the result so the disclosure and value proofs observe the same run. -/
+def rv32imacSubtractSizeExec (bytes : List UInt8) (r : Regs 32) : Option (Bool × Int) := do
   let s ← compressedBlock (bytes.take 10) r
   let 0x63 :: 0xd6 :: 0x05 :: 0x00 :: tail := bytes.drop 10 | none
-  if (s 11).msb then run true tail s else run true (tail.drop 8) s
+  let taken := !(s 11).msb
+  let result := if taken then run true (tail.drop 8) s else run true tail s
+  result.map fun value => (taken, value)
 
 /-- The [size probe](../../../superoptimize/rv32imac/subtract_size.shk)
 returns the unmodified difference when the branch is taken. The other
 path adds MIN to the arithmetic sign mask, giving MIN for a wrapped
 nonnegative difference and MAX for a wrapped negative difference. -/
-theorem rv32imac_subtract_size_correct (r : Regs 32) :
-    rv32imacSubtractSizeResult rv32imacSubtractSizeCode r =
-      some (clamp ((r 10).toInt - (r 11).toInt)) := by
+theorem rv32imac_subtract_size_exec (r : Regs 32) :
+    rv32imacSubtractSizeExec rv32imacSubtractSizeCode r =
+      some (!((r 10).ssubOverflow (r 11)), clamp ((r 10).toInt - (r 11).toInt)) := by
   let x := r 10
   let y := r 11
   let z := x - y
   let comparisons := (y ^^^ x) &&& (x ^^^ z)
-  change (if comparisons.msb then some (z.sshiftRight 31 + BitVec.intMin 32).toInt
-    else some z.toInt) = some (clamp (x.toInt - y.toInt))
+  change (if !comparisons.msb then some z.toInt
+    else some (z.sshiftRight 31 + BitVec.intMin 32).toInt).map (fun v => (!comparisons.msb, v)) =
+      some (!(x.ssubOverflow y), clamp (x.toInt - y.toInt))
 
   -- BGE skips the correction for a nonnegative comparison word.
   -- On the other path C.ADD flips just the most significant bit
@@ -119,7 +123,17 @@ theorem rv32imac_subtract_size_correct (r : Regs 32) :
     rw [Saturation.endpoint, Saturation.sign]
     split <;> decide
   rw [flag, limit, ← Saturation.sub_overflow]
-  split <;> rfl
+  cases x.ssubOverflow y <;> rfl
+
+/-- The return-value probe ignores which path supplied the answer. -/
+def rv32imacSubtractSizeResult (bytes : List UInt8) (r : Regs 32) : Option Int :=
+  (rv32imacSubtractSizeExec bytes r).map Prod.snd
+
+theorem rv32imac_subtract_size_correct (r : Regs 32) :
+    rv32imacSubtractSizeResult rv32imacSubtractSizeCode r =
+      some (clamp ((r 10).toInt - (r 11).toInt)) := by
+  rw [rv32imacSubtractSizeResult, rv32imac_subtract_size_exec]
+  rfl
 
 def rv64gcSubtractCode : List UInt8 :=
   [0x3b, 0x06, 0xb5, 0x40, 0xa9, 0x8d, 0x31, 0x8d, 0xb7, 0x06, 0x00, 0x80,

@@ -103,6 +103,38 @@ affect both. The VM comparison builds the input tables independently.
 Rust checks the decision at each expansion. The host still has to emit
 the arithmetic it named.
 
+## Can we justify a trace label from the instructions?
+
+Consider just conditional branches in the two RV32IMAC subtraction
+corrections. The [blend decoder](riscv/Subtract.lean) records the
+direction of the branch that selects the path as well as the result.
+The branch skips the saturation correction when subtraction fits.
+
+| Left | Right | Branch |
+| --- | --- | --- |
+| MIN | 1 | Fall through |
+| MIN | 0 | Taken |
+| 0 | 1 | Taken |
+
+Hold either operand fixed and vary the other. The branch can change,
+so disclosing only one operand cannot justify the `Input` recipe.
+When both are public, the signed overflow predicate determines the
+branch for every incoming register file. The `Fixed` XOR correction
+uses only straight-line arithmetic and a return.
+
+[`rv32imac_subtract_decision`](riscv/Disclosure.lean) applies the
+[same dependency theorem](Dependency.lean) as the Boolean prefix proof.
+For a constant-time request the policy VM admits either of these
+candidates exactly when its conditional branch trace is a function
+of the public operands and its requested cost fits the limit. The
+theorem covers both goals, all four disclosure choices, and arbitrary
+costs. A [Rust regression test](../../rust/superoptimize-core/src/search.rs)
+checks the profile's two trace flags at the policy boundary.
+
+This proves a statement about the named instruction bodies and this
+observation model. It excludes the original compiler implementation,
+the return target, the surrounding caller, and hardware timing.
+
 ## Is every program in the Boolean table shortest?
 
 Suppose X and Y contain words and Z selects one bit from each pair.
@@ -154,6 +186,17 @@ therefore implement the same selection for this caller.
 - `blendFrom` connects the macro's columns to the required rows.
   `blendOptimal` proves that the selected two steps are minimal even
   among all programs free to disagree on the missing rows.
+
+The [general dependency theorem](Dependency.lean) characterizes when
+the requested result is a function of the live state. It gives no
+instruction bound on its own. For the Boolean grammar, `finish_iff`
+adds one restriction. If the live registers are all zero, the required
+answer must be zero. We can fill every unreachable row with zero and
+use a complete table entry of length at most five. For a prefix in
+this grammar and a zero-preserving target, `prefix_complete` shows
+that agreement on equal states already enforces the restriction.
+The [overflow example](../../docs/SUPEROPTIMIZATION.md#when-is-preserving-information-enough)
+shows why a tighter budget still needs the shortest suffix.
 
 These theorems cover the Lean search model. The Rust tests compare
 all 65,536 target and care pairs against direct execution of the table.

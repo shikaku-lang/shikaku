@@ -1,4 +1,5 @@
 import BooleanCare
+import Dependency
 
 /-!
 # When can a suffix still produce the requested answer?
@@ -128,6 +129,95 @@ theorem optimalFrom (target : UInt8) (c : Columns) :
 /-- info: 'Superoptimize.Boolean.optimalFrom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms optimalFrom
+
+/-! ## When does the information test suffice? -/
+
+/-- For a tight budget, compare it with the length of the shortest
+suffix. Any competitor that fits is an upper bound on that length. -/
+theorem budget_iff (target : UInt8) (c : Columns) (budget : Nat) :
+    (∃ p, lookupFrom target c = some p ∧ p.length ≤ budget) ↔
+      ∃ q, ComputesFrom q target c ∧ q.length ≤ budget := by
+  have spec := optimalFrom target c
+  cases found : lookupFrom target c with
+  | none =>
+    rw [found] at spec
+    simp [spec]
+  | some p =>
+    rw [found] at spec
+    simp only [Option.some.injEq]
+    constructor
+    · rintro ⟨_, rfl, fits⟩
+      exact ⟨_, spec.1, fits⟩
+    · rintro ⟨q, ok, fits⟩
+      exact ⟨p, rfl, Nat.le_trans (spec.2 q ok) fits⟩
+
+/-- Two obstacles can prevent completion. Equal live states must
+require equal answers. Also the live all-zero state cannot yield one,
+even if exactly one original row reaches it. Together these conditions
+guarantee a suffix within five steps, the bound for the complete table. -/
+theorem finish_iff (target : UInt8) (c : Columns) :
+    (∃ p, lookupFrom target c = some p ∧ p.length ≤ 5) ↔
+      Determines c.row (fun i => target.toNat.testBit i) ∧
+      ∀ i, c.row i = 0 → target.toNat.testBit i = false := by
+  rw [budget_iff]
+  constructor
+  · rintro ⟨p, correct, _⟩
+    -- The output on an original input is just a lookup at its live
+    -- row in the suffix's complete truth table.
+    have atRow (i : Fin 8) :
+        (run p).1.toNat.testBit (c.row i) = target.toNat.testBit i := by
+      rw [Columns.row, run_row]
+      exact correct i
+    refine ⟨(determines_iff ..).mpr ⟨(run p).1.toNat.testBit, atRow⟩, ?_⟩
+    intro i eq
+    rw [← atRow i, eq]
+    exact congrArg Prod.fst (zero_row p)
+  · rintro ⟨same, zero⟩
+    -- Choose zero on every unreachable row. The resulting table has
+    -- an even index, so the existing witness theorem applies.
+    let m := demands target c true
+    have clear : m.toNat.testBit 0 ≠ true := by
+      intro h
+      obtain ⟨i, one, eq⟩ := (demands_iff target c true 0).mp h
+      simp [zero i eq] at one
+    have even : m.toNat % 2 = 0 := by
+      simp [Nat.testBit_zero] at clear
+      omega
+    obtain ⟨p, _, value, len⟩ := witness m even
+
+    -- A one in this table may come from a different original input.
+    -- The dependency makes every such representative safe to use.
+    have correct : ComputesFrom p target c := by
+      intro i
+      rw [← run_row, value]
+      apply Bool.eq_iff_iff.mpr
+      rw [demands_iff]
+      exact ⟨fun ⟨j, one, eq⟩ => (same j i eq).symm.trans one, fun h => ⟨i, h, rfl⟩⟩
+    have bound : p.length ≤ 5 := by
+      rw [len, lower]
+      repeat' first | decide | split
+    exact ⟨p, correct, bound⟩
+
+/-- For registers produced by this grammar, input zero already reaches
+state zero. If the target preserves zero, agreement on equal states
+therefore enforces the second condition of `finish_iff` automatically. -/
+theorem prefix_complete (pre : List (Fin 18)) (target : UInt8)
+    (clear : target.toNat.testBit 0 = false) :
+    let c : Columns := ⟨(run pre).1, (run pre).2, 0xf0⟩
+    (∃ p, lookupFrom target c = some p ∧ p.length ≤ 5) ↔
+      Determines c.row (fun i => target.toNat.testBit i) := by
+  intro c
+  have origin : c.row 0 = 0 := by
+    have h := zero_row pre
+    simp only [c, Columns.row, Fin.val_zero]
+    rw [(Prod.mk.inj h).1, (Prod.mk.inj h).2]
+    decide
+  rw [finish_iff]
+  exact ⟨And.left, fun same => ⟨same, fun i eq => (same i 0 (eq.trans origin.symm)).trans clear⟩⟩
+
+/-- info: 'Superoptimize.Boolean.prefix_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms prefix_complete
 
 /-- The selector has columns word = 0xaa, limit = 0xcc, and mask = 0xf0.
 Clearing the word under the mask leaves 0x0a. The live registers now hold
