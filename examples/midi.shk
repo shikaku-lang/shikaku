@@ -1,0 +1,33 @@
+// Does this complete MIDI 1.0 Note On message start a note?
+//
+// In hex, 90 3C 40 strikes middle C. Change the last byte to 00 and
+// the same key is released. A receiver that checks only the 9 in 90
+// would start another note instead.
+//
+// The first byte holds the Note On tag and a zero-based channel.
+// Each data byte has a zero high bit and seven bits of payload.
+// A different tag or a set high bit fails recognition. Velocity zero
+// belongs to the format and must reach the Boolean decision.
+predicate starts_note(message: [u8; 3]) {
+    let bits [
+        9: uint<4>, channel: uint<4>,
+        0: uint<1>, note: uint<7>,
+        0: uint<1>, velocity: uint<7>,
+    ] = message;
+
+    require velocity != 0;
+}
+
+// The host supplies the three original bytes in one slot. Both the
+// predicate and the Rust decoder must see exactly this message.
+struct Packet {
+    message: [u8; 3],
+}
+
+predicate check(p: Packet) {
+    require starts_note(p.message);
+}
+
+entry check {
+    p.message = bytes:0;
+}

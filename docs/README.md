@@ -128,7 +128,9 @@ Pick one question and follow it across that boundary.
 - [Arithmetic](ARITHMETIC.md) checks a quota without overflowing a word
   and traces the [range checks](ARITHMETIC.md#narrow-inputs) on narrow fields.
 - [Destructuring binary data](BINARY.md) reads a count across two bytes,
-  decodes an AArch64 instruction, and checks a pi32v2 rewrite.
+  decodes an AArch64 instruction, and checks a pi32v2 rewrite. Try
+  [checking a Rust MIDI decoder](BINARY.md#does-this-message-start-a-note)
+  against a predicate on every Note On message.
 - [Grammar](GRAMMAR.md) specifies Shikaku v0.2 source (`.shk`), bytecode
   (`.shkc`), and execution limits.
 - [Design](DESIGN.md) maps the ShellGuard inputs to slots and identifies

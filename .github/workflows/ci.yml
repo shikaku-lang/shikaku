@@ -102,6 +102,7 @@ jobs:
         run: |
           lake env lean -DwarningAsError=true --run CheckNamedPatterns.lean
           lake env lean -DwarningAsError=true --run CheckPatterns.lean
+          lake env lean -DwarningAsError=true --run Main.lean compile ../examples/midi.shk ../midi.shkc
           lake env lean -DwarningAsError=true --run Main.lean inspect ../frame.shkc
           if lake env lean --run Main.lean bindings ../examples/frame.shk .lake/unsupported.rs 2>.lake/rejection; then
             echo "unexpectedly generated scalar bindings for binary patterns"
@@ -518,6 +519,7 @@ jobs:
           SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
           SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
           SHIKAKU_FRAME_FILE=../frame.shkc SHIKAKU_FRAMED_ADD_FILE=../framed-add.shkc cargo +stable test --locked --test binary_patterns -- --include-ignored
+          cargo +stable run --release --locked --example midi -- ../midi.shkc
           cargo +stable test --locked --test tuf -- --include-ignored
 
   aeneas:
