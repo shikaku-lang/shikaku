@@ -1,3 +1,4 @@
+import Shikaku.Agreement
 import Shikaku.Aot
 import Shikaku.Bindings
 import Shikaku.ByteCorrect
@@ -58,7 +59,9 @@ The names below give several ways to explore the language.
   checks the file before admitting any inputs. [Interface](Shikaku/Interface.lean)
   encodes the nominal identities absent from the bytecode formats.
   [PatternVM](Shikaku/PatternVM.lean) adds recognition before the
-  decision. [PatternProof](Shikaku/PatternProof.lean) relates field
+  decision. [Agreement](Shikaku/Agreement.lean) keeps the names of
+  captured integers beside the program for exhaustive Rust tests.
+  [PatternProof](Shikaku/PatternProof.lean) relates field
   extraction to the original bit-level model. [PatternKeys](Shikaku/PatternKeys.lean)
   checks the captured views against their inferred contracts.
   [ByteLower](Shikaku/ByteLower.lean) recovers the scalar instructions

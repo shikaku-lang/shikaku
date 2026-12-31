@@ -1,3 +1,4 @@
+import Shikaku.Agreement
 import Shikaku.Aot
 import Shikaku.ByteFrontend
 import Shikaku.Interface
@@ -14,6 +15,7 @@ lake env lean --run Main.lean inspect .lake/grant.shkc
 lake env lean --run Main.lean specialize .lake/grant.shkc .lake/grant.rs
 lake env lean --run Main.lean aot ../examples/quota.shk .lake/quota_aot.rs
 lake env lean --run Main.lean bindings ../examples/status.shk .lake/status_bindings.rs
+lake env lean --run Main.lean agreement ../examples/midi.shk ../examples/midi.shk.agreement
 lake env lean --run Main.lean interface ../examples/status.shk .lake/status.shki
 lake env lean --run Main.lean wasm .lake/grant.shkc .lake/grant.wasm
 ```
@@ -33,6 +35,10 @@ cargo run --locked --manifest-path ../rust/Cargo.toml --example eval -- \
 Expect `allow`. The grant started at tick 10, so its age at tick 39 is
 29 ticks. Change 39 to 40 and the age reaches the 30-tick lifetime.
 The evaluator prints `deny` and exits with status 1.
+
+In the [agreement fixture](Shikaku/Agreement.lean), `message 3` gives
+the name and byte length of the Rust input. `253:velocity` connects
+the last field of the MIDI message to the local word used in the rule.
 
 The driver chooses files and reports errors. The [compiler](Shikaku/Frontend.lean)
 and [specializer](Shikaku/Specialize.lean) operate on values in memory.
@@ -197,8 +203,9 @@ private def writeBinary (input output : String)
 
 /-- `check` validates named source without asking a backend to emit
 it. `aot`, `bindings`, and `interface` need named source to recover nominal
-types. The compiler accepts either syntax. Inspection accepts all three
-formats, while Rust and Wasm specialization require marker 01. -/
+types. `agreement` needs it for input and capture names. The compiler
+accepts either syntax. Inspection accepts all three formats, while Rust
+and Wasm specialization require marker 01. -/
 def main (args : List String) : IO Unit := do
   match args with
   | ["check", input] =>
@@ -215,6 +222,11 @@ def main (args : List String) : IO Unit := do
     match Rust.bindings (← readSource input) with
     | .error msg => throw <| IO.userError s!"{input}: {msg}"
     | .ok moduleText => IO.FS.writeFile output moduleText
+
+  | ["agreement", input, output] =>
+    match agreement (← readSource input) with
+    | .error msg => throw <| IO.userError s!"{input}: {msg}"
+    | .ok fixture => IO.FS.writeBinFile output fixture.toUTF8
 
   | ["compile", input, output] => writeBinary input output compileProgram
   | ["interface", input, output] => writeBinary input output Surface.interfaceBytes
@@ -242,4 +254,4 @@ def main (args : List String) : IO Unit := do
 
   | _ =>
     throw <| IO.userError
-      "usage: lake env lean --run Main.lean (check INPUT | compile INPUT OUTPUT | interface INPUT OUTPUT | bindings INPUT OUTPUT | aot INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"
+      "usage: lake env lean --run Main.lean (check INPUT | compile INPUT OUTPUT | agreement INPUT OUTPUT | interface INPUT OUTPUT | bindings INPUT OUTPUT | aot INPUT OUTPUT | inspect FILE | specialize INPUT OUTPUT | wasm INPUT OUTPUT)"

@@ -44,6 +44,20 @@ pub mod bindings {
     pub type u128 = ();
 
     include!("fixtures/status_bindings.rs");
+
+    // The receiver must see all 16 channels and all 128 x 128 data pairs,
+    // even when the caller gives primitive types and `core` other meanings.
+    #[cfg(feature = "verify")]
+    #[test]
+    fn agreement_uses_the_callers_receiver() {
+        let count = std::cell::Cell::new(0u32);
+        let receiver = |[_, _, velocity]: [std::primitive::u8; 3]| {
+            count.set(count.get() + 1);
+            velocity != 0
+        };
+        shikaku::assert_agrees!("examples/midi.shk", receiver);
+        assert_eq!(count.get(), 16 * 128 * 128);
+    }
 }
 
 #[test]

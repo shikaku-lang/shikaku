@@ -7,7 +7,7 @@
 
 A `no_std` interpreter for Shikaku v0.2 authorization predicates. It
 borrows the caller's bytecode and input tables, uses a fixed stack,
-and has no dependencies. Rust 1.85 or later is sufficient. Building and
+and has no dependencies by default. Rust 1.85 or later is sufficient. Building and
 testing this crate does not require Lean. See the
 [changelog](https://github.com/shikaku-lang/shikaku/blob/main/rust/CHANGELOG.md)
 for release notes.
@@ -130,6 +130,27 @@ bytes, bringing the read budget to six. Check `instruction_count()`
 and `requirements()` for each policy. The VM stores up to 32 local
 words and 32 local views without allocating. Use
 `patterns::MAX_PROGRAM_BYTES` for a marker `03` program buffer.
+
+## Does my Rust function agree with a specification?
+
+A MIDI Note On message with velocity zero releases a key. A receiver
+that inspects only the status byte can start a note instead. Enable
+the `verify` feature to test a Rust function on every recognized input.
+
+```rust
+#[test]
+fn verify_starts_note() {
+    shikaku::assert_agrees!("examples/midi.shk", starts_note);
+}
+```
+
+Paths are relative to the caller's `Cargo.toml`. The macro reads the
+source and the matching `.shk.agreement` file produced by Lean. The
+[MIDI walkthrough](https://github.com/shikaku-lang/shikaku/blob/main/docs/BINARY.md#does-this-message-start-a-note)
+shows how to generate both the test inputs and the field names in a
+failure report. The macro runs at build time. The test calls your
+function at run time. The interpreter still works without `std` or
+an allocator.
 
 ## Calling from C
 
