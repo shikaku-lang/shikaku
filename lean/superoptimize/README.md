@@ -135,6 +135,33 @@ two-step blend uses an input already masked by the caller. Its bound
 excludes that preprocessing. The separate theorems `addition`,
 `subtraction`, `selection`, and `blend` state the operand bindings.
 
+## What if some register states are unreachable?
+
+After clearing the word under the mask, X holds the retained bits,
+Y the mask, and Z the endpoint. X and Y cannot both be set. On those
+two missing rows we can change the answer without changing any result
+the caller can observe. [Four different tables](../../docs/SUPEROPTIMIZATION.md#which-rows-can-the-caller-supply)
+therefore implement the same selection for this caller.
+
+- [`optimalCare`](BooleanCare.lean) proves that comparing the shortest
+  witness for each matching table suffices. Any competing program
+  computes a complete table of its own, including on ignored rows.
+- [`optimalFrom`](BooleanPrefix.lean) derives the required rows from
+  the three columns left by an arbitrary prefix. If two original inputs
+  now need different outputs from the same registers, no suffix works.
+  Otherwise the completion search gives a shortest suffix or rules
+  out every program in the grammar.
+- `blendFrom` connects the macro's columns to the required rows.
+  `blendOptimal` proves that the selected two steps are minimal even
+  among all programs free to disagree on the missing rows.
+
+These theorems cover the Lean search model. The Rust tests compare
+all 65,536 target and care pairs against direct execution of the table.
+The [macro](../../rust/superoptimize-derive/src/window.rs) checks its
+suffix on all eight original rows and emits separate constant checks
+of the generated expression. A proof connecting the Rust search
+implementation to the model remains open.
+
 The [information loss experiment](../../docs/SUPEROPTIMIZATION.md#what-changes-when-we-add-not)
 adds NOT and then a fourth input. Its Rust search checks a different
 instruction set. In particular, `preserves_zero` would fail with NOT.

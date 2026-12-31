@@ -67,6 +67,34 @@ fn same_search_with_or_without_derive() {
     }
 }
 
+#[test]
+fn finish_a_full_adder_with_or_without_derive() {
+    use superoptimize::boolean::{
+        INPUTS, Program, synthesize, synthesize_from, synthesize_with_care,
+    };
+
+    // A carry out requires at least two set bits among the operands
+    // and the carry in. A half adder already gives us x & y (generate)
+    // and x ^ y (propagate). The two can never be set together.
+    const SUFFIX: Program = {
+        let [x, y, carry_in] = INPUTS;
+        let carry_out = (x & y) | (x & carry_in) | (y & carry_in);
+        let live = [x & y, x ^ y, carry_in];
+        let suffix = synthesize_from(carry_out, live).unwrap();
+        assert!(suffix.computes(carry_out, live));
+        assert!(synthesize(carry_out).unwrap().len() == 4);
+        suffix
+    };
+
+    // Generate a carry or propagate the incoming one. Supplying the
+    // invariant directly must give the same two-update implementation.
+    let [generate, propagate, carry_in] = INPUTS;
+    let care = !(generate & propagate);
+    let wanted = generate | (propagate & carry_in);
+    assert_eq!(synthesize_with_care(wanted, care), Some(SUFFIX));
+    assert_eq!(SUFFIX.len(), 2);
+}
+
 // With the attribute enabled, compare the arithmetic selected for the
 // actual caller with the original saturating operation at both limits.
 #[cfg(all(feature = "derive", superoptimize_measured))]

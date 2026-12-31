@@ -227,16 +227,12 @@ differences selected by Z. The last XOR changes just those bits in X.
 The macro looks up this program on the build host and emits ordinary
 Rust. No runtime operand indexes the table.
 
-| Function | X | Y | Z | Truth table | Updates |
+| Function | X | Y | Z | Chosen table | Updates |
 | --- | --- | --- | --- | --- | ---: |
 | Addition overflow | Left sign | Right sign | Sum sign | `0x18` | 3 |
 | Subtraction overflow | Left sign | Right sign | Difference sign | `0x42` | 3 |
 | Select | Word | Endpoint | Mask | `0xca` | 3 |
 | Finish a blend | Word AND inverted mask | Mask | Endpoint | `0x6a` | 2 |
-
-The blend has already computed its first input. Its two updates exclude
-that work. Keeping both forms matters because LLVM can generate different
-instructions and different control flow for the same truth table.
 
 Each update combines X or Y with any register using AND, OR, or XOR.
 Z stays intact. Only the final X matters. All three gates preserve a
@@ -249,11 +245,53 @@ updates under these rules. The target profile still decides which
 implementation to use. A shortest Boolean program need not yield the
 smallest machine code.
 
+### What if the caller already did some work?
+
+The blend clears the word wherever the mask selects the endpoint.
+Clear the opposite bits instead and two words that differ only where
+the mask is clear become indistinguishable. We still need those bits
+to return the right word. No remaining instructions can recover them.
+
+```rust
+use superoptimize::boolean::{INPUTS, Program, synthesize_from};
+
+const SUFFIX: Program = {
+    // Public truth tables for all eight inputs, including secret values.
+    let [word, limit, mask] = INPUTS;
+    let select = (word & !mask) | (limit & mask);
+    assert!(synthesize_from(select, [word & mask, mask, limit]).is_none());
+
+    let live = [word & !mask, mask, limit];
+    let suffix = synthesize_from(select, live).unwrap();
+    assert!(suffix.computes(select, live));
+    suffix
+};
+assert_eq!(SUFFIX.len(), 2);
+```
+
+With the correct prefix, X and Y can never both be set. OR and XOR
+can both combine X with `Y & Z`. The search breaks ties by the
+lowest truth table, choosing XOR (`0x6a`). The two updates exclude
+computing `word & !mask`. Keeping both the ordinary selector and
+the blend matters because LLVM can lower them differently.
+
+The macro derives this suffix when the macro crate builds. Its
+expansion still checks the emitted expression against the original
+selection rule. The [Lean proof](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/BooleanPrefix.lean)
+covers the search model for arbitrary starting columns. The caller
+must supply the values those columns describe. The search may branch
+on the public tables. Never pass runtime secrets to it.
+
 [Superoptimization and information loss](https://github.com/shikaku-lang/shikaku/blob/main/docs/SUPEROPTIMIZATION.md)
 follows this selector into a separate experiment. What happens when
 we can complement a register, or when we need two control bits?
 
 ## What does the SAT solver choose?
+
+There are no SAT calls during macro expansion. Breadth-first search
+builds the Boolean table offline. The macro uses that table and
+compares measured recipes. Separately, CI runs `shikaku-sat` to
+rediscover the two overflow programs and rule out shorter ones.
 
 The [generator](https://github.com/shikaku-lang/shikaku/tree/main/tests/solvers/sat-window)
 fixes the wrapping operation and the final saturation correction.

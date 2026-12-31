@@ -16,11 +16,20 @@
 //! assert_eq!(program.step(2), Some(Update::X(Gate::And, Input::Y)));
 //! ```
 //!
-//! Supply a public function mask at code generation time. The table
-//! lookup depends on this mask. It never needs the runtime operands.
+//! Already computed some of the inputs? [`synthesize_from`] finds a
+//! shortest way to finish from the available registers. If you know
+//! which rows matter directly, use [`synthesize_with_care`].
+//!
+//! Supply public truth tables at code generation time. Search and
+//! lookup depend on them. They never need the runtime operands.
 //! The result minimizes logical updates under the register contract
 //! below. Machine code size, timing, and disclosure require separate
 //! checks after lowering to the target.
+
+/// Truth tables of the original bits x, y, and z. In row order
+/// `x + 2*y + 4*z` they alternate every one, two, and four rows.
+/// Bitwise expressions over these columns describe all eight inputs.
+pub const INPUTS: [u8; 3] = [0xaa, 0xcc, 0xf0];
 
 /// A bitwise gate applied independently at every bit position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,17 +111,18 @@ impl Program {
         })
     }
 
-    // Validate the exact word the public decoder reads. Reject unused
-    // high bits too, so each instruction sequence has just one encoding.
-    const fn valid_for(self, mask: u8) -> bool {
+    /// Check the result on all eight original rows without repeating
+    /// the search. Supply the same register columns as [`synthesize_from`].
+    /// This checks the answer, independently of the cost or how a
+    /// caller derived its care mask.
+    pub const fn computes(self, target: u8, mut inputs: [u8; 3]) -> bool {
+        // Reject unused high bits too, so each sequence has one encoding.
         if self.len() > 5 || self.0 >> (3 + 5 * self.len()) != 0 {
             return false;
         }
 
-        // The three columns of the truth table alternate every one,
-        // two, and four rows. The gates never mix bit positions, so a
-        // byte computes all rows at once, including aliased operands.
-        let mut regs = [0xaa_u8, 0xcc, 0xf0];
+        // Gates never mix bit positions. Operating on whole columns
+        // simulates all eight rows at once, even with aliased operands.
         let mut i = 0;
         while i < self.len() {
             let (dst, gate, src) = match self.step(i) {
@@ -121,18 +131,18 @@ impl Program {
                 None => return false,
             };
             let rhs = match src {
-                Input::X => regs[0],
-                Input::Y => regs[1],
-                Input::Z => regs[2],
+                Input::X => inputs[0],
+                Input::Y => inputs[1],
+                Input::Z => inputs[2],
             };
-            regs[dst] = match gate {
-                Gate::And => regs[dst] & rhs,
-                Gate::Or => regs[dst] | rhs,
-                Gate::Xor => regs[dst] ^ rhs,
+            inputs[dst] = match gate {
+                Gate::And => inputs[dst] & rhs,
+                Gate::Or => inputs[dst] | rhs,
+                Gate::Xor => inputs[dst] ^ rhs,
             };
             i += 1;
         }
-        regs[0] == mask
+        inputs[0] == target
     }
 }
 
@@ -144,7 +154,7 @@ const _: () = {
     let mut mask = 0_u8;
     loop {
         match synthesize(mask) {
-            Some(program) => assert!(program.valid_for(mask)),
+            Some(program) => assert!(program.computes(mask, INPUTS)),
             None => panic!("missing Boolean program"),
         }
         if mask == 0xfe {
@@ -164,6 +174,101 @@ pub const fn synthesize(mask: u8) -> Option<Program> {
         return None;
     }
     Some(Program(PROGRAMS[(mask >> 1) as usize]))
+}
+
+/// Find a shortest program for an incompletely specified truth table.
+///
+/// Set bit `i` of `care` if row `i` must agree with `target`. The caller
+/// must establish that every omitted row is unreachable or its result
+/// unobservable. Prefer [`synthesize_from`] when earlier computations
+/// constrain the inputs. Both masks must be public at synthesis time.
+///
+/// Every program produces a complete table, even on omitted rows.
+/// Compare the shortest program for each possible completion, keeping
+/// the lowest numeric table on ties. No solution exists exactly when
+/// row zero must return one. With no required rows, returning X is free.
+///
+/// ```
+/// use superoptimize_core::boolean::{INPUTS, synthesize, synthesize_with_care};
+///
+/// // If X and Y cannot both be set, X | Y and X ^ Y agree.
+/// // Omit rows 3 and 7, where both would be set.
+/// let [x, y, _] = INPUTS;
+/// let care = !(x & y);
+/// assert_eq!(synthesize_with_care(x | y, care), synthesize(x ^ y));
+/// ```
+pub const fn synthesize_with_care(target: u8, care: u8) -> Option<Program> {
+    if care == u8::MAX {
+        return synthesize(target);
+    }
+
+    // Only even tables preserve zero. XOR marks the rows where the
+    // completion differs from the request. Read an entry only when
+    // none of those differences matter.
+    let mut best: Option<Program> = None;
+    let mut mask = 0_u8;
+    loop {
+        if (mask ^ target) & care == 0 {
+            let candidate = Program(PROGRAMS[(mask >> 1) as usize]);
+            match best {
+                Some(previous) if previous.len() <= candidate.len() => {}
+                _ => best = Some(candidate),
+            }
+        }
+        if mask == 0xfe {
+            return best;
+        }
+        mask += 2;
+    }
+}
+
+/// Find a shortest suffix after a fixed computation on three bits.
+///
+/// For each original input row `i`, bit `i` of `target` is the required
+/// answer. Bit `i` of each column in `inputs` gives the value now in X,
+/// Y, and Z respectively. Supply public truth tables describing **all**
+/// original inputs, including both values of each secret bit.
+///
+/// Returns `None` if the same register triple needs two different answers
+/// or if the all-zero triple needs to produce one. The length excludes
+/// the cost of computing the supplied columns.
+///
+/// ```
+/// use superoptimize_core::boolean::{INPUTS, synthesize_from};
+///
+/// let [x, y, z] = INPUTS;
+/// let select = (x & !z) | (y & z);
+/// // Clearing X where Z is zero loses the bit we promised to return.
+/// assert_eq!(synthesize_from(select, [x & z, y, z]), None);
+/// // Clear it where Z is one instead. The suffix only needs two updates.
+/// let live = [x & !z, z, y];
+/// let suffix = synthesize_from(select, live).unwrap();
+/// assert_eq!(suffix.len(), 2);
+/// assert!(suffix.computes(select, live));
+/// ```
+pub const fn synthesize_from(target: u8, inputs: [u8; 3]) -> Option<Program> {
+    // Group the original rows by the state visible to the suffix.
+    // A bit in zeros or ones records a demand on that *new* row.
+    let [x, y, z] = inputs;
+    let mut zeros = 0_u8;
+    let mut ones = 0_u8;
+    let mut i = 0;
+    while i < 8 {
+        let row = ((x >> i) & 1) | (((y >> i) & 1) << 1) | (((z >> i) & 1) << 2);
+        if target & (1 << i) == 0 {
+            zeros |= 1 << row;
+        } else {
+            ones |= 1 << row;
+        }
+        i += 1;
+    }
+
+    // Equal states stay equal under every subsequent update. Only
+    // states with neither demand are free to take either answer.
+    if ones & zeros != 0 {
+        return None;
+    }
+    synthesize_with_care(ones, ones | zeros)
 }
 
 #[cfg(test)]
@@ -215,11 +320,68 @@ mod tests {
     }
 
     #[test]
+    fn every_target_and_care_mask() {
+        // Reconstruct each completion from the instructions on single
+        // bits. Compare every encoding, including arbitrary answers on
+        // the ignored rows of each of the 3^8 partial specifications.
+        let completions = PROGRAMS.map(|word| {
+            let p = Program(word);
+            let mut output = 0_u8;
+            for i in 0..8 {
+                if run(p, i & 1 != 0, i & 2 != 0, i & 4 != 0) {
+                    output |= 1 << i;
+                }
+            }
+            (output, p)
+        });
+        for target in 0..=u8::MAX {
+            for care in 0..=u8::MAX {
+                let expected = completions
+                    .iter()
+                    .filter(|(out, _)| out & care == target & care)
+                    .min_by_key(|(out, p)| (p.len(), *out))
+                    .map(|&(_, p)| p);
+                assert_eq!(synthesize_with_care(target, care), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn suffixes_agree_with_direct_execution() {
+        let [x, y, z] = INPUTS;
+        // Include a permutation, a reversible prefix, both ways of
+        // masking a selector, aliased inputs, and a constant. Supplying
+        // a one even on row zero can make an otherwise impossible
+        // target feasible.
+        for live in [
+            INPUTS,
+            [y, z, x],
+            [x ^ y, y, z],
+            [x & y, x | y, z],
+            [x & !z, z, y],
+            [x & z, z, y],
+            [x, x, z],
+            [x, y, 0xff],
+        ] {
+            for target in 0..=u8::MAX {
+                // Try all witnesses on the original rows. No grouping
+                // by live state or explicit care mask is needed here.
+                let expected = PROGRAMS
+                    .iter()
+                    .map(|&word| Program(word))
+                    .filter(|p| p.computes(target, live))
+                    .min_by_key(|p| p.len());
+                assert_eq!(synthesize_from(target, live), expected);
+            }
+        }
+    }
+
+    #[test]
     fn reject_invalid_length_code_padding_and_binding() {
-        assert!(Program(0).valid_for(0xaa));
-        assert!(!Program(6).valid_for(0xaa));
-        assert!(!Program(1 | (18 << 3)).valid_for(0xaa));
-        assert!(!Program(1 << 31).valid_for(0xaa));
-        assert!(!synthesize(0x18).unwrap().valid_for(0x42));
+        assert!(Program(0).computes(0xaa, INPUTS));
+        assert!(!Program(6).computes(0xaa, INPUTS));
+        assert!(!Program(1 | (18 << 3)).computes(0xaa, INPUTS));
+        assert!(!Program(1 << 31).computes(0xaa, INPUTS));
+        assert!(!synthesize(0x18).unwrap().computes(0x42, INPUTS));
     }
 }
