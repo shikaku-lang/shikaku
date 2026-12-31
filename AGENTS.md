@@ -303,6 +303,25 @@ Always document new and changed code in this style. Write for a Rust
 developer meeting logic programming and Lean for the first time. Keep
 the explanation in the same change as the implementation or proof.
 
+**Teach the subject before teaching the implementation.** Start with
+what the reader needs to understand the problem. Who is involved?
+What are they trying to do? What must stay true? In a standalone guide
+or example, a short introduction and an **About** section can set up
+the **Example**. In a comment, a sentence may be enough.
+
+Teach as you go. Introduce each unfamiliar term where the reader first
+needs it. When a rule prevents a mistake, show what would go wrong
+without it. Start with a case that works, change one fact, and show
+the consequence. Then name the problem, derive the rule, and point to
+the code that enforces it. Say what the caller still has to guarantee.
+
+In the [ShellGuard walkthrough](README.md#example), first let a
+dashboard retry a lost reply and receive the saved `Pending` summary.
+Then have the job owner revoke access just before the retry. A server
+that reused its first decision would still send `Pending`. This is
+where to introduce the time-of-check to time-of-use race and trace
+how a fresh `facts.revoked` value changes the answer in `status`.
+
 - Start modules with the question they answer, a small example, and
   where their inputs come from and outputs go. Use Lean `/-! ... -/`
   and `/-- ... -/` or Rust `//!` and `///` for discoverable documentation.

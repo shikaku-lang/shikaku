@@ -19,10 +19,26 @@ A proof of the first ends with the second. □
 
 ## Example
 
+ShellGuard tracks a remote command as a *job*. Its owner can give a
+dashboard permission to read a summary of the job. We call that
+permission a *grant* and the dashboard a *reader*.
+
 In the [ShellGuard example](examples/status.shk), an authorized reader
 can lose access to a job between asking for its status and receiving the reply.
+
+Suppose the server saves `Pending` and the first reply gets lost.
+Normally the dashboard can retry and receive that same answer.
+What if the owner revokes the grant before the retry? A server that
+reuses its first decision would still send `Pending`.
+
+That's a [time-of-check to time-of-use race](https://cwe.mitre.org/data/definitions/367.html)
+(TOCTTOU). The summary describes the job when the dashboard asked.
+Permission to send it must still hold when the server releases the reply.
+
 The host checks `status` both when it accepts the request and before
 it delivers the reply.
+On each retry the host keeps the original request, grant, and summary.
+It supplies fresh facts, including whether the grant has been revoked.
 
 Here is the part that handles revocation.
 
@@ -47,6 +63,10 @@ predicate live(facts: Facts) {
 Every `require` must hold. If `facts.revoked` is true at delivery,
 `live`, `eligible`, and `status` all return false. The host withholds
 the cached reply.
+
+Shikaku checks the facts the host supplies. The host must coordinate
+the final check with releasing the reply so revocation cannot slip
+between them. [Follow the retry through the policy](docs/TUTORIAL.md).
 
 For a rule with alternatives, [match a caveat](examples/caveat.shk):
 
