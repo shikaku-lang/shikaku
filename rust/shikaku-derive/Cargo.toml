@@ -1,0 +1,16 @@
+[package]
+name = "shikaku-derive"
+version = "0.2.0-pre"
+edition = "2024"
+rust-version = "1.85"
+description = "Exhaustive agreement assertions for Shikaku specifications"
+repository = "https://github.com/shikaku-lang/shikaku"
+license = "MIT OR Apache-2.0"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro-crate = "3.5"
+quote = "1"
+syn = { version = "3", features = ["full"] }

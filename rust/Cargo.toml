@@ -1,5 +1,5 @@
 [workspace]
-members = ["shikaku-extensions", "shikaku-sat", "superoptimize", "superoptimize-core", "superoptimize-derive"]
+members = ["shikaku-derive", "shikaku-extensions", "shikaku-sat", "superoptimize", "superoptimize-core", "superoptimize-derive"]
 default-members = ["."]
 resolver = "3"
 
@@ -17,9 +17,17 @@ keywords = ["authorization", "policy", "interpreter"]
 [features]
 ffi = []
 std = []
+verify = ["dep:shikaku-derive"]
+
+[dependencies]
+shikaku-derive = { version = "=0.2.0-pre", path = "shikaku-derive", optional = true }
+
+[[example]]
+name = "midi"
+required-features = ["verify"]
 
 [package.metadata.docs.rs]
-features = ["ffi"]
+features = ["ffi", "verify"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

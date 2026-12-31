@@ -65,6 +65,10 @@
 //! Programs that compare whole byte strings use [`bytes::Program`].
 //! For programs that destructure them, [`patterns::Program`] checks each
 //! pattern and binds its fields before the first Boolean operation.
+//!
+//! With the optional `verify` feature, `shikaku::assert_agrees!` checks
+//! a Rust function on every recognized input of a small, fixed-width
+//! bit pattern. See the [MIDI walkthrough](https://github.com/shikaku-lang/shikaku/blob/main/docs/BINARY.md#does-this-message-start-a-note).
 
 #![no_std]
 #![cfg_attr(not(feature = "ffi"), forbid(unsafe_code))]
@@ -86,6 +90,13 @@ pub const MAX_INSTRUCTIONS: usize = 1024;
 
 pub mod bytes;
 pub mod patterns;
+
+#[cfg(feature = "verify")]
+mod agreement;
+#[cfg(feature = "verify")]
+pub use agreement::{Agreement, AgreementError};
+#[cfg(feature = "verify")]
+pub use shikaku_derive::{agreement, assert_agrees};
 
 /// Scalar program limit including the four-byte header. A wide literal is the
 /// longest instruction: two bytes of opcode and operand, then eight

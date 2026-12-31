@@ -50,6 +50,8 @@
 //! Treat the inputs as public. Lengths, literal checks, and byte equality
 //! can cause early returns. Resource bounds make no timing guarantee.
 
+#[cfg(feature = "verify")]
+pub(crate) mod agreement;
 mod install;
 mod layout;
 

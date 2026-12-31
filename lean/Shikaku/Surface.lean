@@ -300,6 +300,7 @@ private structure Expansion where
   words : List UInt8 := []
   views : List UInt8 := []
   patterns : List Pattern.Split := []
+  wordNames : List (UInt8 × String) := []
 
 private abbrev Build := StateT Expansion Result
 
@@ -359,7 +360,11 @@ private def splitView (slots : Layout) (scope : Scope) (b : Binding) : Build Sco
       | .bind key _, .app "uint" [.num width] =>
         if key == "_" then side := .skip width :: side
         else
+          -- Keep the name at the point that assigns its address. A
+          -- capture like MIDI's note may never appear in the decision
+          -- but it still helps explain which message caused a mismatch.
           let i ← allocate false
+          modify fun s => { s with wordNames := (i, key) :: s.wordNames }
           side := .bind width i :: side
           locals := (key, ⟨ty, ty, "word", i⟩) :: locals
       | .bind key _, .app "[u8;]" [.num count] =>
@@ -514,12 +519,13 @@ private def expand (m : Module) (slots : Layout) (active : List String)
     let first :: rest := clauses.reverse | throw "empty predicate"
     return .block first rest
 
-/-- Check one named module and return the entry's typed tree. Every
+/-- Keep captured integer names in field order alongside the checked
+entry. A name may recur in two calls, each with its own slot. Every
 predicate must be reachable, so an unchecked helper cannot hide in an
 accepted file. `conjoin_iff` proves the meaning of grouping typed clauses.
 [Check.lean](../Check.lean) tests the earlier parsing and binding steps
 against the independently specified bytes for the status policy. -/
-def checkModule (m : Module) : Except String Checked := do
+def checkModuleWithNames (m : Module) : Except String (Checked × List (UInt8 × String)) := do
   let entry ← lookup m.predicates m.entry "entry predicate"
   let slots ← layout m entry
 
@@ -550,7 +556,12 @@ def checkModule (m : Module) : Except String Checked := do
   let host := Interface.mk m.entry entry.params fields choices
   let patterns := state.patterns.reverse
   unless patterns.isEmpty do discard <| Pattern.check contracts patterns
-  return ⟨host, contracts, checks, slots.checks, policy, patterns⟩
+  return (⟨host, contracts, checks, slots.checks, policy, patterns⟩, state.wordNames.reverse)
+
+/-- Local names are for diagnostics. Checking and ordinary compilation
+use only the typed entry, including every split and capture address. -/
+def checkModule (m : Module) : Except String Checked :=
+  (checkModuleWithNames m).map Prod.fst
 
 /-- Parse and check the same module used to resolve nominal types. -/
 def checkNamed (source : String) : Except String Checked := do

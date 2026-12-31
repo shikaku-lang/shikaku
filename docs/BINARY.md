@@ -118,53 +118,95 @@ predicate starts_note(message: [u8; 3]) {
 }
 ```
 
-The literals fix six bits. The channel, note, and velocity have
-4 + 7 + 7 free bits, giving 16 x 128 x 128 = 262,144 messages.
-The [Rust checker](../rust/examples/midi/check.rs) sends each one to
-the VM and the Rust function. It includes velocity zero. Filtering
-those messages out would hide the very bug we want to catch.
+The pattern answers **which messages should we try?** The literals
+fix six bits. The channel, note, and velocity have 4 + 7 + 7 free
+bits, giving 16 x 128 x 128 = 262,144 messages. The `require` clause
+answers **what should the receiver do?** Filtering out velocity zero
+before calling Rust would hide the very bug we want to catch.
 
-From the repository root, compile the rule and run the comparison.
+Give the [existing receiver](../rust/examples/midi/main.rs) and the
+specification the same three bytes. The test needs only the path to
+the specification and the Rust function to call.
 
-```sh
-(cd lean && lake build && lake env lean --run Main.lean compile ../examples/midi.shk ../midi.shkc)
-cargo run -q --locked --release --manifest-path rust/Cargo.toml --example midi -- midi.shkc
+```rust
+#[test]
+fn verify_starts_note() {
+    shikaku::assert_agrees!("examples/midi.shk", starts_note);
+}
 ```
 
-The [example receiver](../rust/examples/midi/main.rs) agrees on all
-262,144 messages. Append `--broken` after `midi.shkc` to ignore
-velocity. This run deliberately exits with status 1.
+Enable Shikaku's `verify` feature in the test crate. Paths are relative
+to its `Cargo.toml`. A closure can adapt an existing decoder to
+`Fn([u8; 3]) -> bool`. Feed it the original bytes and report whether
+the decoder emitted a note start. It must terminate and give the same
+answer each time. A dropped release and a delivered release both give
+`false`. Checking delivery requires observing the release too.
+
+From the repository root, run the test and try the receiver that
+ignores velocity. The second command deliberately exits with status 1.
+
+```sh
+cargo test --locked --release --manifest-path rust/Cargo.toml --features verify --example midi
+cargo run -q --locked --release --manifest-path rust/Cargo.toml --features verify --example midi -- --broken
+```
 
 ```text
 error: implementation disagrees with specification
 
-    message  = [0x90, 0x3C, 0x00]
+    message  = [0x90, 0x00, 0x00]
     channel  = 0
-    note     = 60
+    note     = 0
     velocity = 0
 
     expected: false
     observed: true
 
-2048 of 262144 messages disagree
+2048 of 262144 inputs disagree
 ```
 
-Every key on every channel exposes the bug. The checker starts at
-middle C and prints the first disagreement. The field labels come
-from the example. Bytecode stores local slots and discards the names.
-The checker compares the entire compiled program with a fixed vector
-so a change to the layout or decision requires review.
+Every key on every channel exposes the bug. The checker reports the
+first disagreement in byte order. Try a receiver that misbehaves only
+on middle C. The test reports `90 3C 00` and one disagreement.
 
-To check an existing decoder, pass `check::verify` the compiled bytes
-and a function of type `fn([u8; 3]) -> bool`. Call the decoder on the
-original bytes and report whether it emitted a note start. This checks
-one observation. A dropped release and a delivered release both give
-`false`. Checking delivery requires observing the release too.
+### Where do the inputs and names come from?
 
-The host must supply complete messages. A different status tag or a
-high bit in either data byte fails recognition. To ask about **all**
-three-byte inputs, bind those three fields and test them in `require`
-instead. The input generator would then need to cover all 24 bits.
+Bytecode stores local slots and discards names. Even the note number,
+which the decision never reads, matters to the musician. The
+[compiler](../lean/Shikaku/Agreement.lean) saves each name with the
+slot it assigned, the program, and the exact source in one
+[agreement file](../examples/midi.shk.agreement). Regenerate it after
+editing the source. The checked-in file lets Rust users run the example
+without Lean.
+
+```sh
+cd lean
+lake build
+lake env lean --run Main.lean agreement ../examples/midi.shk ../examples/midi.shk.agreement
+```
+
+The [macro](../rust/shikaku-derive/src/lib.rs) tracks both files and
+rejects stale source. Treat the generated file like generated Rust.
+Comparing the source detects stale output, but someone could edit the
+bytecode and leave the source intact. CI regenerates the file and
+compares it byte for byte. It also passes a separately compiled
+`.shkc` to the example to check the program used for the test.
+
+The [checker](../rust/src/patterns/agreement.rs) accepts one exact
+byte array in `bytes:0` and one complete pattern of integer fields.
+It checks the contract and capture slots against the validated program.
+For each case number, it places the digits of that number in the free
+bit positions, including any `_` fields that Rust could inspect.
+Reading those bits back recovers the case number. Each recognized
+message therefore appears exactly once. The VM decides each message
+and decodes the first counterexample for display. An evaluation error
+fails the check.
+
+Different status tags and high bits in the two data bytes fail
+recognition and are outside this comparison. Moving all the literals
+into `require` would leave 24 free bits. The checker rejects tests
+above 20 free bits (1,048,576 calls) before invoking Rust. It never
+silently samples a larger domain. For a fallible check, use
+`shikaku::agreement!("examples/midi.shk").check(starts_note)`.
 
 ## Run the examples
 

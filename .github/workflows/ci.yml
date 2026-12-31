@@ -103,6 +103,8 @@ jobs:
           lake env lean -DwarningAsError=true --run CheckNamedPatterns.lean
           lake env lean -DwarningAsError=true --run CheckPatterns.lean
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/midi.shk ../midi.shkc
+          lake env lean -DwarningAsError=true --run Main.lean agreement ../examples/midi.shk .lake/midi.shk.agreement
+          cmp .lake/midi.shk.agreement ../examples/midi.shk.agreement
           lake env lean -DwarningAsError=true --run Main.lean inspect ../frame.shkc
           if lake env lean --run Main.lean bindings ../examples/frame.shk .lake/unsupported.rs 2>.lake/rejection; then
             echo "unexpectedly generated scalar bindings for binary patterns"
@@ -529,7 +531,7 @@ jobs:
           SHIKAKU_NARROW_FILE=../narrow.shkc cargo +stable test --locked --test narrow
           SHIKAKU_FINGERPRINT_FILE=../fingerprint.shkc SHIKAKU_UPLOAD_FILE=../upload-window.shkc cargo +stable test --locked --test byte_inputs
           SHIKAKU_FRAME_FILE=../frame.shkc SHIKAKU_FRAMED_ADD_FILE=../framed-add.shkc cargo +stable test --locked --test binary_patterns -- --include-ignored
-          cargo +stable run --release --locked --example midi -- ../midi.shkc
+          cargo +stable run --release --locked --features verify --example midi -- ../midi.shkc
           cargo +stable test --locked --test tuf -- --include-ignored
 
   aeneas:
@@ -660,6 +662,11 @@ jobs:
           cargo +stable test --release --locked --test generated_namespace
           cargo +stable test --locked --doc
           cargo +stable test --locked --features ffi --all-targets
+      - name: Check exhaustive agreement and counterexamples
+        run: |
+          cargo +stable test --locked -p shikaku-derive
+          cargo +stable test --locked --features verify --lib
+          cargo +stable test --release --locked --features verify --example midi --test generated_namespace
       - name: Test the schedule checker alone and with SAT search
         run: |
           cargo +stable test --locked -p shikaku-extensions --no-default-features

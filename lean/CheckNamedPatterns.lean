@@ -1,4 +1,4 @@
-import Shikaku.ByteFrontend
+import Shikaku.Agreement
 
 /-!
 # Can a borrowed byte range stand in for a helper parameter?
@@ -225,7 +225,61 @@ private def boundaries : IO Unit := do
   reject (policy "let [v] = x.data; require v;")
   reject (policy "let [v] = x.data; require v == 0;" "[u8; 2]")
 
+/-- Compare the whole fixture with the expected names, ordinary compiler
+output, and original source. Return the bytes to compare two policies. -/
+private def expectFixture (source input labels : String) : IO (List UInt8) := do
+  let .ok bytes := compileProgram source | throw <| IO.userError s!"failed to compile {source}"
+  let .ok text := agreement source | throw <| IO.userError s!"missing fixture for {source}"
+  let wire := String.intercalate " " (bytes.map toString)
+  unless text == s!"SHK-AGREEMENT-1\n{input}\n{labels}\n{wire}\n{source}" do
+    throw <| IO.userError s!"unexpected fixture for {source}"
+  return bytes
+
+/-- A consistent rename changes the labels without changing the bytes.
+Redirecting one use to a same-width neighbour must have the opposite
+effect. -/
+private def fixtures : IO Unit := do
+  -- The entry supplies p.message. Its helper captures three integers,
+  -- two of them unused. All three names must survive in source order.
+  let midi ← IO.FS.readFile "../examples/midi.shk"
+  let labels := "255:channel 254:note 253:velocity"
+  let bytes ← expectFixture midi "message 3" labels
+  let renamed ← expectFixture (midi.replace "velocity" "strike") "message 3"
+    "255:channel 254:note 253:strike"
+  let redirected ← expectFixture (midi.replace "require velocity" "require note") "message 3" labels
+  unless renamed == bytes && redirected != bytes do
+    throw <| IO.userError "changed the wrong MIDI binding"
+
+  -- A skipped integer consumes bits, but has no name or local slot.
+  -- Keep the final projection as the input label. Preserve the UTF-8
+  -- comment and CRLF without adding a newline at the end of the file.
+  let nested := "// ½ byte\r\nstruct Inner { packet: [u8; 1] } struct R { raw: Inner }
+    predicate p(x: R) { let bits [_: uint<4>, key: uint<4>] = x.raw.packet; require key == 0; }
+    entry p { x.raw.packet = bytes:0; }"
+  discard <| expectFixture nested "packet 1" "255:key"
+  discard <| expectFixture (policy "let [_] = x.data; require len(x.data) == 1;" "[u8; 1]")
+    "data 1" ""
+  discard <| expectFixture (policy "let [] = x.data; require len(x.data) == 0;" "[u8; 0]")
+    "data 0" ""
+
+  -- Every case below is legal Shikaku. The exhaustive checker cannot
+  -- promise complete coverage for these shapes, so reject them early.
+  let exact := policy "let [v] = x.data; require v == 0;" "[u8; 1]"
+  for source in [
+      exact.replace "bytes:0" "bytes:1",
+      exact.replace "[u8; 1]" "[u8; 0..=1]",
+      exact.replace "[v]" "[v, ..]",
+      exact.replace "let [v]" "let [_] = x.data; let [v]",
+      policy "require len(x.data) == 1;" "[u8; 1]",
+      policy "let [v: [u8; 1]] = x.data; require len(v) == 1;" "[u8; 1]",
+      policy "let [_: [u8; 1]] = x.data; require len(x.data) == 1;" "[u8; 1]",
+      (exact.replace "data:" "extra: bool, data:").replace "x.data =" "x.extra = flag:0; x.data ="
+    ] do
+    discard <| check source
+    if let .ok _ := agreement source then throw <| IO.userError s!"unexpected fixture for {source}"
+
 def main : IO Unit := do
+  fixtures
   names
   recognition
   generics
