@@ -24,17 +24,13 @@ The [offline solver](src/main.rs) emits [three typed register updates](../../../
 
 ## Can one search answer every three-input query?
 
-The [table generator](src/bin/boolean.rs) packs the eight input rows into bytes. In row `x + 2*y + 4*z`, X alternates every row, Y every two, and Z every four. Their initial values are therefore `0xaa`, `0xcc`, and `0xf0`. Each bitwise update executes all rows at once.
+The [table generator](src/bin/boolean.rs) performs a breadth-first search over pairs of register values. The [guide to superoptimization](../../../docs/SUPEROPTIMIZATION.md#a-search-we-can-do-once) derives the input columns, explains why we keep both registers, and compares the costs with and without NOT.
 
-Two programs reaching the same **pair** of X and Y bytes can run every suffix with the same result, since Z never changes. Remember the first path to each pair in breadth-first order. Only X is observed at the end, so the first program reaching a particular X wins that table entry. Keep exploring other pairs with the same X because the next step may read Y.
+In the current table, AND, OR, and XOR preserve the all-zero row, so `mask >> 1` indexes every reachable mask. Place the length in the low three bits of a word. Append each instruction in five bits, in execution order, using `6*gate + 3*destination + source`. With gate order AND, OR, XOR and register order X, Y, Z, the largest legal code is 17. Five updates fit with four bits to spare. The resulting 128 words occupy 512 bytes.
 
-| Minimum updates | 0 | 1 | 2 | 3 | 4 | 5 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Functions | 1 | 7 | 27 | 66 | 25 | 2 |
+[Lean checks all 128 entries](../../../lean/superoptimize/Boolean.lean) independently. The SAT experiment below provides a second route to the overflow witnesses and a lower bound for a larger circuit grammar.
 
-No instruction can set bit zero, so `mask >> 1` indexes every possible answer. Place the length in the low three bits of a word. Append each instruction in five bits, in execution order, using `6*gate + 3*destination + source`. With gate order AND, OR, XOR and register order X, Y, Z, the largest legal code is 17. Five updates fit with four bits to spare. The resulting 128 words occupy 512 bytes.
-
-[Lean checks the packed table](../../../lean/superoptimize/Boolean.lean) independently. For example, replacing the empty program at `0xaa` with `X &= X` preserves every output but fails the minimum-length check. The table can synthesize both overflow predicates and a conditional selection. The SAT experiment below provides a second route to the overflow witnesses and a lower bound for a larger circuit grammar.
+The [separate experiment](src/bin/structure.rs) adds NOT and a fourth input. It prints costs and checks which input distinctions must survive. It never writes the table. See [how to reproduce it](../../../docs/SUPEROPTIMIZATION.md#reproduce-the-experiment) before running the memory-intensive comparison.
 
 ## How the search works
 
@@ -84,14 +80,15 @@ From the same crate directory, run the following with Lean 4.37.1. Use a subshel
   set -e
   cd ../../../lean/superoptimize
   lake build
+  lake env lean --run Check.lean
   lake env lean --run Images.lean --synthesis ../../tests/solvers/sat-window/found
-  lake env leanchecker --verbose Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
+  lake env leanchecker --verbose BooleanLower Boolean Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
 )
 ```
 
 [Window.lean](../../../lean/superoptimize/pi32v2/Window.lean) proves that each recovered sequence computes the correct overflow bit and that the modeled routine returns the clamped mathematical sum or difference for every pair of signed 32-bit words. It maps every destructive update to one binary gate and applies Shikaku's existing circuit lower bounds. Thus every window in this grammar that computes the overflow bit needs at least three instructions. Each costs two bytes. The proof leaves open whether a different ISA subset, a flag, or a different correction could improve the whole routine.
 
-Separately, an executable Lean check reconstructs all eight ordered clause lists, compares them with the files, checks all six refutations, rejects truncated refutations, and compares both binary images with the encoded witnesses. These file checks are distinct from the kernel theorems. The arithmetic and lower bounds do not depend on the new Rust encoder. The check pins these particular witnesses, so another equally good solver result requires a fresh witness check.
+[`Check.lean`](../../../lean/superoptimize/Check.lean) compares the exact Rust table with the words used in the Boolean proof. For SAT, [`Replay.checkFiles`](../../../lean/superoptimize/pi32v2/Window.lean) reconstructs the eight ordered clause lists for the register searches, checks the six length refutations, rejects truncated refutations, and compares both binary images with the encoded witnesses. It also compares the separate circuit clauses and LRAT file with the formula and refutation used in the [kernel proof](../../../lean/superoptimize/Overflow.lean). Another equally good solver result requires a fresh witness check.
 
 ## Check the machine code
 

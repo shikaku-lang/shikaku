@@ -222,6 +222,15 @@ a private flag is set, the caller can learn that flag. Ask separately
 whether two histories that differ only in private data produce the
 same observable replies.
 
+**Which distinctions must survive?** Suppose two histories differ
+only in a private upload. A reader without access to that fact
+must see the same reply in both. A [superoptimizer](SUPEROPTIMIZATION.md#what-can-the-caller-observe)
+asks the same question in reverse. If two inputs require different
+answers, can the program still tell them apart? The same
+[information ordering](https://arxiv.org/pdf/2211.10099#page=6)
+bounds how much the reader may learn and how little the program
+may remember.
+
 **Denying an effect and consuming authority are independent operations.**
 In the [proposed launch protocol](../README.md#where-were-headed), a
 wrong token leaves the owner's approval intact. A failed final check

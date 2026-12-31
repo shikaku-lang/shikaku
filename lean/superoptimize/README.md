@@ -124,6 +124,10 @@ two-step blend uses an input already masked by the caller. Its bound
 excludes that preprocessing. The separate theorems `addition`,
 `subtraction`, `selection`, and `blend` state the operand bindings.
 
+The [information loss experiment](../../docs/SUPEROPTIMIZATION.md#what-changes-when-we-add-not)
+adds NOT and then a fourth input. Its Rust search checks a different
+instruction set. In particular, `preserves_zero` would fail with NOT.
+
 ## Can any two gates detect signed overflow?
 
 Let `x` and `y` be the signs of two signed 32-bit operands and `z` the

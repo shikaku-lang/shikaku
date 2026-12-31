@@ -30,6 +30,11 @@ One Cargo feature provides a checker and another adds a builder.
 Neither changes Shikaku syntax, bytecode, or the interpreter. There
 is no VM extension dispatch or generated call to this crate yet.
 
+What if we can change the graph itself? A [Boolean superoptimizer](SUPEROPTIMIZATION.md#when-may-we-overwrite-an-input)
+can replace a live value with a different one, as long as the rest of
+the program can still recover every required answer. Here we keep the
+nodes and their dependencies fixed and choose only the order.
+
 ## Check the witness
 
 Number the nodes from 0 to 7 in source order. Give the host the
