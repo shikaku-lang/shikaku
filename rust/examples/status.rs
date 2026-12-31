@@ -1,3 +1,27 @@
+//! # Checking who can see the status of a remote command
+//!
+//! ShellGuard tracks a command on a remote machine as a job. The job's
+//! owner can let another user, the *reader*, see a summary such as
+//! "Pending" without handing over control of the job.
+//!
+//! ## About
+//!
+//! Picture a dashboard asking about the job. The server can save the
+//! answer to that request in case the network loses a packet. The
+//! summary stays fixed for that request. Permission to see it can change
+//! while the dashboard waits. A *grant* records who can see which job's
+//! status and for how long.
+//!
+//! The server is the *host*, the program that gathers the facts and acts
+//! on the decision. Here a few Rust structs stand in for a live server.
+//! We can advance time and revoke access without a network connection.
+//!
+//! We'll test one rule two ways. A virtual machine interprets bytecode
+//! compiled from Shikaku. A generated Rust function evaluates the same
+//! rule directly. Both must receive the very same facts.
+//!
+//! ## Example
+//!
 //! May the server still deliver a status reply if the first packet was lost?
 //!
 //! Reader 2 asks about a job owned by user 1. The server may record a

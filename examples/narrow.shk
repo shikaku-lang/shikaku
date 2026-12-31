@@ -1,3 +1,23 @@
+// # Checking a quota with fixed-width fields
+//
+// A quota caps the total amount of storage an account may use. A small
+// device might report its usage and the size of a proposed write in
+// fields that each occupy only part of a byte.
+//
+// ## About
+//
+// Imagine a driver reading a device register. It extracts the fields
+// and passes each to Shikaku as a 64-bit unsigned integer, or word.
+// Now the word has room for values the device could never report.
+//
+// We need to check two things. Could the supplied values have come from
+// those fields? If so, would the account stay within its quota after
+// the write? Watch what happens when we move one byte from the requested
+// amount to the amount already used. The total stays put, but one field
+// may no longer have room for its value.
+//
+// ## Example
+//
 // Can two four-bit counters tell us whether a write fits?
 //
 // A device reports how many bytes it has used and how many more it

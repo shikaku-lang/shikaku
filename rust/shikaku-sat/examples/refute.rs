@@ -1,3 +1,27 @@
+//! # Proving that a counterexample cannot exist
+//!
+//! Suppose a compiler replaces `!(a <= b)` with `b < a` for two unsigned
+//! integers. Could any input make the two expressions disagree?
+//!
+//! ## About
+//!
+//! Lean, a proof assistant, can translate the search for a disagreement
+//! into a Boolean satisfiability (SAT) problem. A *clause* lists
+//! alternatives, as in `x || !y`. At least one must hold. A *model*
+//! assigns true or false to each variable so that every clause holds.
+//! DIMACS is a text format for sending those clauses to a solver.
+//!
+//! Imagine one clause requires `x` and another requires `!x`. Together
+//! they rule out every model. A *refutation* shows how to derive such a
+//! contradiction from the clauses. LRAT records the steps and points to
+//! the clauses that justify them. Lean can check those steps independently.
+//!
+//! To conclude that the rewrite is correct, we also need the link back
+//! to the original question. Every real disagreement must give a model
+//! of the exact clauses used to check the proof.
+//!
+//! ## Example
+//!
 //! Can we disprove a proposed counterexample? Read one DIMACS file
 //! emitted by Lean, then write only the proof to standard output.
 //! With a model or an interrupted search there is no proof to replay.

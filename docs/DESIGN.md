@@ -1,14 +1,20 @@
 # Design
 
+Shikaku separates evaluating a policy from acting on its answer. The
+compiler turns a rule into a bounded sequence of instructions. The
+virtual machine (VM) runs them on facts supplied by the host.
+
+## Who chooses the rule?
+
+The host decides which policy has authority over each operation. In
+the [status example](../examples/status.shk), the host chooses a local
+policy and binds facts from an authenticated exchange. The VM answers
+whether the reader qualifies. Only the host can send the reply. A
+future credential could supply a predicate that further restricts
+the local decision.
+
 To try the design from Rust, [run one program three ways](THREE-WAYS.md).
 To follow the argument behind it, [read the compiler proof](LEAN.md#how-does-that-fact-reach-the-bytes).
-
-Shikaku v0.2 separates two questions: what does a policy say, and should
-this particular policy have authority? The interpreter answers the first.
-The caller answers the second. In the status example the caller chooses
-a local policy, binds facts from an authenticated exchange, and performs
-all effects outside the VM. A future credential could supply a predicate
-that further restricts the local decision.
 
 ## Scope
 

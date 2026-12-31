@@ -1,3 +1,24 @@
+// # Reading an instruction from its bytes
+//
+// A compiler emits machine instructions as bytes. Suppose we asked
+// it to add one to a number. Can we tell where it reads the number
+// and where it puts the answer without running the code?
+//
+// ## About
+//
+// AArch64 is Arm's 64-bit execution state. The processor keeps values
+// in small storage locations called registers. In the assembly notation
+// below, ADD names the operation, X0 is the destination, and X1 holds
+// the input. The #1 is a number stored in the instruction itself,
+// called an immediate. If X1 holds 7, the instruction writes 8 to X0.
+//
+// The caller supplies a frame, a slice with a marker byte at each end.
+// Inside, four bytes encode the first instruction. The pattern checks
+// its fixed bits and extracts the operands for comparison. Any bytes
+// after that instruction and before the last marker go unchecked.
+//
+// ## Example
+//
 // Does the frame begin with ADD X0, X1, #1 in AArch64 code?
 // Try 01 20 04 00 91 FF. Changing 20 to 24 writes X4 instead.
 // Changing 91 to D1 selects SUB and fails recognition.

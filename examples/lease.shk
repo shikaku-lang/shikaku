@@ -1,3 +1,25 @@
+// # Comparing the deadlines on two leases
+//
+// A lease gives someone the use of a resource for a limited time.
+// A worker might lease a job from a queue while it processes the job.
+// If the worker disappears, the queue can reclaim the job at the deadline.
+//
+// ## About
+//
+// Suppose a service lets a worker hand part of its work to a helper.
+// The service wants the helper's lease to end by the time the worker's
+// own lease ends. It needs the same rule for several kinds of resources.
+//
+// In Rust you might write one function that takes two Lease<T> values.
+// Here a generic predicate plays that part. A predicate is a rule with
+// a yes or no answer. The type parameter tells us what can be compared.
+// The two deadlines tell us whether the comparison succeeds.
+//
+// To see how narrow this rule is, imagine two leases that both
+// expired yesterday. Their deadlines can still be in the right order.
+//
+// ## Example
+//
 // Can a proposed job lease end no later than an existing one?
 //
 // Give the proposed lease the name x and the existing one y. If y ends

@@ -1,3 +1,24 @@
+; # Recognizing an Arm instruction in core syntax
+;
+; We want the first instruction inside a pair of marker bytes to
+; read register X1, add the constant 1, and write register X0. Each
+; register is a storage location on the processor. The instruction
+; encodes its number in just five bits.
+;
+; ## About
+;
+; Try the hex bytes 01 20 04 00 91 FF. Each split describes how to
+; take a slice apart. The first checks the markers 01 and FF and
+; names the four bytes between them view:0. The second reads fields
+; from that view. Each field gives a value or name, then a bit width.
+;
+; For example, 20 in hex is 00100000 in binary. The first three bits
+; give bits:0 the value 1. The last five give bits:1 the value 0,
+; the destination. Changing 20 to 24 makes that destination 4. The
+; instruction is still an addition, but the final test now fails.
+;
+; ## Example
+;
 ; Reference vector for framed-add.shk. The six words are the low
 ; source bits, destination, low immediate, high source bits, shift,
 ; and high immediate. The opcode bits are checked during recognition.

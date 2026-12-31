@@ -1,3 +1,23 @@
+; # Budgeting a comparison of two byte slices
+;
+; A public fingerprint is a compact value used to identify some data.
+; A caller has a trusted reference and a candidate to compare with it.
+; It gives Shikaku two slices, each a view of bytes with a known length.
+;
+; ## About
+;
+; A virtual machine (VM) runs the instructions that Shikaku compiles.
+; One comparison instruction can inspect many bytes. A caller limiting
+; the amount of work therefore needs to ask two questions. How many
+; instructions can run? How many pairs of bytes could they compare?
+;
+; The compiler can answer both questions before the caller supplies
+; the slices. The key is a contract, a rule about the lengths that
+; the VM agrees to accept. This file uses Shikaku's core syntax to
+; show the contracts right next to the operation that relies on them.
+;
+; ## Example
+;
 ; How does the VM budget a comparison before it sees either input?
 ;
 ; This is the core spelling of [fingerprint.shk](fingerprint.shk). The host

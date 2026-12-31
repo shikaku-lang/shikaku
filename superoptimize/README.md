@@ -1,20 +1,40 @@
 # Shikaku programs for superoptimize
 
-An AArch64 compiler emits `00 7d 89 4a` in a [saturating negation](aarch64/negate.shk).
-Is that the instruction we wanted? It decodes as `EOR W0, W8, W9, ASR #31`.
-Register W8 holds the wrapping opposite of the input. The sign bit
-of W9 tells us whether to flip every bit of W8 to correct overflow.
+[superoptimize](../rust/superoptimize/) searches for cheaper ways to
+compute an integer result. Shikaku policies check proposed choices
+during the build. Separate [binary patterns](../docs/BINARY.md)
+check the machine instructions the compiler emits in our tests.
 
-Change `7d` to `79` and the shift drops to 30. For an input of
-`0x40000000`, W9 holds `0x40000000`. Shifting by 30 gives 1, so the
-XOR flips a bit even though the opposite fits. The pattern reads the
-six-bit shift amount from the second byte and requires exactly 31.
+## What can a pattern tell us?
 
 The [bootstrapping guide](../docs/BOOTSTRAPPING.md#a-shikaku-program-can-check-another-shikaku-program)
 checks a proposed translation of a time window into Shikaku bytecode.
 Here we apply the same idea to native instructions. In both cases
 the host must supply the intended operation independently of the
 code under review.
+
+## Check the shift in a saturating negation
+
+Negating the smallest signed 32-bit integer would put the result
+one above the largest. A *saturating* negation returns that largest
+integer instead. The correction must apply to exactly one input.
+
+In the [AArch64 example](aarch64/negate.shk), W8 holds the wrapping
+opposite of the input. W9 holds the bitwise AND of the input and W8.
+Only the smallest integer and its wrapping opposite are both negative,
+so the sign bit of W9 tells us exactly when to correct W8.
+
+Look for `00 7d 89 4a` in the compiler output. It decodes as
+`EOR W0, W8, W9, ASR #31`. Shifting W9 right by 31 copies its sign
+bit into every position. XOR with that mask leaves W8 alone or flips
+every bit, turning `0x80000000` into `0x7fffffff`.
+
+Change `7d` to `79` and the shift drops to 30. For an input of
+`0x40000000`, W9 holds `0x40000000`. Shifting by 30 gives 1, so the
+XOR flips a bit even though the opposite fits. The pattern reads the
+six-bit shift amount from the second byte and requires exactly 31.
+
+## Where is each rule checked?
 
 | Question | Shikaku source | Lean proof |
 | --- | --- | --- |

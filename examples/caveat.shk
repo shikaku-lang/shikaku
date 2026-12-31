@@ -1,3 +1,26 @@
+// # Narrowing a credential with caveats
+//
+// A credential lets a caller present evidence of permission to a service.
+// A macaroon is a credential that its holder can make more restrictive
+// before passing it on. Each extra condition is called a caveat.
+//
+// ## About
+//
+// Imagine giving a reporting tool access to your files. You want it to
+// read the files without changing them, and only until its work is due.
+// You can attach a condition for each of those restrictions. The service
+// must be able to check both each time the tool makes a request.
+//
+// These are first-party caveats. The service can check them itself using
+// facts it already has, such as the operation it will perform and the
+// current time. The service defines what each kind of caveat means.
+//
+// We'll look at how Shikaku checks one condition at a time. Keep track
+// of which facts come from the credential and which come from the
+// service handling the request.
+//
+// ## Example
+//
 // May a write at tick 99 pass a read-only restriction? What if the
 // credential carries a deadline of 100 instead?
 //

@@ -1,3 +1,26 @@
+//! # Running a Shikaku policy from Rust
+//!
+//! Suppose a service lets someone read a file for a limited time. The
+//! service needs a clock, a rule for deciding when access ends, and a
+//! way to enforce the answer. Which of those belongs in Shikaku?
+//!
+//! ## About
+//!
+//! The rule lives in a text file ending in `.shk`. The compiler turns
+//! it into bytecode, a sequence of instructions in a `.shkc` file. A
+//! virtual machine executes those instructions whenever the service
+//! needs an answer. The same file works for many different requests.
+//!
+//! The program calling the virtual machine is the *host*. Here the host
+//! is a command-line tool. You get to supply the clock reading yourself,
+//! so you can try the last instant of a grant and the very next instant
+//! without waiting for time to pass.
+//!
+//! Watch what goes into the file and what stays on the command line.
+//! The file says which numbers to compare. You choose their values.
+//!
+//! ## Example
+//!
 //! Is a grant that starts at tick 10 and lasts 30 ticks still valid at tick 39?
 //!
 //! A predicate is a yes/no question. Compile [the question](../../examples/grant.shk)

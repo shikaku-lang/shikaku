@@ -1,21 +1,37 @@
 # Future work: what could a caller prove?
 
+Suppose a caller runs a policy and sends the result to a service.
+A *proof of execution* would let the service check that a particular
+program produced that result on the inputs covered by the proof.
+What would the service need to know before acting on it?
+
+## What claim should the service accept?
+
+The service chooses the rule and decides which facts it trusts.
+Some facts might stay private. In that case the proof still has
+to connect the hidden inputs to the particular request and to a
+source the service accepts.
+
+These are proposed experiments. Shikaku currently generates [Rust](THREE-WAYS.md)
+and [WebAssembly](WASM.md). It has no zkVM, SAW, or circuit backend.
+
+## Check a grant without revealing its start
+
 At tick 39 a caller says, "My grant is still valid." Could the service
-check that claim without learning when the grant started? Here is the
-whole [policy](../examples/grant.shk):
+check that claim without learning when the grant started? The
+[grant policy](../examples/grant.shk) checks that the grant has
+started and its age is less than its lifetime. In the compiler's
+core syntax, the three words hold the start tick, lifetime in ticks,
+and current tick.
 
 ```text
 (within word:0 word:1 word:2)
 ```
 
-The words are the start tick, lifetime in ticks, and current tick. A
-proof that *some* start and lifetime work would be useless. Anyone could
+A proof that *some* start and lifetime work would be useless. Anyone could
 choose the current tick and a lifetime of one. The service needs the
 decision for **a grant it recognizes**, at a time it accepts, for this
 request.
-
-These are proposed experiments. Shikaku currently generates [Rust](THREE-WAYS.md)
-and [WebAssembly](WASM.md). It has no zkVM, SAW, or circuit backend.
 
 ## First experiment: a RISC Zero guest
 

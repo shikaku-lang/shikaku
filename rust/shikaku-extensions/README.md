@@ -1,9 +1,25 @@
 # shikaku-extensions
 
-Can we evaluate a graph in three temporary slots? Computing both pairs
-of inputs first needs four. Finish one pair before starting the next,
-and the answer changes. A compiler can supply the order as a witness.
-A caller can check it at compile time.
+This experimental `no_std` crate checks how much temporary storage a
+proposed evaluation order needs. It can also search for an order
+that fits a given limit. The crate has no default features.
+
+## What does the checker count?
+
+Enable `graph` for the allocation-free checker. A graph describes
+which inputs each operation needs. Each node produces one value.
+A value stays *live* while another node or the caller still needs
+it. A result can reuse an input's slot at its last use.
+`peak_live` checks the order and returns the largest number of live
+values just after any step. An invalid order gives `None`.
+
+## Check an order at compile time
+
+Number the nodes `a` through `d`, then `p` through `s`, starting at
+zero. The caller wants just `s`, node 7. Loading all four inputs
+first would need four slots. In `ORDER`, we load `d` and `c`, then
+combine them into `q` before loading `b` and `a`. Can we finish in
+three slots?
 
 ```rust
 use shikaku_extensions::graph::peak_live;
@@ -15,11 +31,11 @@ const ORDER: [usize; 8] = [3, 2, 5, 1, 0, 4, 6, 7];
 const _: () = assert!(matches!(peak_live(&INPUTS, &[7], &ORDER), Some(3)));
 ```
 
-This experimental `no_std` crate has no default features. Select
-`graph` to use the allocation-free checker above. It counts distinct
-results still needed immediately after each step, including outputs
-retained by the caller. A result can reuse an input's last slot.
-An invalid schedule returns `None`. An unused result needs zero slots.
+Yes. Only `q`, `b`, and `a` are live after the fifth step. Computing
+`p` releases both `b` and `a`. Keep `p` alongside `r` until the last
+step because `s` needs both. An unused result needs zero slots.
+
+## Find an order
 
 Enable `sat` to add an offline builder backed by `shikaku-sat` and
 `alloc`. The builder accepts up to eight nodes. It checks proposed

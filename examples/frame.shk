@@ -1,3 +1,23 @@
+// # Checking the length of a message
+//
+// A frame is a group of bytes that carries one message. The sender
+// writes down how much data it contains. How can the receiver check
+// that claim independently?
+//
+// ## About
+//
+// Imagine a Rust caller handing us a slice with one complete frame.
+// The first and last bytes mark its ends. Inside, a short header
+// describes the data that follows, called the payload. Once we know
+// where the header ends, we can count the payload bytes ourselves.
+//
+// A Shikaku pattern describes the layout and gives names to the parts
+// we want to keep. The tricky part here is that the sender put half
+// the count in each of two bytes. Read the hex digits below in pairs.
+// Each pair is a byte, and each digit represents four bits.
+//
+// ## Example
+//
 // In memory of Joe Armstrong, whose Erlang examples showed how much
 // a binary pattern can tell us about the bytes in front of us.
 //

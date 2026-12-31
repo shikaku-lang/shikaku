@@ -2,6 +2,18 @@
 
 **Describe what makes an answer right. Leave the answer blank.**
 
+A Shikaku policy is a *predicate*, a yes/no question about the values
+you give it. Today the VM can check a proposed answer. Could the
+compiler use that same predicate to find one?
+
+## What can we learn from one rule?
+
+With every input supplied, we can check one proposal. Leave one
+input open and we can ask which values would pass. If several pass,
+we need a reason to prefer one over the others.
+
+## How much space is left?
+
 A service has used 90 bytes of a 100-byte quota. Can it accept 10 more?
 How many bytes could it accept? What program could answer that second
 question for every account?
@@ -94,8 +106,7 @@ or accept a proposal from someone else. The same rule checks all three.
 If we promise the largest answer, we owe a second argument that no
 larger value fits.
 
-Shikaku v0.2 runs the check. We want the compiler to derive a way to
-find answers from the same rule. The idea has roots in
+The idea of deriving a procedure from the rule has roots in
 [logic programming](INFLUENCES.md#logic-programming-types-and-modes).
 For authorization this raises a particularly important question.
 

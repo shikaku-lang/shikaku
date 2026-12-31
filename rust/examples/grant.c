@@ -1,4 +1,28 @@
 /*
+ * # Calling a Shikaku policy from C
+ *
+ * Imagine a file server written in C. It can grant a reader temporary
+ * access to a file. Each time the reader asks for another block, the
+ * server has to decide whether the grant is still in effect.
+ *
+ * ## About
+ *
+ * The server keeps time in ticks, the steps of a clock that never runs
+ * backward. Shikaku checks the time rule using numbers supplied by the
+ * server. The same compiled rule can serve every reader because each
+ * call supplies its own start tick, lifetime, and current tick.
+ *
+ * The rule is a small array of bytes. A second array holds the numbers
+ * for one request. C lends both arrays to a library written in Rust.
+ * The header tells C how to pass those arrays and interpret the result.
+ * Those calling conventions form the application binary interface (ABI).
+ *
+ * Two questions come back across that boundary. Did the library have
+ * enough information to run the rule? If it did, is the grant still
+ * valid at the supplied tick?
+ *
+ * ## Example
+ *
  * A grant starts at tick 10 and lasts for 30 ticks. Is tick 40 included?
  *
  * Call the Rust virtual machine (VM) twice from C, changing only the clock.

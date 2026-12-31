@@ -1,3 +1,23 @@
+// # Reading a hardware event counter
+//
+// A device can keep a running total of events, such as packets it has
+// received. Software can sample that total occasionally, even when the
+// packets arrive too quickly for it to watch each one.
+//
+// ## About
+//
+// The device has a fixed number of bits for the count. Once all those
+// bits are set, another event might take the reading back to zero. A
+// driver that needs the exact number of arrivals would need to know
+// how the device handles that boundary and how often it was sampled.
+//
+// Here we ask a smaller question. Given two readings in time order,
+// can we see a strict increase in the values the device can represent?
+// The driver passes each reading to Shikaku in a larger integer, so we
+// also have to check that both readings fit the device.
+//
+// ## Example
+//
 // Did an eight-bit event counter advance between two snapshots?
 //
 // The host reads the same counter twice and supplies the earlier sample

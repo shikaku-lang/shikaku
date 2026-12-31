@@ -1,3 +1,26 @@
+; # How long does a permission last?
+;
+; A service can give someone permission to do one thing for a limited
+; time. We call that permission a grant. A backup worker, for instance,
+; might have a few minutes to finish reading a file.
+;
+; ## About
+;
+; Imagine the worker asks for another block of the file. The service
+; knows which file and which worker the grant covers. It still needs to
+; decide whether the request arrived in time.
+;
+; The service is the host, the program that calls Shikaku. It measures
+; time in ticks, the steps of a clock that never goes backwards. It
+; supplies the start tick, the lifetime it granted, and the current
+; tick. Shikaku answers yes or no. Only the host can send the block.
+;
+; There are two separate limits here. The lifetime counts ticks that
+; the worker can use. The budget counts instructions that the virtual
+; machine (VM) can use to answer one question.
+;
+; ## Example
+;
 ; At which tick does a grant stop working?
 ;
 ; Suppose we claim a grant at tick 10 for 30 ticks. Tick 10 is already

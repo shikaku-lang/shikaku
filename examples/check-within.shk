@@ -1,3 +1,24 @@
+// # Checking the output of a compiler
+//
+// A compiler turns a rule into instructions a virtual machine can run.
+// Those instructions can be perfectly legal and still ask the wrong
+// question. Here we use a second Shikaku rule to check the translation.
+//
+// ## About
+//
+// Suppose a grant permits access for 30 ticks starting at tick 10.
+// The grant rule asks whether the current tick falls in that interval.
+// At tick 40 the grant has expired. Swap the lifetime and current
+// tick, and the rule now asks whether 30 lies between 10 and 50.
+// The same request passes.
+//
+// Both quantities are integers. To tell them apart, follow their
+// positions in the caller's input table. A position is called a slot.
+// Each load instruction reads one slot. The checker compares the
+// slot numbers with the ones the source rule calls for, in order.
+//
+// ## Example
+//
 // Can Shikaku spot a compiler that swapped two operands? Start with
 // (within word:0 word:1 word:2) from grant.shk. The source supplies
 // the slot numbers 0, 1, and 2. We never need to know the time.

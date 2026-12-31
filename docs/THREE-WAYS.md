@@ -1,5 +1,11 @@
 # One policy, three ways to use it
 
+You can run a Shikaku policy in a Rust service or use it to check
+the Rust code that already makes the decision. The choice depends
+on when you want to fix the rule and where you want to check it.
+
+## What goes into the server?
+
 Suppose you maintain a Rust server. A reader can ask for the status of
 a job owned by someone else. A retry may return the cached status only
 if the reader is still entitled to it. Where should that rule live?
@@ -16,6 +22,9 @@ Rust path needs a Lean runtime. If `predicate` or `require` is new to you,
 [start with the retry](TUTORIAL.md).
 
 ## Build the common input
+
+All three paths start with the same status policy. First compile it
+to bytecode so we can see which checks each path needs to perform.
 
 Use [Elan](https://lean-lang.org/install/) for the [pinned Lean toolchain](../lean/lean-toolchain)
 and [Rust](https://rustup.rs/) 1.85 or later. Run the blocks in this

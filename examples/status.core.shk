@@ -1,3 +1,28 @@
+; # How a status check runs on a stack machine
+;
+; A job is a command that a ShellGuard server tracks for its owner.
+; A second person, the reader, can have temporary permission to see a
+; summary. The server saves the summary in case it has to send it again.
+;
+; ## About
+;
+; The server needs to know whether this reader may see this job's
+; summary at this instant. In the named policy we can read a comparison
+; like "the request's job equals the granted job". How does the
+; virtual machine know which two job IDs to compare?
+;
+; In Shikaku's core syntax the two IDs are called id:0 and id:1.
+; Those numbers are positions in a table. The entry in status.shk
+; tells the caller to put the requested job first and the job named
+; in the grant second.
+;
+; The machine keeps temporary results on a stack. Follow one comparison
+; as it puts the two IDs on top, takes them off, and puts back one
+; answer. That answer can wait on the stack while the machine checks
+; the next condition.
+;
+; ## Example
+;
 ; Can a restricted reader still receive a cached job status?
 ;
 ; This file is the low-level companion to status.shk. The host checks

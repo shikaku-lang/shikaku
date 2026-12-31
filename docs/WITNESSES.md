@@ -2,6 +2,26 @@
 
 **Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
 
+A *predicate* asks a yes/no question. Hold some inputs fixed and
+leave one blank. A *witness* is a value we can put in the blank
+that makes the answer yes.
+
+## How could a predicate return a value?
+
+Shikaku v0.2 checks supplied inputs and returns a Boolean. It has
+no issuer, mode checker, or output instructions. Suppose the compiler
+could also derive a procedure that fills in a missing input. We could
+check its result by putting that value back into the original predicate
+with the caller's inputs unchanged.
+
+The choice of the missing input is part of the problem. In the
+[credential sketch](MODES.md), the *body* records the terms of a
+credential and the *tag* authenticates them. An issuer starts with
+the body and needs bytes to send. A verifier starts with those bytes
+and needs to recover the body.
+
+## Issue a credential for a reader
+
 Suppose Alice wants a credential for **read access before tick 100**.
 The issuer produces bytes. The verifier accepts them for a read at
 tick 99. Did the issuer get it right?
@@ -12,12 +32,9 @@ verifier must recover **exactly the body Alice requested**, including
 both restrictions in order. Checking a single successful use misses
 the extra authority the issuer gave away.
 
-We want to write that rule once. A *witness* is a value we can supply
-as an input to make the rule true with the other inputs held fixed.
-By changing which arguments the caller supplies, the compiler could
-derive an issuer and a verifier alongside the ordinary check. Compare
-the [credential sketch](MODES.md). A mode tells us which arguments
-are already known and which must be supplied on success.
+A *mode* specifies which arguments the caller supplies and which
+the procedure must find on success. Here are the three ways we
+propose to use that one rule.
 
 | Procedure | Caller supplies, besides the key and facts | Procedure must find |
 | --- | --- | --- |
@@ -29,8 +46,7 @@ The host authorizes issuance separately. No procedure may invent
 a trusted fact, choose a different key, or weaken a requested caveat.
 Verification at tick 100 needs a fresh decision.
 
-**Status.** Shikaku v0.2 checks supplied inputs. It has no issuer,
-mode checker, or output instructions. Start with [a grant](#how-long-must-a-grant-last),
+Start with [a grant](#how-long-must-a-grant-last),
 find [a use added by a change](#did-the-new-grant-add-a-use),
 try [a compiler in Lean](#can-a-checker-produce-a-compiler),
 [choose a grant in two passes](#can-we-choose-in-two-passes), run the

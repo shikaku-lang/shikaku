@@ -1,9 +1,26 @@
 # How many values must stay live?
 
-Suppose a compiler has four inputs and only three temporary slots.
-Can we evaluate the following expression graph without spilling a
-value to memory or computing anything twice? The letters name nodes,
-and the parentheses list their dependencies.
+A computed value is *live* if we still need it. The order in which
+we do the work can change how many values we need to keep at once.
+
+## What can a scheduler change?
+
+An expression graph tells us which values each operation needs.
+A *schedule* is an order for evaluating the nodes of that graph.
+Each node runs once, after all its inputs are available. Independent
+nodes can run in either order.
+
+Imagine each value takes one slot. Just after each step, count the
+distinct results that a later step or the caller still needs. A new
+result can reuse the slot of an input used for the last time in that
+step. The largest count we see is the *peak* for that schedule.
+
+## Fit four inputs into three slots
+
+Can we evaluate this graph in three slots without spilling a value
+to memory or computing anything twice? The letters `a` through `d`
+name the four inputs. The parentheses tell us which earlier results
+each operation needs.
 
 ```text
 p(a, b)
@@ -25,8 +42,10 @@ Why are two values still live just after `r`? The last step needs
 both `r` and `p`. A tree traversal that discarded `p` after its first
 use would undercount storage for this graph.
 
-This is the first experiment in [shikaku-extensions](../rust/shikaku-extensions/).
-One Cargo feature provides a checker and another adds a builder.
+The second order is a *witness* to the claim that three slots suffice.
+We can check it without repeating the search that found it.
+In [shikaku-extensions](../rust/shikaku-extensions/), one Cargo
+feature provides a checker and another adds a builder.
 Neither changes Shikaku syntax, bytecode, or the interpreter. There
 is no VM extension dispatch or generated call to this crate yet.
 
@@ -49,10 +68,8 @@ const ORDER: [usize; 8] = [3, 2, 5, 1, 0, 4, 6, 7];
 const _: () = assert!(matches!(peak_live(&INPUTS, &[7], &ORDER), Some(3)));
 ```
 
-A cut is the point just after a step. Count a result once at a cut
-if it has been produced and a later step or the caller still needs
-it. All values have unit size. A new result can reuse the slot of a
-dying input. A result with no users and no caller needs no slot.
+A *cut* is the point just after a step where we count live values.
+A result with no users and no caller needs no slot at any cut.
 The [checker](../rust/shikaku-extensions/src/graph.rs) makes two passes.
 
 1. Require a permutation of all node IDs and reject an input that

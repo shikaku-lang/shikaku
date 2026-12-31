@@ -1,3 +1,27 @@
+// # Choosing machine code under a budget
+//
+// A superoptimizer searches for cheaper ways to compute the same
+// result. What makes one candidate worth considering?
+//
+// ## About
+//
+// A target profile describes code for one processor. Suppose a sequence
+// uses six bytes and three instructions. With a limit of four, it fits
+// an instruction budget and exceeds a byte budget. The speed setting
+// uses instruction count as an estimate. Actual timing depends on the
+// processor and the instructions it runs.
+//
+// Cost is only one condition. A branch that depends on an input can
+// reveal something about it. A trace records observations such as which
+// branch ran. For a constant-time request we need a known model of those
+// observations and must keep secret inputs from influencing them.
+//
+// Shikaku checks one profile at a time. Establishing that the sequence
+// computes the right result and comparing eligible costs are separate
+// jobs for the optimizer.
+//
+// ## Example
+//
 // Check a proposed instruction sequence against a cost bound and a
 // disclosure policy. The build host supplies one target profile at a
 // time. No runtime argument or secret value ever enters this search.

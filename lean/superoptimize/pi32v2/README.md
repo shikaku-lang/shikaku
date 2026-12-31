@@ -1,8 +1,20 @@
 # Immediate arithmetic shifts on pi32v2
 
-Which instruction can replace two arithmetic right shifts for every
-input? Start with the [fixed-point example](../../../rust/superoptimize/).
-Shift register `r0` right by 15 bits and then by 8. Leave the replacement
+An arithmetic right shift moves the bits of a signed integer to the
+right and fills the vacated positions with copies of the sign bit.
+An *immediate* shift encodes the count in the instruction itself.
+
+## When can we combine two shifts?
+
+If both instructions shift the same register, we can try adding their
+counts. We also need to preserve the flags that later instructions
+can read. On pi32v2, carry records the last bit shifted out. Two
+counts can give the same register value and different carry bits.
+
+## Replace a pair of shifts
+
+In the [fixed-point example](../../../rust/superoptimize/), shift
+register `r0` right by 15 bits and then by 8. Leave the replacement
 blank. Run the commands from `lean/superoptimize/` with the Lean toolchain used by
 [Shikaku](../../lean-toolchain).
 

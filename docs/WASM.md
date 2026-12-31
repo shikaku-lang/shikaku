@@ -1,7 +1,27 @@
 # Generate a WebAssembly module
 
-From `lean/`, compile [the grant](../examples/grant.shk) once and
-specialize the resulting bytecode:
+WebAssembly (Wasm) is a portable instruction format. If your application
+already runs Wasm, you can give it a Shikaku policy as a module with
+one function, `allowed`. Call that function with fresh facts each time
+you need a decision.
+
+## What goes into the module?
+
+The generator accepts [scalar programs](DESIGN.md#scalar-programs),
+which read flags, words, and identifiers. It can work out which
+operations to perform and how to pass the inputs as parameters
+before it knows any of their values. This is *specialization*. The
+rule is fixed when we generate the module. The facts can change on
+every call.
+
+## Generate a function that checks a grant
+
+The [grant policy](../examples/grant.shk) checks whether the current
+tick falls within a grant's lifetime. The host supplies the start
+tick, the lifetime in ticks, and the current tick as three consecutive
+words. We should therefore see three parameters and one result.
+
+From `lean/`, compile the policy and specialize the resulting bytecode.
 
 ```sh
 lake build
@@ -10,9 +30,8 @@ lake env lean --run Main.lean wasm ../grant.shkc .lake/grant.wasm
 ```
 
 The last command prints `allowed: 0 flags (0 i32), 3 words, 0 IDs`.
-The output file is a complete WebAssembly binary. Load it in a Wasm
-engine with no imports and call its only export, `allowed`. Its type
-in Wasm text notation is:
+The output file is a complete WebAssembly binary with no imports.
+Here is the type of its only export, `allowed`, in Wasm text notation.
 
 ```wat
 (type (func (param i64 i64 i64) (result i32)))

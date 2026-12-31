@@ -1,6 +1,25 @@
 # Future work: one policy, several language backends
 
-Consider the two identifier comparisons in [`matches`](../examples/status.shk):
+A *backend* turns a compiled policy into something a host can run.
+It might interpret the bytecode directly or generate a function in
+the host's language. Either way, feeding it the same policy and facts
+should give the same decision as the Shikaku VM.
+
+## Which backends exist today?
+
+The [Lean compiler](DESIGN.md#specializing-a-fixed-program) specializes
+scalar Shikaku v0.2 bytecode to a typed expression and generates
+Rust or [WebAssembly](WASM.md). A language with a foreign function
+interface can also call the Rust interpreter through the
+[C ABI](../rust/FFI.md). The other targets, packages, and checkers
+below are proposals.
+
+## When are two job IDs equal?
+
+A service receives a request and a grant in separate messages. The
+job ID in each message occupies its own 16 bytes. Look at the second
+requirement in [`matches`](../examples/status.shk). What should a new
+backend do if the bytes agree?
 
 ```text
 predicate matches(g: Grant, q: Request, t: Facts) {
@@ -14,13 +33,6 @@ A Ruby service and a JavaScript worker should agree even if two equal
 job IDs occupy different objects. A backend that compares object
 identity would deny a request the VM accepts. How would we catch that
 before deploying a new policy?
-
-Today the [Lean compiler](DESIGN.md#specializing-a-fixed-program)
-specializes Shikaku v0.2 bytecode to a typed expression and generates
-Rust or [WebAssembly](WASM.md). The other targets, packages, and
-checkers below are proposals. To use the existing Rust interpreter
-through a language's foreign function interface, see the
-[C ABI](../rust/FFI.md). This requires no new backend.
 
 ## Where to split the repositories
 

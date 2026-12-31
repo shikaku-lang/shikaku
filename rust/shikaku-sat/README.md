@@ -1,9 +1,23 @@
 # shikaku-sat
 
-Can a request succeed without a grant? Write one Boolean clause for
-"every request needs a grant" and another for "the grant is absent".
-The only possible assignment makes the request false. Asking for the
-request as well gives a contradiction.
+`shikaku-sat` is an experimental Rust solver for Boolean satisfiability
+(SAT). Give it a set of constraints on Boolean variables. It searches
+for values that satisfy them all and can record a proof when no such
+values exist.
+
+## How do we state a constraint?
+
+Each call to `add_clause` supplies a list of alternatives. A variable
+like `grant` asks for true and `!grant` asks for false. At least one
+alternative in each list must hold. This way of writing a formula
+is called *conjunctive normal form* (CNF).
+
+## Can a request succeed without a grant?
+
+Let `request` mean that the request succeeds. The clause
+`[!request, grant]` says that either the request fails or a grant
+exists. Add `[!grant]` and the only possible answer is that both
+variables are false. What happens if we also require `[request]`?
 
 ```rust
 use shikaku_sat::{SolveResult, Solver, Var};
@@ -25,12 +39,14 @@ let text = solver.take_proof().unwrap().to_lrat().unwrap();
 assert!(!text.is_empty());
 ```
 
-This experimental conflict-driven clause learning (CDCL) solver takes
-conjunctive normal form (CNF). Each slice is a disjunction and all the
-slices must hold together. The solver accepts Boolean literals directly
-or through a DIMACS reader. It has no external dependencies. Rust 1.85
-or later and an allocator are required. The library uses `no_std` by
-default. Feature `std` adds streaming output through `std::io::Write`.
+The first call needs no guesses. The second reports a contradiction
+and leaves a proof log we can export in LRAT format.
+
+The solver uses conflict-driven clause learning (CDCL) and accepts
+Boolean literals directly or through a DIMACS reader. It has no
+external dependencies. Rust 1.85 or later and an allocator are
+required. The library uses `no_std` by default. Feature `std` adds
+streaming output through `std::io::Write`.
 Targets with pointer and byte atomics also support a shared stop flag.
 
 ## What can a caller rely on?

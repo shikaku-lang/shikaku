@@ -1,3 +1,30 @@
+// # Choosing a file for a software update
+//
+// A software updater knows the path it wants, perhaps a package called
+// tools/editor.zip. The network can deliver a file at that path. How
+// does the updater know which bytes the publisher meant it to install?
+//
+// ## About
+//
+// The Update Framework (TUF) calls the file a target. The records
+// that describe it are metadata. The updater checks the signatures
+// on those records against keys it trusts for that purpose. A target
+// listing gives the length and hashes of the intended file. A hash
+// is a compact fingerprint the updater can recompute from the bytes
+// it receives.
+//
+// There are two decisions to make. First, whose listing should the
+// updater trust for this path? Then, does the download match that
+// listing? The distinction matters whenever more than one team can
+// publish under the same path.
+//
+// Trying another download server can get us a fresh copy of the same
+// file. Trying another team's listing could change which file counts
+// as correct. Keep those two kinds of retry in mind as we follow the
+// updater through a small repository.
+//
+// ## Example
+//
 // Which copy of an update may we use?
 //
 // Two teams publish a file under the same path. Both have signed metadata

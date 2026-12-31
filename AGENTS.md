@@ -386,8 +386,9 @@ the generator and regenerate fixtures instead of annotating them by hand.
   experimental interface descriptor.
 - Lead the README with a short example of Shikaku's named syntax.
   Show the code before installation instructions or compiler details.
-- Introduce each language feature with an example, then explain what
-  it means using the names and values in the example.
+- Open each guide by explaining the topic and the problem it solves.
+  Give readers the terms and assumptions they need to follow the first
+  example, then walk through it using its own names and values.
 - Keep runnable policies in `examples/` and compile them in CI. Copy
   excerpts verbatim and link directly to the complete source.
 - Label proposed syntax and examples that intentionally fail to compile.

@@ -1,3 +1,27 @@
+//! # Fitting a computation into fewer temporary slots
+//!
+//! A compiler can often choose the order in which it computes a result.
+//! How much storage could we save just by changing that order?
+//!
+//! ## About
+//!
+//! A *schedule* lists each step once, after all its inputs are ready.
+//! The dependencies form a graph. Each step is a node, and an edge says
+//! who needs its result. A value stays *live* until its last use. Each
+//! live value takes one slot. A step can reuse a slot it just freed.
+//!
+//! Here the first pair of inputs, `a` and `b`, produces `p`. The second
+//! pair, `c` and `d`, produces `q`. Loading all four inputs at once costs
+//! four slots. Computing `q` right away lets us reuse the space for `c`
+//! and `d` before loading the first pair.
+//!
+//! A Boolean satisfiability (SAT) solver looks for an order that meets a
+//! slot limit. The ordering and storage rules become Boolean conditions
+//! called clauses. A valid order shows the limit works. If the clauses
+//! contradict each other, an LRAT proof lets Lean check why no order fits.
+//!
+//! ## Example
+//!
 //! Can we finish the second pair first and keep only three values live?
 //!
 //! Solve both bounds on the same graph. With file arguments, also

@@ -1,3 +1,23 @@
+; # Taking a message apart in core syntax
+;
+; One message arrives as a slice of bytes. Its header says how many
+; data bytes follow. To check the count we need both the number the
+; sender wrote and the length of the data we actually received.
+;
+; ## About
+;
+; The caller puts the whole message in byte slot 0. Each split takes
+; a slice apart. A field such as (const:1 const:8) checks that the
+; next eight bits have value 1. A field such as (bits:0 const:8)
+; saves those bits as a number instead. A view borrows a slice.
+;
+; Try the hex bytes 01 20 24 00 91 FF. Removing the end markers leaves
+; 20 24 00 91 in view:0. The middle two hex digits of the header 20 24
+; give a count of 02. The data left in view:1 is 00 91, two bytes.
+; The same input lets us compare this rule with the named version.
+;
+; ## Example
+;
 ; The reference vector for frame.shk. The outer split checks the
 ; markers before reading the record from view:0. The inner split
 ; binds the count, the kind, and exactly the remaining bytes.
