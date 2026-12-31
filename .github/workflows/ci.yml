@@ -473,6 +473,16 @@ jobs:
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/quota.shk ../quota.shkc
           lake env lean -DwarningAsError=true --run Main.lean compile ../examples/narrow.shk ../narrow.shkc
           lake env lean -DwarningAsError=true --run Check.lean --binaries ../grant.shkc ../status.shkc
+      - name: Synthesize the grant from its specification and compare the bytes
+        run: |
+          lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckSynthesis.olean CheckSynthesis.lean
+          lake env lean -DwarningAsError=true -o .lake/build/lib/lean/SymbolicGrant.olean --run SymbolicGrant.lean
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport SymbolicGrant -- \
+            SymbolicGrant.agrees SymbolicGrant.correct \
+            Synthesis.unique Synthesis.minimum Synthesis.replay Synthesis.finite \
+            Synthesis.quota_runs Synthesis.quota_iff Synthesis.distinct > .lake/proofs.ndjson
+          nanoda_bin tools/nanoda.json
+          cmp .lake/grant-synth.shkc ../grant.shkc
       - name: Compile the TUF client example
         run: lake env lean -DwarningAsError=true --run Main.lean compile ../examples/tuf.shk ../tuf.shkc
       - name: Reproduce the Rust predicates from the checked bytecode

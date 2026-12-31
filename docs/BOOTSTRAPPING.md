@@ -83,6 +83,12 @@ def atTick (now : Nat) : Facts :=
 #guard execute (atTick 40) (serialize (swapped [])) 4 == some true
 ```
 
+How many more examples would identify the right program? With a
+budget of four instructions, [six observations suffice](WITNESSES.md#can-we-leave-the-bytecode-blank)
+to recover the exact bytes in Lean. That experiment starts from the
+interval we want to recognize. Here we have the source tree as well,
+so we can ask a different question. Did the compiler follow its rules?
+
 ## A Shikaku program can check another Shikaku program
 
 Give [`check-within.shk`](../examples/check-within.shk) the three slot
