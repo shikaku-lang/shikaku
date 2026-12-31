@@ -6,6 +6,9 @@ If you came here from the tutorials, follow the question you just met.
   credentials in Binder with the host's [retry decision](TUTORIAL.md#who-decides-what-to-believe).
 - [Who finds the proof?](#proof-carrying-authorization) Follow a
   student's request for an article from her university to the publisher.
+- [What if we leave an input open?](#what-if-we-leave-an-input-open)
+  Follow a status request from a filter over jobs to a search for a
+  change in authority.
 - [Where did the instruction loop go?](#specializing-an-interpreter)
   Compare two uses of the same stack machine.
 - [Who chooses what runs first?](#cakeml-and-evaluation-order)
@@ -102,8 +105,8 @@ application still decides what a value means and enforces the answer.
   of the local decision. Shikaku compiles a fixed tree of tests rather
   than computing a closure of derived facts.
 - Open Policy Agent's [Rego](https://www.openpolicyagent.org/docs/policy-language)
-  makes a useful request interface: a rule can name fields in structured
-  input instead of inspecting numbered slots.
+  lets a rule name fields in structured input. What happens if the
+  caller [leaves one out](#what-if-we-leave-an-input-open)?
 
 ## Proof-carrying authorization
 
@@ -170,6 +173,96 @@ They do not all make the same choices about recursion or polymorphism.
   is a format for first-order logic with rank-1 polymorphism. Section 2
   distinguishes a type constructor like `Envelope<T>` from a predicate
   that works for every choice of `T`.
+
+## What if we leave an input open?
+
+The [status policy](../examples/status.shk) answers a question about
+one job. May this reader see its status? A dashboard needs to ask a
+different question. **Which jobs may this reader see?**
+
+In Rego, a rule language based on Datalog, we can [partially evaluate
+the policy](https://www.openpolicyagent.org/docs/filtering/partial-evaluation).
+Supply the reader and the known facts, and mark the job as *unknown*.
+The result is a *residual query*, the conditions still to check against
+each job. A database can apply a suitable [filter](https://www.openpolicyagent.org/docs/filtering)
+to the rows it actually holds. The filter gives us a way to find jobs.
+Issuing a grant for one of them is a separate decision.
+
+Now omit the revocation flag from a concrete request. In Rego,
+[`not input.revoked`](https://www.openpolicyagent.org/docs/policy-reference/keywords/not)
+can succeed when the field is absent. Requiring `input.revoked == false`
+needs an explicit value. In Shikaku, even if `facts.bound` is false,
+the VM still reads `facts.revoked` and reports a missing input. Keep
+track of [who may leave a field open](PHILOSOPHY.md#who-gets-to-leave-which-input-blank).
+The host still owes the running policy all its evidence.
+
+### Emina Torlak and solver-aided languages
+
+[Emina Torlak](https://emina.github.io/index.html) created Kodkod and
+Rosette. She now leads the design and development of Cedar. One way
+through [her work](https://emina.github.io/cv.html) is to follow what
+we ask a solver to produce. Start with a single example, then ask for
+a program, then ask how to trust the answer.
+
+**Find an instance.** [Alloy](https://alloytools.org/spec.html)
+models a system as objects and relations between them. For example,
+one relation might pair readers with the jobs they can see. Under
+the model's declarations and facts, `run` looks for an instance of
+a predicate and `check` looks for a counterexample to an assertion.
+Try running the premise first.
+If no reader can see any job in the chosen scope, checking that readers
+see only the jobs named in their grants succeeds vacuously. A bounded
+check covers only the scope we gave it.
+
+The [Alloy Analyzer](https://alloytools.org/download.html) includes
+the Pardinus/Kodkod model finder and Boolean satisfiability (SAT)
+solvers. How does a relation become a collection of bits? In Torlak
+and Jackson's [Kodkod](https://groups.csail.mit.edu/sdg/pubs/2007/tacas07-torlak-jackson.pdf)
+(sections 3.1, 3.2, and 4.2), a relation is a set of tuples. Its lower
+bound lists required tuples and its upper bound lists possible ones.
+Equal bounds fix a relation. Only membership in the difference needs
+a Boolean choice. If a reader must see job A and may also see job B,
+one bit remains. Either value satisfies the bounds. To find the
+[least grant](LEAST_AUTHORITY.md#minimal-and-least) we also need an
+order on the solutions.
+
+**Find a procedure.** In Torlak and Bodik's
+[Rosette paper](https://homes.cs.washington.edu/~bodik/ucb/Files/2013/onward13.pdf)
+(section 4.1), WebSynth checks whether a path through an HTML
+document retrieves a particular value. Keep the document and value
+fixed, make the path symbolic, and the same interpreter can help
+synthesize a scraper.
+
+[Rosette's solver queries](https://docs.racket-lang.org/rosette-guide/ch_syntactic-forms_rosette.html)
+let a Racket program ask for a satisfying assignment (`solve`), a
+counterexample (`verify`), or a single choice of unknowns that works
+for every admitted input (`synthesize`). For the [grant](WITNESSES.md#how-long-must-a-grant-last),
+we could solve for a lifetime at tick 39 or synthesize a function of
+the tick. Synthesis also requires an input satisfying the assumptions.
+Even so, a program allowed to choose its own precondition could admit
+only tick 39. Fix the promised input domain independently.
+For two applications to compilers, see [how to search for cheaper
+code and how to synthesize a translator](WITNESSES.md#can-we-synthesize-a-compiler-one-instruction-at-a-time).
+
+**Check a change in authority.** In the authorization language
+[Cedar](https://docs.cedarpolicy.com/auth/authorization.html), a request
+is allowed if a `permit` policy applies and no `forbid` policy applies.
+The engine skips a policy that raises an error and reports a diagnostic.
+If a separate `forbid` policy fails while reading a missing revocation
+flag, a matching `permit` can still win. [Schema validation](https://docs.cedarpolicy.com/policies/validation.html)
+can catch an unguarded read of an optional attribute. The application
+still has to supply data conforming to the schema.
+
+The [Cedar design paper](https://arxiv.org/abs/2403.04651) makes
+precise analysis a language design goal. Suppose we replace a set of
+policies. Does every request allowed now also pass under the old rules?
+Torlak's [SymCert](https://www.amazon.science/publications/symcert-verifying-smt-based-policy-analyses)
+shows how to verify analyses like this in Lean. To explain a failed
+check, we need to turn the solver's answer into a request and entity
+store that Cedar will accept as inputs. Follow
+[one extra tick of authority](WITNESSES.md#did-the-new-grant-add-a-use)
+to see how a mathematically valid counterexample can fall outside
+the range of Shikaku's clock.
 
 ## Compiling predicates for a small machine
 
