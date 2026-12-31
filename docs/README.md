@@ -52,6 +52,11 @@ These guides distinguish proposed features from the experiments you can run toda
   Try [synthesizing a formula with SAT](WITNESSES.md#can-sat-find-a-program).
   Compare [approaches to construction](WITNESSES.md#how-to-find-a-witness)
   and [Lean libraries](WITNESSES.md#tools-to-try-in-lean).
+- [What can a superoptimizer forget?](SUPEROPTIMIZATION.md) Follow a
+  conditional selection from three register updates to a 512-byte
+  table. Find the same selector in [Windows graphics and RISC-V](SUPEROPTIMIZATION.md#where-have-we-seen-this-byte-before),
+  then see why [one more input](SUPEROPTIMIZATION.md#a-fourth-input-changes-what-we-can-compute)
+  can make the same job impossible.
 - [Could Shikaku compile itself?](BOOTSTRAPPING.md) Catch a compiler
   that swaps two loads, [derive a bounded tree traversal](BOOTSTRAPPING.md#can-we-derive-a-bounded-traversal),
   and ask how little of the language a bootstrap compiler would need.
@@ -90,6 +95,7 @@ Pick one question and follow it across that boundary.
 | Why is tick 40 too late? | [`validAt`](../lean/Shikaku/Time.lean) | [`Grant.decision_iff`](../lean/Shikaku/Grant.lean#L40) and [the command-line evaluator](../rust/examples/eval.rs) |
 | How do expressions become instructions? | [`Emits`, `build`, and `emit`](../lean/Shikaku/Compiler.lean#L97) | [Byte encoding and execution](../lean/Shikaku/Wire.lean) |
 | Does the compiler still generate the same instructions? | [Three lines of Lean](WITNESSES.md#can-a-checker-produce-a-compiler) | [Comparison with the previous emitter](../lean/Shikaku/ScalarReference.lean) |
+| Can we discard a whole family of programs? | [Information loss](SUPEROPTIMIZATION.md#two-ways-to-stop-searching) and [Rust experiment](../tests/solvers/sat-window/src/bin/structure.rs) | [Current table generator](../tests/solvers/sat-window/src/bin/boolean.rs) and [minimum-length theorem](../lean/superoptimize/Boolean.lean) |
 | Which equivalent expression costs less? | [Shikaku policies and instruction patterns](../superoptimize/) and [Lean proofs](../lean/superoptimize/) | [Rust attribute](../rust/superoptimize/) and [measurements](../tests/superoptimize/probes/) |
 | Can the sum exceed a word? | [Quota comparison](../examples/quota.shk) | [`Quota.finite_decision`](../lean/Shikaku/Quota.lean) and [Rust comparison](../rust/tests/quota.rs) |
 | Why does `15 + 1` fit a limit of 16 but `16 + 0` fail? | [Four-bit counters](../examples/narrow.shk) | [Width checks](../lean/Shikaku/Widths.lean) and [Rust tests](../rust/tests/narrow.rs) |

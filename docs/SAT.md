@@ -47,9 +47,13 @@ A first step is to separate three jobs.
    against the clauses Lean constructed. A proof about the wrong clauses
    could be perfectly valid. An interrupted search settles nothing.
 
-This lets us change the search strategy without changing the rule or
-trusting a particular implementation. A faster solver, a different
-heuristic, or even a table of candidates can all sit outside the proof.
+The [overflow experiment](../tests/solvers/sat-window/) uses two
+searches for the same answer. SAT chooses register updates for two
+particular truth tables. A [breadth-first search](SUPEROPTIMIZATION.md#a-search-we-can-do-once)
+finds programs for all 128 reachable masks. The macro uses the latter
+table. A test compares the two overflow witnesses instruction by
+instruction. [Lean checks the whole table](../lean/superoptimize/#is-every-program-in-the-boolean-table-shortest)
+without relying on either search order.
 
 ## Which Rust libraries did we try?
 
@@ -155,6 +159,14 @@ could discover a cheaper program offline. A checked, generalized rewrite
 can then be reused without any search at deployment. In this experiment
 we supplied the candidate ourselves. We proved agreement under stated
 limits. Proving that no cheaper candidate exists is another question.
+
+We could also ask whether a partial program has already lost an
+input it needs. Find two inputs that leave the same registers but
+require different answers. One such pair rules out every continuation
+that can read only those registers. If there is no pair, [functional
+dependency and interpolation](SUPEROPTIMIZATION.md#can-a-proof-give-us-the-rest-of-the-program)
+explain what we could recover from a proof and why the result might
+still need a register we do not have.
 
 **An issuer.** A separate, opt-in extension could run after the request
 arrives. Fix the request and all trusted facts, let the solver choose

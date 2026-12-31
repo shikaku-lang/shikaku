@@ -306,10 +306,13 @@ each step. The [three compressed instructions](../tests/solvers/sat-window/)
 use six bytes. The checker can test the sign bit on all eight input
 sign triples without trusting the search that found those updates.
 
-The cost question depends on what the caller permits. With public
-operands the 24-byte function wins for size. The 26-byte original
-uses one fewer instruction. If either operand is secret, neither
-branch is eligible and the 30-byte fixed sequence wins.
+The [Boolean table](SUPEROPTIMIZATION.md#a-search-we-can-do-once)
+answers this query for mask `0x42` and the addition query for `0x18`.
+Each answer minimizes register updates. For the whole subtraction,
+the caller's disclosure policy also matters. With public operands the
+24-byte function wins for size. The 26-byte original uses one fewer
+instruction. If either operand is secret, neither branch is eligible
+and the 30-byte fixed sequence wins.
 
 #### What if the next instruction reads a flag?
 
@@ -696,11 +699,12 @@ out programs in that grammar.
 
 ### Can we discover optimizations offline?
 
-**Search offline. Prove the rewrite once in Lean.** The
-[scalar builder](#can-a-checker-produce-a-compiler) needs no solver
-because each expression has one applicable rule. A solver could help
-us improve on the code for `!(a <= b)`. Why pay for that search every
-time we compile a policy?
+**Search offline. Prove the rewrite once in Lean.** When the possible
+answers fit in a [small table](SUPEROPTIMIZATION.md#what-the-current-table-proves),
+we can check them all. For a comparison of arbitrary words we can
+instead prove one rule that works for every choice of input slots.
+The [scalar builder](#can-a-checker-produce-a-compiler) still uses one
+rule per expression. What would justify giving it another choice?
 
 Try two ways to find the [shorter comparison](#what-would-an-optimizer-choose).
 

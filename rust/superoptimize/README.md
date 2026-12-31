@@ -249,6 +249,10 @@ updates under these rules. The target profile still decides which
 implementation to use. A shortest Boolean program need not yield the
 smallest machine code.
 
+[Superoptimization and information loss](https://github.com/shikaku-lang/shikaku/blob/main/docs/SUPEROPTIMIZATION.md)
+follows this selector into a separate experiment. What happens when
+we can complement a register, or when we need two control bits?
+
 ## What does the SAT solver choose?
 
 The [generator](https://github.com/shikaku-lang/shikaku/tree/main/tests/solvers/sat-window)
@@ -658,14 +662,18 @@ if the function is never called. An ordinary portable fallback reuses
 the pi32v2 choice and only certifies it against that reference profile.
 `none` skips both search and verification.
 
-When a recipe uses a synthesized mask, a second `const` assertion
-evaluates bit 31 of the emitted `i32` expression on all eight triples
-of sign bits. The only gates are AND, OR, and XOR. None can move a bit
-into the sign position, so one word per input sign suffices. We still rely on the macro to recognize
-the source and emit the surrounding arithmetic correctly.
-The [Lean checker](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
+The [emitter](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-derive/src/window.rs)
+also generates `const` assertions for the expressions it synthesizes.
+For addition and subtraction it checks bit 31 on all eight triples
+of sign bits. AND, OR, and XOR cannot move a lower bit into that
+position. For the selector or blend it varies the low bit of the
+wrapped word, its sign, and the mask independently. Each of the eight
+examples checks the whole result against the word or the limit.
+
+We still rely on the macro to recognize the source and emit the
+surrounding arithmetic correctly. The [Lean checker](https://github.com/shikaku-lang/shikaku/tree/main/lean/superoptimize)
 separately certifies the isolated functions after code generation.
-Neither check covers an arbitrary caller's final binary.
+These checks leave the final binary of an arbitrary caller open.
 
 For shifts, a second [predicate](https://github.com/shikaku-lang/shikaku/blob/main/superoptimize/pi32v2/asr.shk)
 checks which of the 32 count fields preserves the machine state. The

@@ -217,6 +217,7 @@ across hosts. Incompatible changes remain possible.
 | I want to... | Start here |
 | --- | --- |
 | Check existing Rust code against an executable rule | [Model checking with Kani](docs/THREE-WAYS.md#model-check-rust) |
+| Find a shortest program for a Boolean function | [Superoptimization and information loss](docs/SUPEROPTIMIZATION.md) |
 | Build a fixed policy into an application | [Generate a named Rust predicate](docs/THREE-WAYS.md#generate-a-named-rust-predicate) directly from source or [specialize existing bytecode](docs/THREE-WAYS.md#generate-a-rust-function) |
 | Call a fixed policy from a Wasm host | [Generate a WebAssembly module](docs/WASM.md) |
 | Load policies at runtime, even on `no_std` | [Embed the allocation-free VM](docs/THREE-WAYS.md#embed-the-vm) |
