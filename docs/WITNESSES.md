@@ -31,6 +31,7 @@ Verification at tick 100 needs a fresh decision.
 
 **Status.** Shikaku v0.2 checks supplied inputs. It has no issuer,
 mode checker, or output instructions. Start with [a grant](#how-long-must-a-grant-last),
+find [a use added by a change](#did-the-new-grant-add-a-use),
 try [a compiler in Lean](#can-a-checker-produce-a-compiler),
 [choose a grant in two passes](#can-we-choose-in-two-passes), run the
 [SAT experiment](#can-sat-find-a-program), or jump to the
@@ -121,6 +122,7 @@ The same idea applies at several levels.
 | Rule | Fixed inputs | Witness for one instance | Reusable procedure |
 | --- | --- | --- | --- |
 | [Grant coverage](#how-long-must-a-grant-last) | Start, current tick, and cap | Lifetime | Choose a lifetime |
+| [Change in authority](#did-the-new-grant-add-a-use) | Start and both lifetimes | A newly allowed tick | Find the first such tick, if any |
 | [Credential verification](MODES.md) | Key, trusted facts, and requested body | Credential bytes | Issue a credential |
 | [Ledger transition](#state-transitions) | Prior state and consensus rules | Valid block | Construct a block |
 | [Instruction selection](#can-a-checker-produce-a-compiler) | Typed expression and continuation | Instruction list | Compile an expression |
@@ -192,6 +194,198 @@ when a verifier already knows which grant to check.
 
 With the start fixed, [prove in Lean](LEAST_AUTHORITY.md#when-the-shortest-grant-really-is-least)
 that the shortest lifetime also gives the least authority.
+
+### Why was there no solution?
+
+At tick 42, which requirements conflict? With the start fixed at 10,
+covering tick 42 requires at least 33 ticks. The cap allows at most
+32. If the issuer also required a lifetime of at least 31, dropping
+that requirement would change nothing. The first two requirements
+alone explain the failure.
+
+This is a *minimal unsatisfiable core*. Remove either member of that
+pair and the remaining requirement can be met. Another conflict
+could exist elsewhere, and a minimal core needn't be the smallest.
+Torlak, Chang, and Jackson's [work on Alloy][mincore] traces conflicts
+back from SAT clauses to source constraints. For Shikaku we would want
+to name the request and the issuer's cap in the diagnostic, and
+separately [check the refutation](SAT.md).
+
+## Did the new grant add a use?
+
+Keep the start at 10 and change the lifetime from 30 to 31. Both
+grants pass at tick 39. An issuer reviewing the change wants to know
+whether the new grant ever allows a use the old one denied.
+
+This time **the clock reading is the witness**. During issuance the
+host had to [supply the clock](INFLUENCES.md#what-if-we-leave-an-input-open).
+During analysis we can ask for a hypothetical reading, then replay
+it against both grants.
+
+The [authority order](LEAST_AUTHORITY.md#minimal-and-least) gives us
+the query. `NoMore allows new old` says that every use allowed by the
+new grant was already allowed by the old one. To refute it, find one
+use `x` with `allows new x` and `¬ allows old x`. Use the **same**
+request and facts twice. If we gave one check tick 39 and the other
+tick 40, we could report a change even for a grant compared to itself.
+Proving the implication for one pair settles that comparison. A least
+grant must also be viable and below every viable alternative.
+
+### Which tick should we try?
+
+For these grants the new window is `10 <= t < 41`. Within that window
+the old check can fail only at or after 40. That leaves exactly tick
+40. In general, for start `s` and lifetimes `a` (old) and `b` (new),
+the added ticks satisfy `s + a <= t < s + b`. Try the lower endpoint.
+
+There is a catch. Start at `u64::MAX` and extend the lifetime from
+one tick to two. On the natural numbers the first extra tick is
+`2^64`. No clock reading in the same 64-bit epoch can witness it.
+Truncating to zero would give a tick *before* the start.
+
+Here is a complete Lean experiment. Run the block with
+`lake env lean -DwarningAsError=true --stdin` from `lean/`.
+
+```lean
+import Shikaku.Time
+
+open Shikaku
+set_option autoImplicit false
+
+/-- A use added by the change. Replay both windows at the same tick. -/
+def added (start oldLife newLife t : UInt64) : Prop :=
+  validAt64 start newLife t = true ∧ validAt64 start oldLife t = false
+
+/-- The first possible difference is the old exclusive endpoint.
+Compute it in Nat and convert only when it fits the clock. -/
+def firstAdded (start oldLife newLife : UInt64) : Option UInt64 :=
+  let stop := start.toNat + oldLife.toNat
+  if h : oldLife.toNat < newLife.toNat ∧ stop < 2^64 then
+    some (UInt64.ofNatLT stop h.2)
+  else none
+
+/-- For start s, compare old lifetime a with new lifetime b. -/
+theorem firstAdded_spec (s a b : UInt64) :
+    match firstAdded s a b with
+    | some t => added s a b t ∧ ∀ u, added s a b u → t ≤ u
+    | none => ¬ ∃ u, added s a b u := by
+  -- The interval theorem turns replay into inequalities on natural
+  -- numbers. An added tick must be at least the old endpoint.
+  have interval (t : UInt64) : added s a b t ↔
+      s.toNat + a.toNat ≤ t.toNat ∧ t.toNat < s.toNat + b.toNat := by
+    simp only [added, validAt64_eq, ← Bool.not_eq_true, validAt_iff]
+    omega
+
+  -- The endpoint witnesses the difference exactly when it fits and
+  -- precedes the new endpoint. Otherwise no clock reading can work.
+  by_cases h : a.toNat < b.toNat ∧ s.toNat + a.toNat < 2^64
+  · simp only [firstAdded, dite_eq_left h, interval, UInt64.toNat_ofNatLT,
+      UInt64.le_iff_toNat_le]
+    exact ⟨by omega, fun _ hu => hu.1⟩
+  · simp only [firstAdded, dite_eq_right h, interval]
+    rintro ⟨t, lo, hi⟩
+    have := t.toNat_lt
+    omega
+
+-- Both grants pass at 39. Only the new one passes at 40.
+#guard firstAdded 10 30 31 == some 40
+#guard firstAdded 10 30 30 == none
+
+-- Extending by two ticks adds 40 and 41. Return the first.
+#guard firstAdded 10 30 32 == some 40
+
+-- Even the first extra tick would need 65 bits.
+#guard firstAdded (UInt64.ofNat (2^64 - 1)) 1 2 == none
+```
+
+The proof uses [`validAt64_eq` and `validAt_iff`](../lean/Shikaku/Time.lean).
+The first connects the machine calculation to the age test. The
+second turns that test into the interval we used to derive the
+constructor. `none` rules out an added use at any representable tick
+for these two windows. It says nothing about other ways a policy
+might change.
+
+### Can we replay a solver's answer?
+
+For [the full status policy](../examples/status.shk), a tick alone
+would be a poor bug report. The certificate might already have
+expired, or the grant might be revoked. We need a complete, admissible
+snapshot on which the new check succeeds and the old check returns
+false. A missing input or an exhausted budget is an error.
+
+[Cedar's implication check][cedar-implies] asks this question about two
+policy sets. Put the new set on the left and the old one on the right.
+The [Lean verifier][cedar-verifier] compiles both against one symbolic
+environment and collects constraints from both. The environment
+stands for a family of possible requests and entity stores. To claim
+the implication for the whole schema, cover every relevant family.
+
+The verifier asks a solver to find an assignment that violates the
+implication. *Satisfiability modulo theories* (SMT) lets us express
+constraints directly over values such as strings and sets. Can we
+turn a satisfying assignment, called a *model*, into a real input?
+
+Emina Torlak's [*SymCert: Verifying SMT-Based Policy Analyses*][symcert]
+starts with a simpler question. Does a policy deny every request?
+The model in figure 1 lets Alice take Lean 101. It also makes the
+category `All` its **own ancestor**. Cedar requires an acyclic
+hierarchy. Dumping the model would give the user an invalid example.
+
+The key is the *footprint*, the entity references the policies can
+observe through their expressions. SymCert enforces hierarchy constraints
+on that finite footprint. Its extractor keeps the ancestor sets of
+entities in the footprint and clears the others. Lean 101 still has
+`All` as an ancestor, and `All` loses its self-reference. The extractor
+also includes the entities needed to resolve references in the resulting
+store. Theorems 5 and 6 in section IV.C show that well-formed inputs
+satisfy the constraints and that extraction preserves the policy results.
+Repair is safe here because the question depends only on those results.
+An issuer must still preserve every fact fixed by the host.
+
+### What would we prove once?
+
+Suppose we build a symbolic evaluator for Shikaku in Lean. For the
+change from 30 to 31 ticks it might simplify the query to `t == 40`.
+How would we justify that simplification for every choice of `t`?
+SymCert (section IV.B, theorems 1 to 3) splits the proof in two.
+
+1. **Interpretability.** Choose a value for `t`. Substituting it into
+   the compiled result gives the same result as compiling with that
+   value supplied up front.
+2. **Reducibility.** With concrete inputs, symbolic compilation produces
+   a literal answer that agrees with ordinary evaluation, including
+   errors. This property also appears in [Leanette, theorem 3][leanette].
+
+Apply the first law, then the second. We can now compare the simplified
+test directly with the two original decisions. SymCert proves these
+laws for the functions that build symbolic terms and reuses them
+throughout the compiler. The [final Lean proof][cedar-compiler] takes
+four lines. Tables I and II give a sense of the investment. After
+21,747 lines of shared proofs, the five analyses together took 39
+lines of model and 512 lines of proof. They check denial of all
+requests, allowance of all requests, implication, equivalence, and
+disjointness.
+
+Section IV.D assumes a correct solver. Under that assumption, a
+successful denies-all proof rules out every allowed request in the
+specified domain, and a reported counterexample is a well-formed,
+allowed request in that domain. The production Rust port undergoes
+differential testing against Lean (section V.B).
+
+For a Shikaku analysis backed by SAT we could check evidence separately
+for each answer.
+
+- **A use was added.** Decode a candidate, check that it belongs to
+  the promised domain, and replay both original decisions. This checks
+  one witness even if the search missed others.
+- **No use was added.** Show that every admitted difference would
+  satisfy the encoding, then [check an LRAT refutation](SAT.md) of
+  those exact clauses. A refutation for ticks up to 39 would be
+  perfectly correct and miss the change at 40.
+
+If extraction fails, the solver times out, or the proof fails to
+check, the comparison remains open. We can keep all of this work
+outside the VM.
 
 ## Can a checker produce a compiler?
 
@@ -792,6 +986,35 @@ in the Visual C++ compiler.
   stack depth separately. Two trees of the same size can have different
   peaks because the right child runs with the left result still live.
 
+### Can we synthesize a compiler one instruction at a time?
+
+Suppose we want to improve the code we emit for every comparison.
+We could search again each time we see one. What if the witness we
+asked for were a *translation rule* that works for all operands?
+
+Van Geffen and colleagues' [JitSynth][jitsynth] uses Rosette to
+synthesize a small compiler for each source instruction form.
+Their Lean proof (section 3, theorem 1) shows how correct translators
+compose. Distinct source registers and memory addresses map to distinct
+target registers and addresses. Every source instruction expands to
+the same number of target instructions so the program counters stay
+in step. For Shikaku, [the comparison proof](#can-we-discover-optimizations-offline)
+shows how to reuse a rule that changes instruction count. It preserves
+the stack computation in any surrounding code and keeps the same
+input requirements.
+
+How much of the search can we skip? A *sketch* is a program with
+holes. A [metasketch][metasketch] organizes families of sketches by
+cost. Once we have a correct translation of cost `c`, the filter in
+definition 2 must retain every sketch that could beat `c`. Keeping
+extra sketches costs time. Losing a cheaper one can invalidate a
+claim of optimality. In Bornholt, Torlak, Grossman, and Ceze's
+`sobel-y` experiment (figure 8), Synapse found the optimum in 112
+seconds and spent another 1,628 seconds ruling out improvements.
+We could ship a checked rewrite as soon as it improves the code and
+reserve [the stronger claim](PHILOSOPHY.md#let-search-do-the-hard-work)
+for a search that accounts for every cheaper alternative.
+
 ## How to find a witness
 
 Start from the typed rule, while names, types, and dependencies are
@@ -1012,6 +1235,14 @@ that checks a proposed translation. Leave the instructions blank and
 try to derive the emitter. The grant example shows why two programs
 can pass VM validation even though only one follows the rules.
 
+[mincore]: https://groups.csail.mit.edu/sdg/pubs/2008/mincore-fm08.pdf
+[jitsynth]: https://www.cs.utexas.edu/~isil/jitsynth.pdf#page=10
+[metasketch]: https://homes.cs.washington.edu/~djg/papers/popl16.pdf#page=4
+[cedar-implies]: https://docs.rs/cedar-policy-symcc/latest/cedar_policy_symcc/struct.CedarSymCompiler.html#method.check_implies_with_counterexample_opt
+[cedar-verifier]: https://github.com/cedar-policy/cedar-spec/blob/4720ffd9b8fb77a641662eab556cf245ff1d0dd2/cedar-lean/Cedar/SymCC/Verifier.lean#L67-L71
+[symcert]: https://cdn.amazon.science/9f/c9/5d18658a41c48628b686493aa327/scipub-approval152134-46496997-symcert-verifying-smtbased-policy-analyses.pdf
+[leanette]: https://unsat.cs.washington.edu/papers/porncharoenwase-leanette.pdf
+[cedar-compiler]: https://github.com/cedar-policy/cedar-spec/blob/4720ffd9b8fb77a641662eab556cf245ff1d0dd2/cedar-lean/Cedar/Thm/SymCC/Compiler.lean#L161-L172
 [comfusy]: https://lara.epfl.ch/~kuncak/papers/KuncakETAL10Comfusy.pdf#page=3
 [two-qbf]: https://satassociation.org/proceedings/SAT11/papers/SAT2011-page-225.pdf#page=5
 [two-sat]: https://doi.org/10.1016/0020-0190(79)90002-4
