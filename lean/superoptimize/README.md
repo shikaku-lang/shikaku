@@ -92,6 +92,38 @@ affect both. The VM comparison builds the input tables independently.
 Rust checks the decision at each expansion. The host still has to emit
 the arithmetic it named.
 
+## Is every program in the Boolean table shortest?
+
+Suppose X and Y contain words and Z selects one bit from each pair.
+For each bit, row `x + 2*y + 4*z` records the three inputs. Taking X
+on rows 0 through 3 and Y on the other four gives the byte `0xca`.
+Each AND, OR, or XOR updates either X or Y. Z is read-only. The
+result is the final X. Each update costs one unit.
+
+[Boolean.lean](Boolean.lean) reads the [128 packed Rust words](../../rust/superoptimize-core/src/boolean/table.rs)
+at elaboration time. The kernel checks the length, instruction codes,
+unused bits, result, and cost of each decoded program. The `Check.lean`
+driver renders the proved words back into Rust and requires an exact
+match, even when an old Lean build is still present.
+
+[BooleanLower.lean](BooleanLower.lean) proves that evaluating all eight
+rows in a byte agrees with evaluating each row independently. It also
+proves that three zero inputs stay zero, so no program can compute an
+odd mask. For lower bounds, the kernel checks all 111,151 programs of
+length zero through four. Every stored witness uses at most five
+updates. A longer competitor therefore cannot improve any result.
+
+`Superoptimize.Boolean.optimal` combines these facts. A successful
+lookup computes the specified function at minimum cost. Failure rules
+out all programs in the grammar. The theorem covers arbitrary competitors
+without assuming that the generator's pruning or tie order is correct.
+It does not establish minimum code size after instruction selection.
+
+The two overflow masks and the selector each take three steps. The
+two-step blend uses an input already masked by the caller. Its bound
+excludes that preprocessing. The separate theorems `addition`,
+`subtraction`, `selection`, and `blend` state the operand bindings.
+
 ## Can any two gates detect signed overflow?
 
 Let `x` and `y` be the signs of two signed 32-bit operands and `z` the
@@ -130,7 +162,8 @@ nor the work of extracting or broadcasting a sign bit.
 
 The [offline generator](../../tests/solvers/sat-window/) asks
 `shikaku-sat` to choose each operation, destination, and source.
-It emits three typed register updates for use by the Rust macro.
+It emits three typed register updates. A test compares them in order
+with the program the Rust macro gets from the Boolean table.
 The macro checks the sign of the resulting `i32` for all eight sign
 triples at compile time. The same run reproduces the circuit proof
 above and refutes lengths zero through two for each operation.

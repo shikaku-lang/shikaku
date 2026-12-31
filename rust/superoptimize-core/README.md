@@ -4,6 +4,22 @@ Search for a cheaper integer expression and check its compilation certificate wi
 
 **Experimental. Do not use in production, especially for cryptography.**
 
+## Synthesize a Boolean function
+
+For each bit position, select X when Z is clear and Y when Z is set. Number the input rows by `x + 2*y + 4*z`. The low nibble of the truth table copies X (`0xa`) and the high nibble copies Y (`0xc`).
+
+```rust
+use superoptimize_core::boolean::{synthesize, Program};
+
+const SELECT: Program = synthesize(0xca).unwrap();
+assert_eq!(SELECT.len(), 3);
+assert_eq!(synthesize(0x01), None);
+```
+
+Use `Program::step` to read each update. AND, OR, and XOR can only write X and Y. Read the result from X. These gates always return zero for three zero inputs, so bit zero of the truth table must be clear. The 512-byte table supplies a shortest program for every other case. Pass a public function description to the lookup, never secret data.
+
+## Choose a measured implementation
+
 For example, the RV32IMAC profile can implement saturating subtraction in 24 bytes by branching on overflow. That branch can reveal either operand. With either one secret, the smallest eligible implementation uses a 30-byte XOR correction.
 
 ```rust

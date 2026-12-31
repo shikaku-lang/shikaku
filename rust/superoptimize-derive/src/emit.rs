@@ -113,12 +113,13 @@ pub(super) fn binary(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> imp
             // The generated program can clobber x and y, but not the
             // wrapped result z. Check its sign before using it to
             // select an endpoint, including in the halving recipes.
-            let (wrapped, window) = if op == Operation::Sum {
-                (quote!(#x.wrapping_add(#y)), super::overflow::ADD)
+            let add = op == Operation::Sum;
+            let wrapped = if add {
+                quote!(#x.wrapping_add(#y))
             } else {
-                (quote!(#x.wrapping_sub(#y)), super::overflow::SUBTRACT)
+                quote!(#x.wrapping_sub(#y))
             };
-            let mask = window.sign_mask(x, y).into_token_stream();
+            let mask = super::window::sign_mask(add, x, y).into_token_stream();
 
             // Test the emitted i32 sign bit at every input sign triple.
             // Equal signs can overflow in addition, opposite signs in
@@ -211,10 +212,9 @@ pub(super) fn binary(op: Operation, recipe: Recipe, x: &Ident, y: &Ident) -> imp
         // possible overflow is +2^31. Its low word is MIN, so flipping
         // every bit gives MAX. See lean/superoptimize/Product.lean.
         Recipe::Xor if matches!(op, Operation::Product15 | Operation::Product31) => quote!(#x ^ #y),
-        Recipe::Xor | Recipe::Split | Recipe::Wide | Recipe::Halve => {
-            quote!(#x ^ (#y & (#x ^ (#x >> 31) ^ i32::MIN)))
+        Recipe::Xor | Recipe::Split | Recipe::Wide | Recipe::Halve | Recipe::Blend => {
+            super::window::select(recipe == Recipe::Blend, x, y).into_token_stream()
         }
-        Recipe::Blend => quote!((#x & !#y) ^ (#y & ((#x >> 31) ^ i32::MIN))),
         _ => unreachable!("expected a saturation correction"),
     };
     quote!(#halves #setup #result)

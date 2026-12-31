@@ -1,4 +1,5 @@
 import pi32v2.Shift
+import Boolean
 import Policy
 import Shikaku.ByteFrontend
 import Shikaku.Aot
@@ -115,6 +116,7 @@ private def bindings (file stem : String) (expected : List UInt8) :
           ("../../tests/superoptimize/" ++ stem ++ "_program.rs", listing)]
 
 def main (args : List String) : IO Unit := do
+  Superoptimize.Boolean.checkSource
   let policy ← bindings "policy.shk" "policy" Policy.program
   let some expected := Shikaku.assemble rule | throw <| IO.userError "invalid ASR rule"
   let checker ← bindings "pi32v2/asr.shk" "checker" expected

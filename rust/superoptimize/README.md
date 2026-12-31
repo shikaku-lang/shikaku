@@ -18,8 +18,9 @@ meantime, we want to see how it performs in a few toy applications.
 At compile time, the `superoptimize` attribute searches for a cheaper
 way to compute the same integer result. It runs on the build host,
 emits ordinary Rust, and works with `no_std`. Rust checks a compilation
-certificate in the expansion. We synthesize the bitwise overflow
-checks for signed addition and subtraction offline with
+certificate in the expansion. A 512-byte lookup table supplies shortest
+bitwise programs for overflow checks and conditional selection. We
+independently synthesize the overflow checks with
 [`shikaku-sat`](https://crates.io/crates/shikaku-sat).
 Cargo consumers need neither Lean nor a SAT solver.
 
@@ -202,6 +203,52 @@ to answer four separate questions.
   proof. Each of the 68 proofs covers every valid input under a small
   model of the instructions and argument locations.
 
+## How many Boolean programs fit in 512 bytes?
+
+Suppose we want to select bits from two words. Take a bit from X when
+the corresponding mask bit Z is clear and from Y when it is set. Each
+bit position asks the same question. Number the eight possible rows
+by `x + 2*y + 4*z`. The low four rows copy X and the high four copy Y.
+Packing their answers into a byte gives `0b1100_1010`.
+
+```rust
+use superoptimize::boolean::{synthesize, Gate, Input, Update};
+
+const SELECT: u8 = 0xca;
+let p = synthesize(SELECT).unwrap();
+assert_eq!(p.len(), 3);
+assert_eq!(p.step(0), Some(Update::Y(Gate::Xor, Input::X)));
+assert_eq!(p.step(1), Some(Update::Y(Gate::And, Input::Z)));
+assert_eq!(p.step(2), Some(Update::X(Gate::Xor, Input::Y)));
+```
+
+The first XOR finds the bits where X and Y differ. AND keeps the
+differences selected by Z. The last XOR changes just those bits in X.
+The macro looks up this program on the build host and emits ordinary
+Rust. No runtime operand indexes the table.
+
+| Function | X | Y | Z | Truth table | Updates |
+| --- | --- | --- | --- | --- | ---: |
+| Addition overflow | Left sign | Right sign | Sum sign | `0x18` | 3 |
+| Subtraction overflow | Left sign | Right sign | Difference sign | `0x42` | 3 |
+| Select | Word | Endpoint | Mask | `0xca` | 3 |
+| Finish a blend | Word AND inverted mask | Mask | Endpoint | `0x6a` | 2 |
+
+The blend has already computed its first input. Its two updates exclude
+that work. Keeping both forms matters because LLVM can generate different
+instructions and different control flow for the same truth table.
+
+Each update combines X or Y with any register using AND, OR, or XOR.
+Z stays intact. Only the final X matters. All three gates preserve a
+zero input triple, so exactly half the 256 masks are impossible. The
+[table](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-core/src/boolean/table.rs)
+holds one `u32` for each of the other 128 masks.
+[Lean](https://github.com/shikaku-lang/shikaku/blob/main/lean/superoptimize/Boolean.lean)
+proves that each program computes the requested result in the fewest
+updates under these rules. The target profile still decides which
+implementation to use. A shortest Boolean program need not yield the
+smallest machine code.
+
 ## What does the SAT solver choose?
 
 The [generator](https://github.com/shikaku-lang/shikaku/tree/main/tests/solvers/sat-window)
@@ -216,7 +263,8 @@ takes 24 bytes, two fewer than the original, with one extra instruction.
 One run produces the [register updates](https://github.com/shikaku-lang/shikaku/blob/main/rust/superoptimize-derive/src/overflow.rs)
 and LRAT proofs for the shorter lengths. Each update writes one of two
 registers. The wrapped result stays read-only. CI regenerates the module,
-checks the proofs against independently constructed clauses, and compares
+compares its instructions with the table, checks the proofs against
+independently constructed clauses, and compares
 both concrete instruction witnesses with the proved bytes on pi32v2.
 The macro lowers the same updates to Rust on every target. The host
 selects among measured implementations, including the original.
