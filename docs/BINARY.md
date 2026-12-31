@@ -77,6 +77,77 @@ Use a literal in a pattern for a format requirement. To ask a Boolean
 question about a tag, bind it to a name and compare it in a `require`.
 Either choice still requires enough bytes for the field.
 
+## Does this message start a note?
+
+In [MIDI 1.0](https://midi.org/summary-of-midi-1-0-messages), the
+three bytes `90 3C 40` tell a synthesizer to play middle C. The last
+byte is the velocity, a measure of how hard the player struck the key.
+Change it to zero and the sender is [releasing the key](https://midi.org/community/midi-software/note-off-two-different-ways).
+A receiver that looks only at the first byte could start another note.
+
+Can we check every such message against a Rust decoder? Here is the
+decision in [midi.shk](../examples/midi.shk).
+
+```rust
+predicate starts_note(message: [u8; 3]) {
+    let bits [
+        9: uint<4>, channel: uint<4>,
+        0: uint<1>, note: uint<7>,
+        0: uint<1>, velocity: uint<7>,
+    ] = message;
+
+    require velocity != 0;
+}
+```
+
+The literals fix six bits. The channel, note, and velocity have
+4 + 7 + 7 free bits, giving 16 x 128 x 128 = 262,144 messages.
+The [Rust checker](../rust/examples/midi/check.rs) sends each one to
+the VM and the Rust function. It includes velocity zero. Filtering
+those messages out would hide the very bug we want to catch.
+
+From the repository root, compile the rule and run the comparison.
+
+```sh
+(cd lean && lake build && lake env lean --run Main.lean compile ../examples/midi.shk ../midi.shkc)
+cargo run -q --locked --release --manifest-path rust/Cargo.toml --example midi -- midi.shkc
+```
+
+The [example receiver](../rust/examples/midi/main.rs) agrees on all
+262,144 messages. Append `--broken` after `midi.shkc` to ignore
+velocity. This run deliberately exits with status 1.
+
+```text
+error: implementation disagrees with specification
+
+    message  = [0x90, 0x3C, 0x00]
+    channel  = 0
+    note     = 60
+    velocity = 0
+
+    expected: false
+    observed: true
+
+2048 of 262144 messages disagree
+```
+
+Every key on every channel exposes the bug. The checker starts at
+middle C and prints the first disagreement. The field labels come
+from the example. Bytecode stores local slots and discards the names.
+The checker compares the entire compiled program with a fixed vector
+so a change to the layout or decision requires review.
+
+To check an existing decoder, pass `check::verify` the compiled bytes
+and a function of type `fn([u8; 3]) -> bool`. Call the decoder on the
+original bytes and report whether it emitted a note start. This checks
+one observation. A dropped release and a delivered release both give
+`false`. Checking delivery requires observing the release too.
+
+The host must supply complete messages. A different status tag or a
+high bit in either data byte fails recognition. To ask about **all**
+three-byte inputs, bind those three fields and test them in `require`
+instead. The input generator would then need to cover all 24 bits.
+
 ## Run the examples
 
 From `lean/` in a [built checkout](LEAN.md#ask-lean), compare the
