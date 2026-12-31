@@ -20,6 +20,71 @@ the largest and we have a reason to choose 10. That last requirement
 matters. A procedure that always offers zero whenever the account is
 within quota can satisfy the original rule and be perfectly useless.
 
+## A declarative companion to Rust
+
+Keep the storage engine, the locks, and the code that writes the bytes
+in Rust. Give Shikaku the part you would want to keep even if you
+replaced the storage engine tomorrow. **What must be true of every
+write we accept?**
+
+The rule leaves room for different implementations. The [Rust
+interpreter](../rust/src/lib.rs) checks how much space remains. The
+[generated Rust](../rust/tests/fixtures/quota_aot.rs) widens the counts
+to `u128` and adds them. We can [test both](../rust/tests/quota.rs)
+against the same requirement, even when the sum needs 65 bits. For
+this generated method, [Aeneas and Lean](../tests/aeneas/#does-a-request-fit-the-remaining-quota)
+let us prove agreement with the Lean VM for every input triple.
+
+Suppose a third implementation uses `used.wrapping_add(request)`.
+Give it a full account with `used = limit = u64::MAX` and ask for
+one byte. It sees zero and accepts the write. A Rust programmer can
+turn those three values straight into a regression test. They have
+also just read a *counterexample* to the claim that the implementation
+agrees with the rule on every input.
+
+That's how we want to introduce formal methods. Start with a question
+someone reviewing a Rust change would ask. Give the answer in the
+types and names they used to ask it.
+
+### What if we left one argument blank?
+
+**Design sketch for a future Shikaku frontend.** Today we write the
+`predicate` above. Imagine spelling it like a Rust function, with one
+parameter per field of `Quota`. The final expression is the condition
+that must hold.
+
+```rust
+fn fits(used: u64, request: u64, limit: u64) -> bool {
+    used + request <= limit
+}
+```
+
+This is still Shikaku. The types bound the inputs and `+` in this
+comparison means [mathematical addition](ARITHMETIC.md). Now try
+moving a single `_` between arguments in a call.
+
+```text
+fits(90, 10, 100)         // true
+fits(90, 11, 100)         // false
+fits(90, _, 100).max()    // Some(10)
+fits(90, 11, _).min()     // Some(101)
+fits(100, _, 100).max()   // Some(0)
+fits(101, _, 100).max()   // None
+```
+
+With one blank, the call describes all values that make the rule true.
+The first blank asks how much we can write. Move it one place to the
+right and we can ask what limit we would need. At the limit, zero
+bytes still fit. Over the limit, even zero fails. That's the difference
+between `Some(0)` and `None`. An interrupted search would be a separate
+error.
+
+Neither query needs to enumerate the answers. A compiler could emit
+`limit.checked_sub(used)` for the maximum and `used.checked_add(request)`
+for the minimum. If that sum exceeds `u64::MAX`, no representable
+limit will do. The [v0.2 VM](DESIGN.md#scope) only checks completed
+inputs. Omitting a required word at runtime is an error.
+
 ## Every Shikaku program is a predicate. Every non-Boolean output is a witness.
 
 A *witness* is a value we can put back in the blank to make the predicate
@@ -32,7 +97,7 @@ larger value fits.
 Shikaku v0.2 runs the check. We want the compiler to derive a way to
 find answers from the same rule. The idea has roots in
 [logic programming](INFLUENCES.md#logic-programming-types-and-modes).
-In an authorization language it raises a particularly important question.
+For authorization this raises a particularly important question.
 
 ### Who gets to leave which input blank?
 
@@ -82,6 +147,41 @@ Given one expression, find an instruction list that works for every
 admitted input. Given the rules for translating expressions, find a
 compiler that produces such a list for every expression. **The same
 idea applies twice.**
+
+### What would make a rewrite correct?
+
+Consider a Rust ring buffer with a nonzero `usize` capacity. We want
+to wrap any `usize` index into the buffer. Can we replace
+`index % capacity` with `index & (capacity - 1)`?
+
+Imagine three ways to put this question to a tool.
+
+| We supply | We ask for |
+| --- | --- |
+| Both expressions | An input on which they disagree |
+| The original, the allowed inputs, and a cost model | A cheaper expression that agrees on every allowed input |
+| Both expressions, with only the capacity open to restriction | The weakest condition on capacity that guarantees agreement for every index |
+
+Try `capacity = 6` and `index = 6`. The remainder is zero, but
+`6 & 5` is four. That one input rules out an unconditional rewrite.
+It also suggests how to answer the last question.
+
+Set `index = capacity`. The remainder is always zero. Subtracting one
+from the capacity clears its lowest set bit and turns every bit below
+it on. The bitwise AND keeps every higher set bit. For the result to
+be zero, the capacity must have exactly one set bit.
+
+Conversely, if the capacity is `2^k`, the mask keeps exactly the low
+`k` bits, which give the remainder for every index. So the precise
+condition a Rust programmer could check is `capacity.is_power_of_two()`.
+
+Inferring contracts like this is a direction to explore. Today
+[Kani](../README.md#model-checking-rust-with-kani) can check Rust
+against a Shikaku specification, and the experimental
+[`superoptimize` crate](../rust/superoptimize/) uses a [Shikaku
+predicate](../superoptimize/policy.shk) to check cost and disclosure
+limits. We want room for other tools to ask new questions about the
+same rules.
 
 ### State the mathematics before choosing a representation
 
@@ -236,6 +336,13 @@ In the [proposed launch protocol](../README.md#where-were-headed), a
 wrong token leaves the owner's approval intact. A failed final check
 after commitment spends the handoff. Neither dispatches a job. The
 difference appears when someone tries again.
+
+This is where [state transitions](WITNESSES.md#state-transitions)
+could bring effects and affine logic into the language. Which actions
+may the host perform? Which approvals may it use at most once? A rule
+could check the proposed actions and the authority left over. Rust
+would still have to commit the change and prevent two callers from
+spending the same approval.
 
 ## Write Shikaku specifications from first principles
 

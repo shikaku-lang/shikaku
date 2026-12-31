@@ -8,14 +8,64 @@
 [![MSRV](https://img.shields.io/crates/msrv/shikaku.svg)](rust/Cargo.toml)
 [![License](https://img.shields.io/crates/l/shikaku.svg)](#license)
 
-Shikaku is an experimental language for writing, running, and verifying
-authorization policies.
-You can use a rule to model check Rust code with Kani, run bytecode in
-an embedded Rust VM, or generate a standalone Rust function or
-[WebAssembly module](docs/WASM.md).
+Shikaku is an experimental declarative language for writing executable
+specifications alongside Rust.
+
+The central idea is simple: describe what makes an answer correct, and
+leave open the question of how to compute it.
+
+Shikaku can serve as an access control logic, a specification language
+for model checking Rust programs, or a foundation for program synthesis
+and superoptimization.
+
+## Example Use Case
+
+An account has used 90 bytes of its 100-byte quota. A storage service
+can accept a write of 10 bytes. One more byte would put the account
+over its limit. How can we state that [rule](examples/quota.shk) for
+every write?
+
+```rust
+predicate fits(q: Quota) {
+    require q.used + q.request <= q.limit;
+}
+```
+
+Read `fits` like a Rust function returning `bool`. Every `require` must
+hold. Two writers could each see 10 bytes free and both pass the check.
+The Rust service must coordinate the check with reserving the space.
+
+What if all three fields are `u64` and the sum needs 65 bits? Shikaku
+compares the [mathematical sum](docs/ARITHMETIC.md). The Rust VM uses
+`limit.checked_sub(used)` to find the remaining space. The
+[generated Rust](rust/tests/fixtures/quota_aot.rs) widens both addends
+to `u128`. Both must reject one more byte at `u64::MAX`.
+
+You can [check existing Rust code with Kani](#model-checking-rust-with-kani),
+[run a rule in your application](#choose-a-workflow), or use one to
+[choose between implementations](#how-can-we-improve-a-rust-program).
+Our [design philosophy](docs/PHILOSOPHY.md) starts with `fits` and
+asks what we could learn by [leaving one field blank](docs/PHILOSOPHY.md#what-if-we-left-one-argument-blank).
 
 In Japanese, *shikaku* can mean 資格 (qualification) or 四角 (square).
 A proof of the first ends with the second. □
+
+## How can we improve a Rust program?
+
+The experimental [`superoptimize`](rust/superoptimize/) crate searches
+for cheaper ways to compute an integer result. Its own
+[`fits` predicate](superoptimize/policy.shk) checks a proposed instruction
+sequence against the caller's cost and disclosure limits. A shorter
+sequence can still fail if it branches on a secret input.
+
+At compile time, the Rust attribute searches for a replacement and
+emits a certificate for Rust to check. The [search](rust/superoptimize-core/)
+and the checker both call the [same generated predicate](rust/superoptimize-core/src/policy.rs).
+
+See [what we have proved](rust/superoptimize/#what-have-we-proved),
+compare [the emitted instructions](tests/superoptimize/probes/) on
+eleven targets, or [try a rewrite](lean/superoptimize/#what-must-the-replacement-preserve)
+that preserves the result but changes what a later branch can observe.
 
 ## Example
 
@@ -68,7 +118,11 @@ Shikaku checks the facts the host supplies. The host must coordinate
 the final check with releasing the reply so revocation cannot slip
 between them. [Follow the retry through the policy](docs/TUTORIAL.md).
 
-For a rule with alternatives, [match a caveat](examples/caveat.shk):
+ShellGuard uses the rule [to check its Rust implementation](#model-checking-rust-with-kani)
+without running the Shikaku VM in the server.
+
+What if a credential restricts the operation or sets a deadline?
+The [caveat example](examples/caveat.shk) uses `match` to tell them apart.
 
 ```rust
 predicate satisfied(c: Caveat, r: Request) {
@@ -82,12 +136,21 @@ predicate satisfied(c: Caveat, r: Request) {
 The compiler checks that each [enum variant](docs/ENUMS.md) appears
 exactly once. Only the `ExpiresAt` arm can use `deadline`.
 
+## What can we leave blank?
+
 **Every Shikaku program is a predicate. Every non-Boolean output is a witness.**
-Today Shikaku checks the facts you supply. Our goal is to write one
-rule for both **issuing and verifying** a credential. Given a request
-for read access before tick 100, an issuer would construct credential
-bytes. Under the same conditions, the verifier must recover exactly
-those restrictions from the bytes. The bytes are the witness.
+
+Today Shikaku checks the facts you supply. Suppose we could ask for the
+largest request that fits the quota. The answer, 10, is a *witness*.
+Put it back into the rule and the check passes. To establish that 10
+is the largest, we also have to rule out every larger request.
+
+In authorization, our goal is to write one rule for both **issuing
+and verifying** a credential. Given a request for read access before
+tick 100, an issuer would construct credential bytes. Under the same
+conditions, the verifier must recover exactly those restrictions from
+the bytes. The bytes are the witness. If the issuer can choose the
+role, [which permissions are unavoidable?](docs/LEAST_AUTHORITY.md)
 See [future work on non-Boolean outputs](docs/WITNESSES.md).
 
 One [experiment](docs/SAT.md) asks a Rust SAT solver to find two words
@@ -98,8 +161,6 @@ In a [scheduling experiment](docs/EXTENSIONS.md), the same solver
 finds an order that needs only three live values and explains why
 two cannot suffice. A caller can check the order without the solver.
 
-If the issuer can choose the role, [which permissions are unavoidable?](docs/LEAST_AUTHORITY.md)
-
 **The witness can itself be a program.** We can ask for one credential
 that passes the check, or for an issuer that constructs a credential
 for every feasible request. Even a [compiler](docs/WITNESSES.md#can-a-checker-produce-a-compiler)
@@ -107,22 +168,10 @@ can be built this way. When designing language features, we favor rules
 that let Lean [derive a reusable procedure](docs/WITNESSES.md#from-one-witness-to-a-program)
 before the first request arrives.
 
-Can we shorten a program while preserving everything a caller can
-observe? Our experimental [`superoptimize`](rust/superoptimize/) crate
-searches for cheaper integer expressions. Use its [core API](rust/superoptimize-core/)
-directly or let the Rust attribute search and check a certificate at
-compile time. [Shikaku](superoptimize/) checks cost and disclosure limits.
-See [what we have proved](rust/superoptimize/#what-have-we-proved)
-and compare [the emitted instructions](tests/superoptimize/probes/) on
-eleven targets. Then [try a rewrite](lean/superoptimize/#what-must-the-replacement-preserve)
-that preserves the result but changes what a later branch can observe.
-
-[Shikaku's design philosophy](docs/PHILOSOPHY.md) starts with a quota
-and asks what changes when we leave the request, the limit, or the
-program itself blank.
+## More examples
 
 In [the lease policy](examples/lease.shk), one predicate works for
-any resource type:
+any resource type.
 
 ```rust
 predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
@@ -134,22 +183,8 @@ Using the same [type parameter](docs/GENERICS.md) twice rules out
 comparing a job lease with a window lease. The VM reads just the two
 deadlines. It never loads the resource IDs.
 
-The [quota policy](examples/quota.shk) asks whether a request fits:
-
-```rust
-predicate fits(q: Quota) {
-    require q.used + q.request <= q.limit;
-}
-```
-
-At `u64::MAX`, a request for one more byte returns false, even if the
-limit is also `u64::MAX`. The [compiler](docs/ARITHMETIC.md) compares
-the mathematical sum without storing it in a word. You can also check
-an exact state change with `before + credit == after`, or check a debit
-with `after + debit == before`. Neither can silently wrap.
-
-The [same rule](examples/narrow.shk) works with four-bit counters
-and a five-bit limit:
+The [quota rule](examples/narrow.shk) also works with four-bit counters
+and a five-bit limit.
 
 ```rust
 struct Quota {
@@ -162,11 +197,13 @@ struct Quota {
 With 15 bytes used, one more fits a limit of 16. Supplying 16 as
 the four-bit counter itself [denies the request](docs/ARITHMETIC.md#narrow-inputs).
 The host still passes ordinary words. A [generic predicate](examples/counter.shk)
-can take the width as a compile-time parameter.
+can take the width as a compile-time parameter. Check an exact credit
+with `before + credit == after` or a debit with `after + debit == before`.
+Neither comparison can silently wrap.
 
 An [upload policy](examples/upload.shk) can require every requested
 permission, forbid either of two operations even if granted, and cap
-the size without asking the host to supply the limit:
+the size without asking the host to supply the limit.
 
 ```rust
 predicate upload(r: Upload) {
