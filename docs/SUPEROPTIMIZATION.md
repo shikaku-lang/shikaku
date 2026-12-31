@@ -22,6 +22,7 @@ You can [run it separately](#reproduce-the-experiment).
 | --- | --- |
 | [When can we discard a partial program?](#same-state-after-two-inputs) | Gadouleau and Riis describe the information each step must preserve. |
 | [How short is the shortest program?](#where-have-we-seen-this-byte-before) | Windows graphics and Saarinen's RISC-V table give us concrete programs to compare. |
+| [What if the caller already did some work?](#which-rows-can-the-caller-supply) | An incompletely specified Boolean function lets us reuse the same table to find a shortest suffix. |
 | [Can we fit twice as many answers?](#can-we-pair-a-function-with-its-complement) | Norton's complement trick suggests trying other pairings, including [even parity](#why-even-parity-works). |
 | [Why can changing one answer cost so much?](#why-changing-one-row-can-be-expensive) | Schnorr and Stockmeyer give two routes to a lower bound. |
 | [Can we recover an answer we still need?](#can-a-proof-give-us-the-rest-of-the-program) | Lee and colleagues show how a SAT proof can supply a function. Our [four-input selector](#a-fourth-input-changes-what-we-can-compute) shows why we might be unable to run it. |
@@ -226,6 +227,68 @@ proof covers every mask in its smaller instruction set. The
 [recipe certificate](../rust/superoptimize-core/src/search.rs) then
 compares eligible implementations for one target. These are three
 different meanings of *shortest*.
+
+### Which rows can the caller supply?
+
+The [opening example](#when-may-we-overwrite-an-input) ruled out
+`X &= Z`. Try clearing the opposite bits. Suppose the caller has
+already computed `word & !mask`. Start the suffix with that value in
+X, the mask in Y, and the endpoint in Z. The requested result on
+the original rows is still `0xca`. Which truth table should we ask
+for in the **new** register order?
+
+If Y is clear we want X. If Y is set we want Z. That sets rows
+1, 5, 6, and 7, giving `0xe2`. But consider row 3. The suffix would
+see X and Y both set. Where could that X have come from? The caller
+cleared it wherever Y was set. Row 7 is impossible for the same
+reason. On those two rows either answer works.
+
+This is an *incompletely specified Boolean function*. A *care mask*
+marks the rows on which the answer matters. Here it is
+`0xff ^ (1 << 3) ^ (1 << 7) = 0x77`. The other rows are called
+*don't-cares*. A *completion* chooses an answer for each of them.
+For two free bits we have four choices.
+
+| Completion | Answer on row 3 | Answer on row 7 | Minimum updates |
+| --- | ---: | ---: | ---: |
+| `0x62` | 0 | 0 | 3 |
+| `0x6a` | 1 | 0 | 2 |
+| `0xe2` | 0 | 1 | 4 |
+| `0xea` | 1 | 1 | 2 |
+
+Both shortest programs start with `Y &= Z`. The first finishes with
+`X ^= Y`, the second with `X |= Y`. They agree because the retained
+bits and the replacement bits cannot overlap. The [Rust search](../rust/superoptimize-core/src/boolean.rs)
+keeps the lower table on ties. Drop the prefix and set the word and
+mask bits to one and the endpoint bit to zero. XOR now returns one
+where selection promised zero. The prefix is part of the contract.
+
+`synthesize_from` derives this contract. For each original row it reads
+the three live bits and marks the corresponding state as needing a one
+or a zero. For this blend those two sets are `0x62` and `0x15`. If
+they overlap, we have found a [pair of indistinguishable inputs](#same-state-after-two-inputs)
+with different required answers. Otherwise their union is the care
+mask. The macro supplies just the original goal and the live columns.
+
+```rust
+use superoptimize::boolean::{INPUTS, synthesize_from, synthesize_with_care};
+
+let [word, limit, mask] = INPUTS;
+let select = (word & !mask) | (limit & mask);
+let live = [word & !mask, mask, limit];
+let suffix = synthesize_from(select, live).unwrap();
+assert_eq!(Some(suffix), synthesize_with_care(0xe2, 0x77));
+assert!(suffix.computes(select, live));
+assert!(!suffix.computes(select, [word, mask, limit]));
+```
+
+Every suffix computes *some* complete truth table. A cheaper suffix
+would therefore give a cheaper program for one of the matching
+completions. The [completion proof](../lean/superoptimize/BooleanCare.lean)
+rules this out. The [prefix proof](../lean/superoptimize/BooleanPrefix.lean)
+shows why satisfying the derived demands is equivalent to satisfying
+the original request. The two-update bound excludes the prefix. The
+ordinary three-update selector starts with different registers.
 
 ### Where have we seen this byte before?
 
@@ -797,7 +860,9 @@ so this covers either kind of disagreement.
   are enough to reject that prefix.
 - **UNSAT** means some function `h` satisfies `want(a) == h(state(a))`
   for every admitted input. Unreachable states place no constraint
-  on `h`.
+  on `h`. For three live bits we can [choose a shortest completion](#which-rows-can-the-caller-supply)
+  by inspecting the existing table. This amounts to enumerating the
+  two sets of demands directly.
 
 There is a constructive step here. Split the formula into the
 requests for one and zero, sharing just the state bits. From a
@@ -994,10 +1059,13 @@ Rewriting*, section 4.1](https://people.eecs.berkeley.edu/~alanmi/courses/2007_2
 Mishchenko, Chatterjee, and Brayton precomputed alternative circuits
 for small functions and chose among them using the surrounding
 graph. A larger replacement can win if some of its gates already
-exist. The `0x68` example suggests a similar question for a compiler.
-Does the caller already have `x & y` in a spare register? If so,
-we are starting from a different state and the five-update lower
-bound no longer applies.
+exist. In the [`0x68` example](#where-have-we-seen-this-byte-before),
+suppose a bitmap query already produced the intersection and union of
+two sets. How many updates does it take to find entries in exactly
+two of three sets? The [executable example](../rust/superoptimize-core/README.md#reuse-values-the-caller-already-has)
+asks `synthesize_from` to start with `[x & y, x | y, z]`. It finds
+the two remaining updates. Starting from the original bitmaps still
+costs five in our register model.
 
 For a bigger problem we can still reuse a rule about whole families
 of programs. Here is one possible division of work.

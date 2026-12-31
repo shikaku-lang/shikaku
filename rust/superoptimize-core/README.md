@@ -18,6 +18,30 @@ assert_eq!(synthesize(0x01), None);
 
 Use `Program::step` to read each update. AND, OR, and XOR can only write X and Y. Read the result from X. These gates always return zero for three zero inputs, so bit zero of the truth table must be clear. The 512-byte table supplies a shortest program for every other case. Pass a public function description to the lookup, never secret data.
 
+## Reuse values the caller already has
+
+Suppose we have three bitmaps and want the entries present in exactly two of them. From the original inputs this takes five updates. If another operation already computed the intersection and union of the first two bitmaps, what is the cheapest way to finish?
+
+```rust
+use superoptimize_core::boolean::{Gate, INPUTS, Input, Update, synthesize, synthesize_from};
+
+// Each bit of these columns represents one possible membership triple.
+let [x, y, z] = INPUTS;
+let exactly_two = (x & y & !z) | (x & !y & z) | (!x & y & z);
+let live = [x & y, x | y, z];
+let suffix = synthesize_from(exactly_two, live).unwrap();
+
+assert_eq!(synthesize(exactly_two).unwrap().len(), 5);
+assert_eq!(suffix.len(), 2);
+assert_eq!(suffix.step(0), Some(Update::X(Gate::Xor, Input::Z)));
+assert_eq!(suffix.step(1), Some(Update::X(Gate::And, Input::Y)));
+assert!(suffix.computes(exactly_two, live));
+```
+
+The two updates compute `(intersection ^ z) & union`. Outside the union we can never have two memberships. Inside, we need `z` if just one of the first two bits was set, and its complement if both were set. The count excludes producing the intersection and union. The caller must supply those values in the stated order.
+
+If two original rows now look identical and need different answers, no sequence of updates can work. `synthesize_from` rejects that case and derives which register triples are reachable for the rest. Use `synthesize_with_care` directly only when you can justify which rows may be ignored. All three searches and `Program::computes` are available in constant expressions.
+
 ## Choose a measured implementation
 
 For example, the RV32IMAC profile can implement saturating subtraction in 24 bytes by branching on overflow. That branch can reveal either operand. With either one secret, the smallest eligible implementation uses a 30-byte XOR correction.

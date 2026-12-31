@@ -28,7 +28,7 @@ The [table generator](src/bin/boolean.rs) performs a breadth-first search over p
 
 In the current table, AND, OR, and XOR preserve the all-zero row, so `mask >> 1` indexes every reachable mask. Place the length in the low three bits of a word. Append each instruction in five bits, in execution order, using `6*gate + 3*destination + source`. With gate order AND, OR, XOR and register order X, Y, Z, the largest legal code is 17. Five updates fit with four bits to spare. The resulting 128 words occupy 512 bytes.
 
-[Lean checks all 128 entries](../../../lean/superoptimize/Boolean.lean) independently. The SAT experiment below provides a second route to the overflow witnesses and a lower bound for a larger circuit grammar.
+[Lean checks all 128 entries](../../../lean/superoptimize/Boolean.lean) independently. A [partially specified function](../../../docs/SUPEROPTIMIZATION.md#which-rows-can-the-caller-supply) can reuse those entries by comparing only completions that agree on the required rows. The SAT experiment below provides a second route to the overflow witnesses and a lower bound for a larger circuit grammar.
 
 The [separate experiment](src/bin/structure.rs) adds NOT and a fourth input. It prints costs and checks which input distinctions must survive. It never writes the table. See [how to reproduce it](../../../docs/SUPEROPTIMIZATION.md#reproduce-the-experiment) before running the memory-intensive comparison.
 
@@ -82,7 +82,7 @@ From the same crate directory, run the following with Lean 4.37.1. Use a subshel
   lake build
   lake env lean --run Check.lean
   lake env lean --run Images.lean --synthesis ../../tests/solvers/sat-window/found
-  lake env leanchecker --verbose BooleanLower Boolean Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
+  lake env leanchecker --verbose BooleanLower Boolean BooleanCare BooleanPrefix Overflow pi32v2.Window pi32v2.Arithmetic pi32v2.Subtract
 )
 ```
 
