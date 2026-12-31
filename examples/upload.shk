@@ -1,3 +1,27 @@
+// # Checking a set of permissions for an upload
+//
+// An upload can ask a service to do several things together. Imagine
+// a request to store a file and publish it. Permission to store the
+// file alone leaves the second operation unaccounted for.
+//
+// ## About
+//
+// Three sets matter. The grant says what the caller may do. The request
+// says what the service is about to do. The endpoint, the part of the
+// service handling this kind of request, can rule out some operations
+// even for a caller who has permission to perform them elsewhere.
+//
+// A bit mask represents a set by assigning one position in a binary
+// number to each possible operation. A one at that position means the
+// operation belongs to the set. We'll use position numbers so the rule
+// works without giving any particular operation a special name.
+//
+// Look for two different questions about sets. Do we have permission
+// for every requested operation? Does even one of them appear on the
+// endpoint's forbidden list?
+//
+// ## Example
+//
 // Can this endpoint perform every operation in one upload request?
 //
 // Imagine the caller holds permissions 0, 1, and 2 and asks to use 0

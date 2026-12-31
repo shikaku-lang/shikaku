@@ -1,21 +1,31 @@
 # Compiling two procedures from one credential rule
 
-**Design sketch, not v0.2 syntax.** The current [frontend](GRAMMAR.md)
-compiles Boolean predicates with all inputs supplied. This note asks what
-a compiler would need to emit an issuer as well. The example uses a
-bounded list of first-party caveats. There is no credential codec,
-cryptographic primitive, or mode checker in the current VM.
+A *mode* says which arguments the caller supplies and which a
+procedure must produce on success. Changing the mode can give us
+two ways to use the same rule.
 
-This is one application of [non-Boolean outputs as witnesses](WITNESSES.md).
-With all four arguments supplied, `valid` asks a yes or no question.
-The two procedures below leave one argument open. The bytes an issuer
-produces and the body a verifier recovers each fill that argument.
-Supplying the result must make the same rule true.
+**Design sketch.** The [Shikaku v0.2 frontend](GRAMMAR.md) compiles
+Boolean predicates with all inputs supplied. There is no credential
+codec, cryptographic primitive, or mode checker in the current VM.
+
+## Which argument are we missing?
+
+In our example, the *body* of a credential contains an identifier and
+a bounded list of restrictions the service can check for itself,
+called [first-party caveats](ENUMS.md). An issuer knows the body and
+needs to produce authenticated bytes. A verifier receives those bytes
+and needs to recover the body. In both cases the host supplies the
+key and the facts about the request.
+
+Given all four arguments, one rule can ask whether the bytes
+authenticate that body and the request meets every restriction.
+Each procedure fills in one missing argument. Its result is a
+[witness](WITNESSES.md) we can check with that rule.
 
 ## What Mercury contributes
 
-A [type](TYPES.md) tells us what a value can be. A mode tells us what
-must be known before a call and what will be known if it succeeds. In
+A [type](TYPES.md) tells us what a value can be. To describe when
+that value becomes available, we can borrow two modes from Mercury. In
 [Mercury section 4.1][insts], `in` takes a fully known value to a fully
 known value (`ground >> ground`); `out` takes an unbound variable to a
 fully known value (`free >> ground`). Mercury can also describe partially

@@ -1,14 +1,39 @@
 # Which role can supply an update?
 
-Two roles list the same file. The first is a child of a terminating
-delegation. Can the client use that child? Can it fall back to the other
-role if the download fails?
+[The Update Framework (TUF)](https://theupdateframework.github.io/specification/v1.0.37/)
+lets a software update client check which files it can trust. Before
+checking a download, the client needs to know whose description of
+the file to use. Two teams can sign different descriptions of the
+same path.
 
-In [this Shikaku policy](../examples/tuf.shk), the top-level targets role
-delegates to A, then B. A delegates to C. Suppose all three edges match
-the requested path and all metadata is valid. Neither the top-level
-role nor A lists the file, but C and B both do. **C wins**, even if the
-delegation to A is terminating. A failed download cannot give B a turn.
+## How does a client choose a listing?
+
+A *role* defines a set of signing responsibilities. The top-level
+targets role can list a file itself or *delegate* responsibility for
+some paths to other roles. A child role can delegate in turn.
+
+For a given path, the client checks the parent's own listing first.
+If the file is absent, it follows matching delegations in order,
+searching each child's subtree before moving on. A *terminating*
+delegation closes off later alternatives once the client searches
+that subtree. The child can still delegate.
+
+The [Shikaku policy](../examples/tuf.shk) checks a proposed winner
+for one fixed tree. It models client decisions from TUF 1.0.37,
+sections 4.3-4.6 and 5.1-5.7. The host verifies the metadata and
+download. The example covers only part of a client and makes no
+conformance claim.
+
+## Two roles list the same file
+
+The top-level targets role delegates to A, then B. A delegates to C.
+All three delegations match the path, all metadata is valid, and only
+C and B list the file. Suppose the delegation to A is terminating.
+Can the client still use C? Can it fall back to B if the download fails?
+
+**C wins.** The client reaches C while searching A's subtree. If the
+download fails, B still cannot supply a replacement. Look for the
+two facts about A that let the search reach C.
 
 ```rust
 predicate choose_c(u: Update, a: Delegation, c: Delegation) {
@@ -18,8 +43,9 @@ predicate choose_c(u: Update, a: Delegation, c: Delegation) {
 }
 ```
 
-The absence of a listing matters only after authenticating the role.
-A bad signature is not evidence that the file is absent.
+`a.matches` puts the path in A's scope. `miss(u, a)` says A's own
+listing lacks the file. That second fact requires current, authenticated
+metadata. A bad signature tells us nothing about the file's absence.
 
 ```rust
 predicate miss(u: Update, d: Delegation) {
@@ -27,11 +53,6 @@ predicate miss(u: Update, d: Delegation) {
     require !d.lists;
 }
 ```
-
-This is a bounded example of [The Update Framework (TUF) 1.0.37](https://theupdateframework.github.io/specification/v1.0.37/),
-sections 4.3-4.6 and 5.1-5.7. It models client decisions for a fixed
-tree, independent of the repository, signature scheme, and file type.
-It does not implement a TUF client or prove conformance.
 
 ## Try the decision
 

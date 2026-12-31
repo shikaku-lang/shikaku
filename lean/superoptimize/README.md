@@ -1,9 +1,20 @@
 # Check a proposed optimization
 
+An optimizer proposes a cheaper way to compute a result. We have
+to show that the replacement computes the right value and that
+the optimizer chose it under the caller's cost and disclosure rules.
+These are different claims about different programs.
+
 ## Does the host evaluate the proved rules?
 
-[The Aeneas proofs](../../tests/aeneas/README.md) check the actual Rust
-methods compiled into the optimizer. The [cost rule](Policy.lean)
+The [Rust optimizer](../../rust/superoptimize-core/) runs on the
+build host. It checks candidates with Rust methods generated from
+[Shikaku policies](../../superoptimize/). How do we know that a
+method the host calls gives the same answer as its policy?
+
+[Aeneas](../../tests/aeneas/README.md) translates those Rust methods
+into Lean so we can compare them with the Shikaku virtual machine
+(VM) on the same inputs. The [cost rule](Policy.lean)
 takes five flags and three words. The [shift rule](ShiftRule.lean)
 takes nine words. In each case Lean proves that the translated
 method returns normally and agrees with the finite VM for every

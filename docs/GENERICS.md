@@ -1,8 +1,28 @@
 # Generics and parametric polymorphism
 
-[Shikaku v0.2](GRAMMAR.md#generic-declarations) can check that two
-[leases](../examples/lease.shk) cover the same kind of resource without
-generating a single instruction to read that resource.
+A generic declaration leaves part of a type for its caller to fill in.
+In [Shikaku v0.2](GRAMMAR.md#generic-declarations), a record or a
+predicate can take a type parameter such as `T`. A predicate that works
+uniformly for every allowed choice of `T` is *parametrically polymorphic*.
+
+## What can a predicate assume about `T`?
+
+A lease names a resource and says when the lease ends. Jobs and time
+windows have different types of identifiers, but both kinds of lease
+have a deadline. We can compare the deadlines without knowing how to
+compare the resources.
+
+We also want to rule out a mistake. Two job leases are fine, and
+so are two window leases. Passing one of each should fail at
+compile time. Can we enforce that rule without generating a single
+instruction to read a resource ID?
+
+## Compare two leases
+
+In the [lease policy](../examples/lease.shk), the record and the
+predicate each declare their own `T`. Look for the two places where
+the predicate uses its type parameter and the one field it reads
+from each lease.
 
 ```rust
 struct JobId(id);
@@ -21,8 +41,8 @@ predicate expires_no_later<T>(a: Lease<T>, b: Lease<T>) {
 
 A job lease and a window lease can have identical bytes. Passing one of
 each to `expires_no_later` is still a type error. Both occurrences
-of `T` must agree, even though the predicate reads only the deadlines.
-Two different jobs are fine: same type does not mean same value.
+of `T` must agree at compile time. The VM reads only the deadlines.
+Two different jobs are fine because both identifiers have type `JobId`.
 To permit cross-type comparisons, the author could instead write
 `expires_no_later<A, B>(a: Lease<A>, b: Lease<B>)`. Reusing `T` is
 what imposes the constraint.

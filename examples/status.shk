@@ -1,3 +1,29 @@
+// # Sharing the status of a remote command
+//
+// ShellGuard lets a user ask another computer to run a command. The
+// server tracks the command as a job. Its owner might want a dashboard
+// to show whether the job is still pending without giving the dashboard
+// permission to run commands or read their output.
+//
+// ## About
+//
+// Call the dashboard a reader. The owner gives it a grant, permission
+// to see a summary of one job for a limited time. When the server
+// accepts a request from the reader, it saves the answer so it can
+// retry delivery.
+//
+// Imagine the server recorded "Pending" and the job was then cancelled.
+// A new request could see "Cancelled". Retrying the old request would
+// send "Pending" again. Both answers can be accurate because they
+// describe the job at different instants.
+//
+// Now suppose the reader's permission expires while it waits. The
+// saved answer still describes the right instant, but who may see it
+// has changed. This is the question the server asks Shikaku each time
+// it considers sharing that answer.
+//
+// ## Example
+//
 // A reply gets lost. May the server send it again?
 //
 // Reader 2 asks ShellGuard for the status of a job owned by 1. The

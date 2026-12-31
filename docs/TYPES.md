@@ -1,20 +1,32 @@
 # Shikaku's type system
 
+Shikaku's type system checks that a policy uses each input in a way
+that makes sense for its declared type. Two values can occupy the
+same number of bytes and still mean different things.
+
+## What can we check before a request arrives?
+
+Shikaku v0.2 checks types *statically*, while compiling the policy.
+Declare separate types for two kinds of identifier and the compiler
+will keep them apart. This is *nominal typing*. The virtual machine
+(VM) later sees only the underlying identifiers. The host must put
+the right value in each input slot.
+
+An entry predicate takes records or enums and checks that all its
+requirements hold. Helpers can also take byte arrays and slices.
+The language is *first-order*. Predicates can call other predicates
+by name, but cannot take them as arguments. Calls cannot be recursive.
+
+A successful evaluation produces a Boolean. A malformed program,
+a missing input, and an insufficient budget are errors, distinct
+from a false result.
+
 New to predicates? [Trace the job comparison](TUTORIAL.md#find-the-value-behind-a-name)
-before reading the rules below. For the proof after type checking,
-see [how a Boolean comparison becomes a proposition](LEAN.md#read-a-policy-as-a-proposition).
-
-Shikaku v0.2 is a statically typed, first-order predicate language with
-nominal types and nonrecursive definitions. A predicate takes records
-or enums and tests a conjunction of requirements. Its successful
-execution produces a Boolean. A malformed program, a missing input, and
-an insufficient budget are errors, distinct from a false result.
-
-The [grammar](GRAMMAR.md) specifies what the compiler accepts. This
-guide follows one check from source to bytes. For a type error the VM
-cannot see even in principle, try [two leases](#parameterized-data-and-predicates).
-See [matching an enum](#matching-an-enum) for a value that carries
-one of several alternatives, each with its own data.
+first. The [grammar](GRAMMAR.md) gives the complete rules. Below we
+follow a comparison from source to bytes, then try
+[matching an enum](#matching-an-enum) and
+[checking two leases](#parameterized-data-and-predicates).
+For the proof, see [how a comparison becomes a proposition](LEAN.md#read-a-policy-as-a-proposition).
 
 ## Two identifiers, two jobs for the type checker
 

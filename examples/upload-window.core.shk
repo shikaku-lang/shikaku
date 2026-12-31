@@ -1,3 +1,24 @@
+; # Checking a byte range on the virtual machine
+;
+; An upload may contain several records. A client can point to one
+; by specifying an offset, the number of bytes to skip, and a count,
+; the number of bytes to take. The server has the actual data.
+;
+; ## About
+;
+; In Rust, taking a slice requires both ends of the range to fit.
+; Shikaku can check that condition using the length of the uploaded
+; data, called the payload. The virtual machine (VM) needs a reference
+; to those bytes so it can obtain the length.
+;
+; This file uses core syntax. Read a parenthesized expression as an
+; operation followed by its inputs. The VM keeps intermediate values
+; on a stack. Each operation takes its inputs from the top and leaves
+; its result there for the next operation. Follow the reference below
+; to see exactly when the VM can replace it with a number.
+;
+; ## Example
+;
 ; What happens to offset + count <= len(payload) on a stack machine?
 ;
 ; The host supplies two unsigned words counting bytes and one borrowed

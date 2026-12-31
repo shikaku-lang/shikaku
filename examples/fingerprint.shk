@@ -1,3 +1,25 @@
+// # Comparing a public fingerprint
+//
+// A fingerprint is a short identifier computed from the contents of
+// a file. A software publisher can distribute one alongside a release.
+// Anyone who downloads the file can compute its fingerprint again
+// and compare it with the published value.
+//
+// ## About
+//
+// Suppose a download tool has a trusted copy of the fingerprint.
+// A separate program reports the fingerprint it computed from the
+// downloaded file. We'll call that report the candidate. The download
+// tool asks Shikaku whether it can accept the report as an exact match.
+//
+// Both inputs are sequences of bytes. A Rust caller can pass each as
+// a slice, which describes where the bytes are and how many there are.
+// Why allow the two lengths to differ if we want an exact match? Think
+// about what the tool should report when the candidate has an extra
+// byte, and what it should report if its trusted reference is incomplete.
+//
+// ## Example
+//
 // Does the whole candidate match a public fingerprint we trust?
 //
 // Imagine receiving the right 32 bytes followed by a zero byte. If the

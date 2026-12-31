@@ -1,14 +1,33 @@
 # Why fork a SAT solver?
 
+Boolean satisfiability (SAT) asks whether we can assign true or false
+to each variable in a formula so that the whole formula is true.
+Shikaku uses a SAT solver offline to explore possible compiler
+optimizations and to check how small a solution can be.
+
+## Why do we need a proof from the solver?
+
+If two programs disagree, we can run both on the inputs the solver
+found. If the solver says they always agree, there is no single test
+we can run to confirm that answer. We want a record of how it ruled
+out every disagreement, called a *refutation*, that Lean can check.
+
+We [forked the SAT engine from SMT-Rex](#why-a-fork-instead-of-two-backends)
+to publish the proof-producing part as a small Rust library.
+The [solver](../rust/shikaku-sat/) works with `no_std` and an allocator.
+The [interpreter](../rust/) has no dependency on it.
+
+## Can we save one instruction?
+
 A policy checks `!(a <= b)`. An optimizer suggests `b < a`. That
 saves one instruction, but putting the operands in the wrong order
 turns a denial into a permit at `a = 12`, `b = 20`. How can we tell
 whether any pair of unsigned words distinguishes the two programs?
 
-**Ask the solver to find a mistake.** A pair of words is a witness to
-a mistake. If there is no such pair, the solver can give us a different
-kind of witness, a derivation of a contradiction. In both cases we can
-check what comes back.
+**Ask the solver to find a mistake.** Give each bit of `a` and `b` a
+Boolean variable and require the two comparisons to give different
+answers. For the mistaken replacement `a < b`, the bits of 12 and
+20 supply a solution. For `b < a`, the solver must rule out every pair.
 
 The [comparison experiment](../lean/lrat/README.md) checks a rewrite.
 The [overflow proof](../lean/superoptimize/#can-any-two-gates-detect-signed-overflow)
@@ -22,10 +41,8 @@ about one graph. At three slots the solver supplies an order. At two
 it supplies an LRAT refutation. Lean rebuilds the clauses and checks
 the refutation. A separate proof derives the minimum from the graph.
 
-[Shikaku's SAT crate](../rust/shikaku-sat/) is a separately publishable
-member of the Rust workspace. The interpreter remains the default
-package and has no dependency on the solver. Ordinary policy compilation
-and execution are unchanged.
+The interpreter remains the default package in the Rust workspace.
+Ordinary policy compilation and execution are unchanged.
 
 ## What do we want from the solver?
 

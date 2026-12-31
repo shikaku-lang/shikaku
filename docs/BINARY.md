@@ -2,22 +2,30 @@
 
 *In memory of Joe Armstrong.*
 
+To *destructure* a byte string is to describe its layout and give names
+to the parts a policy needs. A Shikaku pattern can check fixed bits,
+read an unsigned integer, and borrow a range of bytes from the same
+input. The policy can then ask questions about those parts by name.
+
+## Where does one field end and the next begin?
+
 [Erlang's bit syntax](https://www.erlang.org/doc/system/bit_syntax.html)
 lets you describe the layout of a packet in the same expression that
-takes it apart. Try that idea on a machine instruction. Which register
-does `20 04 00 91` write?
+takes it apart. Shikaku uses the same idea at two scales. A *slice
+pattern* separates whole bytes. A *bit pattern* gives each integer
+field a width in bits, so a field can start halfway through one byte
+and end halfway through the next.
 
-In the [AArch64 example](../examples/framed-add.shk), the first byte
-holds parts of two register numbers. The low five bits of `20` are
-zero, so the instruction writes X0. Change that byte to `24` and the
-destination is X4. Both instructions have the same size. To tell them
-apart we need to look inside a byte.
+We can use both patterns on a single frame. First strip off its outer
+markers. Then read the count in its header. If we locate the payload
+independently of that count, we can check the sender's arithmetic.
 
 ## Where does the payload end?
 
-Start with a simpler [frame](../examples/frame.shk). In hex,
-`01 20 24 00 91 FF` represents a record with two bytes of data.
-How can we check that the sender counted those bytes correctly?
+The host supplies [one frame](../examples/frame.shk) in `f.wire`.
+It must start with `01` and end with `FF`. In hex, our sample is
+`01 20 24 00 91 FF`. How can we check that the sender counted the
+data bytes correctly?
 
 ```rust
     let [1, record @ .., 255] = f.wire;
@@ -76,6 +84,16 @@ or in an inactive match arm still requires a complete header.
 Use a literal in a pattern for a format requirement. To ask a Boolean
 question about a tag, bind it to a name and compare it in a `require`.
 Either choice still requires enough bytes for the field.
+
+## Which register does the instruction write?
+
+Keep the same outer markers, but put an instruction between them.
+In the [AArch64 example](../examples/framed-add.shk), the first byte
+of `20 04 00 91` holds parts of two register numbers. The bit pattern
+gives the high three bits to the source and the low five to the
+destination, `rd`. The low five bits of `20` are zero, so the
+instruction writes X0. Change that byte to `24` and the destination
+is X4. The instruction still matches the format, but `rd == 0` fails.
 
 ## Does this message start a note?
 

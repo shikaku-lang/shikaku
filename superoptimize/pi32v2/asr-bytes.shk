@@ -1,3 +1,26 @@
+// # Reading a shift instruction from its bytes
+//
+// Machine code packs an operation and its operands into a few bytes.
+// How can we check a proposed rewrite directly on those bytes?
+//
+// ## About
+//
+// On the pi32v2 processor, an arithmetic right shift (ASR) moves bits
+// toward the low end of a 32-bit register, filling from the sign bit.
+// A register is a numbered storage location. The last bit shifted out
+// goes into a flag called carry, which later instructions can read.
+//
+// Each hex pair below denotes one byte. Read 8B as 10001011 in binary.
+// Splitting it into 1, 000, 1, and 011 reveals two fixed bits and two
+// register numbers, 0 and 3. In the next byte, A7, the high three bits
+// are 101 and the remaining 00111 means seven places.
+//
+// A Shikaku bits pattern checks the fixed parts and gives the other
+// fields names. We can then ask whether the two shifts use the same
+// intermediate register and whether one shift can do their work.
+//
+// ## Example
+//
 // Can one arithmetic right shift replace these two on pi32v2?
 //
 // Supply the four original bytes and a two-byte candidate. For example,

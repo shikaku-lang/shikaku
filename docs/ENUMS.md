@@ -1,7 +1,29 @@
 # Sum types: enums and exhaustive matching
 
-[This policy](../examples/caveat.shk) checks one first-party caveat from
-a macaroon. Compile it with the [Shikaku v0.2 frontend](GRAMMAR.md#enum-bindings).
+An `enum` describes a choice. Each value belongs to exactly one named
+case, called a *variant*, and carries the data that case needs. A
+`match` tells Shikaku how to answer a question for each possible case.
+
+## Why call it a sum?
+
+Suppose a request tells us **both** whether the operation is a read
+**and** when it happens. A `struct` gives us one field for each fact.
+To make the counting easy, consider only ticks 91 through 100.
+With two choices (read or write) and ten ticks we can describe
+2 x 10 = 20 requests. This is a *product type*.
+
+Now consider a restriction on the request. It can require a read
+**or** set a deadline. The read-only case needs no further data. The
+deadline case needs a tick. With the same ten ticks we can describe
+1 + 10 = 11 restrictions. This is a *sum type*.
+
+## Check one restriction on a request
+
+A macaroon is a credential that can carry restrictions called *caveats*.
+A *first-party* caveat is one the service can check itself. In the
+[caveat policy](../examples/caveat.shk), the host supplies one such
+caveat and the request. Try a write at tick 99. Would it pass a
+read-only restriction? What about a deadline of 100?
 
 ```rust
 struct Timestamp(u64);
@@ -31,10 +53,10 @@ entry satisfied {
 }
 ```
 
-A request has a read flag **and** a time. A caveat is a restriction on
-the method **or** a deadline. A `struct` is a product: it contains one
-value for each field. An `enum` is a sum: it contains one named variant
-and exactly the data that variant requires.
+`ReadOnly` fails because `r.is_read` is false. `ExpiresAt(100)` passes
+because 99 is less than 100. Only that arm binds a `deadline`. The
+[Shikaku v0.2 frontend](GRAMMAR.md#enum-bindings) requires an
+*exhaustive* match with exactly one arm for each variant.
 
 A credential can impose **both** restrictions. For the
 [read before time 100](MODES.md#example-read-access-before-time-100)

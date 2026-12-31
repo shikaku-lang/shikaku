@@ -1,16 +1,22 @@
 # Read your first Shikaku proof
 
-Why should the four instructions in [grant.shk](../examples/grant.shk)
-give the right answer for **every** clock reading? What about a grant
-so late that its expiration would overflow a `u64`?
+Lean is both a programming language and a proof assistant. We can use
+it to run a Shikaku program on a few inputs, then to check a proof
+that the program satisfies a rule for every input the theorem covers.
 
-This is [the question Shikaku began with](INFLUENCES.md#why-start-with-a-clock).
-The original theorem still does useful work in the compiler.
+## What would count as the right answer?
 
-You can explore both questions without learning to write a proof first.
-Lean is doing two jobs in this repository. A `def` can describe a program
-you can run. A `theorem` states a property and gives Lean a proof to check.
-Let's look at one of each.
+A [grant](../examples/grant.shk) starts at a particular tick and lasts
+for a fixed number of ticks. Count the start as the first one. A grant
+that starts at 10 and lasts 30 ticks should work at 39 and fail at 40.
+
+Why should the four instructions that check the grant get **every**
+clock reading right, even when the expiration tick would overflow a
+`u64`? This is [the question Shikaku began with](INFLUENCES.md#why-start-with-a-clock).
+
+In Lean, a `def` can describe a program you can run. A `theorem` states
+a property and gives Lean a proof to check. We can read the statement
+and try the program before learning to write a proof ourselves.
 
 ## Ask Lean
 

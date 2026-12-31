@@ -1,13 +1,31 @@
 # Auditing a Shikaku proof
 
+An audit asks whether the theorem Lean checked says what we need
+about the program we run. Start with the rule in ordinary language.
+Then follow it from the inputs the host supplies to the decision the
+host acts on.
+
+## How far does a theorem take us?
+
+Read the hypotheses first. A theorem about a typed expression can
+tell us what its instructions compute. To apply it to a file, we
+also need to know which expression the parser produced. To apply it
+to a request, we need to know which facts reached those instructions.
+
 For a first encounter with Lean, [run a theorem's examples](LEAN.md#ask-lean)
 and [match each requirement to the proposition](LEAN.md#read-a-policy-as-a-proposition)
 before auditing the proof. For the Rust side, [run both implementations](THREE-WAYS.md).
 
-Start with [the grant rule](../lean/Shikaku/Time.lean). It states that the age
-check accepts the half-open interval. [Grant.lean](../lean/Shikaku/Grant.lean)
-connects that rule to the exact bytes you can run. Three more general
-theorems are worth reading before the ShellGuard example:
+## Follow a grant from a rule to its bytes
+
+Count the start tick as the first tick of a grant's lifetime. A grant
+lasting one tick works only at its start. A grant lasting zero ticks
+never works. [Time.lean](../lean/Shikaku/Time.lean) proves that the
+age check accepts exactly the ticks from the start up to, but
+excluding, the expiration tick.
+[Grant.lean](../lean/Shikaku/Grant.lean) connects the rule to the
+exact bytes you can run. Which parts of that argument carry over
+to other scalar programs?
 
 - [`compileSource_correct`](../lean/Shikaku/Frontend.lean) starts with a successful
   text compilation. The emitted program validates and, given total facts

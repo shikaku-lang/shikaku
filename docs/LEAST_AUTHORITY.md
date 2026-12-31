@@ -1,5 +1,23 @@
 # Which permissions are unavoidable?
 
+Which permissions must we give someone to meet a request? Consider
+all the grants we can issue that satisfy it. A grant in that set
+confers *least authority* if it permits only uses that every grant
+in the set permits.
+
+## How do we compare two grants?
+
+Fix the request and the set of available grants. Pick a use that
+one grant permits and ask whether the other permits it too. If each
+grant allows something the other forbids, neither gives less authority
+than the other. Counting permissions would miss this distinction.
+
+This is a problem of [choosing a witness](WITNESSES.md#what-a-builder-owes-the-caller)
+when several answers work. Shikaku v0.2 checks supplied inputs. The Lean
+examples below prove properties of possible issuers outside the VM.
+
+## Choose a role for one read
+
 Alice needs to read one object. The issuer can offer either of two
 roles. Which should it issue if it promises the least authority?
 
@@ -14,9 +32,6 @@ avoid history by taking Reader. **Each extra permission is avoidable,
 but no available role avoids both.** A read-only role would solve the
 problem. The issuer cannot invent one.
 
-This guide explores how to [choose a witness](WITNESSES.md#what-a-builder-owes-the-caller)
-when several answers work. Shikaku v0.2 checks supplied inputs. The Lean
-examples below prove properties of possible issuers outside the VM.
 To check all the examples together, run these commands from `lean/`.
 
 ```sh

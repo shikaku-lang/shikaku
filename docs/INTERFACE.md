@@ -1,18 +1,37 @@
 # Can a new policy use the installed bindings?
 
-In the [lease policy](../examples/lease.shk), `x.resource` is a `JobId`
-at `id:3`. A new rule might compare the two resource IDs as well as
-the deadlines. That changes the program and leaves every binding in
-place. Conversely, changing both `Lease<JobId>` parameters to
-`Lease<WindowId>` changes the interface even though the original
-program reads neither ID.
+A *binding* tells the host where to put a fact in the input tables
+of the virtual machine (VM). The names, types, and bindings in a policy's
+[`entry`](GRAMMAR.md#named-policies) describe its input *interface*.
 
-**Experimental encoding, proposed deployment.** The [compiler](../lean/Shikaku/Interface.lean)
-can emit a description of the checked entry. A host could hash it and
+## What survives compilation?
+
+The instructions in a compiled program (`.shkc`) say which slots to
+read. The host also needs to know what those slots mean. Two clocks
+can both fit in a word. Exchanging them can change the answer while
+leaving every load well typed.
+
+The [compiler](../lean/Shikaku/Interface.lean) can also emit an
+experimental *interface descriptor* (`.shki`) from the checked entry.
+It records even the fields this version of the rule ignores. In the
+proposed deployment model, a host could hash the descriptor and
 [authenticate the exact program and interface identity together](DEPLOYMENT.md#what-travels-with-a-policy).
 This adds no instruction, header field, or dependency to the VM.
 The [status example](../rust/examples/status.rs) still requires the
 exact program shipped with its bindings.
+
+## Change a lease policy
+
+The [lease policy](../examples/lease.shk) compares two deadlines.
+Each lease also names a job. The host binds `x.resource` to `id:3`
+and `y.resource` to `id:4`. Try changing one thing at a time.
+
+- Require the leases to name the same job. The program now reads both
+  IDs. The interface stays the same. Can the host actually supply both
+  IDs if it used to pack only the deadlines?
+- Keep the deadline comparison alone and change both `Lease<JobId>`
+  parameters to `Lease<WindowId>`. The program still reads just two
+  words, but the descriptor now names a different resource type.
 
 ## Which changes affect identity?
 

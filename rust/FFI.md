@@ -1,8 +1,24 @@
 # Embed Shikaku from C
 
+The `ffi` feature lets a C application run scalar Shikaku policies
+through the [Rust interpreter](src/lib.rs). The application owns the
+bytecode and the input tables. The interpreter borrows both for the
+duration of a call.
+
+## How do we read the result?
+
+`shikaku_evaluate` takes a program, the facts to check, and a budget
+measured in instructions. The returned `ShikakuDecision` answers two
+questions. Did the interpreter finish successfully? If so, did the
+policy allow the request? Check `status` before reading `allowed`.
+
+## Check the last tick of a grant
+
 At tick 39 a grant issued at tick 10 for 30 ticks allows the request.
-At tick 40 the grant has expired. Here is the call in
-[the C example](examples/grant.c), with the inputs shown inline:
+At tick 40 the grant has expired. Both calls should succeed. This
+short version of [the C example](examples/grant.c) passes three
+words to the [grant policy](../examples/grant.shk) and budgets four
+instructions.
 
 ```c
 #include "shikaku.h"

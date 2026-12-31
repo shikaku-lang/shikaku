@@ -1,8 +1,25 @@
 # Arithmetic without overflow
 
+Shikaku can compare a sum with a limit even when the sum is too large
+to store in a machine word. The policy asks a yes/no question about
+the exact mathematical sum.
+
+## What has to fit in a word?
+
+Each unsigned 64-bit input fits in one word. Call the largest possible
+input `MAX = 2^64 - 1`. Adding one to `MAX` takes 65 bits. If we stored
+the result in a wrapping word, the next comparison would see zero.
+
+For a quota check, we only need to know whether the request fits in
+the space left. Once we know that usage is at or below the limit,
+we can subtract it from the limit. The remaining space fits in one
+word even when the proposed total would overflow.
+
+## Check a write against a quota
+
 A service has accepted 90 bytes against a quota of 100. It should
 accept 10 more, but not 11. The host supplies the number already used,
-the requested count, and the limit, all in bytes. Here is the complete
+the requested count, and the limit, all in bytes. Here is the
 [quota policy](../examples/quota.shk) in [Shikaku v0.2](GRAMMAR.md).
 
 ```rust
@@ -35,8 +52,8 @@ The first prints `allow` and exits with status 0. The second prints
 `deny` and exits with status 1. An evaluation error would exit with
 status 2.
 
-The question is whether the mathematical sum fits the quota. The
-policy never asks for the sum as a machine word. Let `MAX = 2^64 - 1`.
+What if the account is already full? Try the same comparison at
+the ends of the word range.
 
 | Used | Request | Limit | Answer | Why |
 | ---: | ---: | ---: | :---: | --- |

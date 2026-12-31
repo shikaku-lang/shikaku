@@ -1,11 +1,23 @@
 # Future work: distribute rules and decide locally
 
-A web service accepts a request to read a job's status. A worker
-delivers the reply later. How can both use the same rule when their
-implementations and release schedules differ?
+In this proposal, a publisher distributes a reviewed policy to several
+services. Each service evaluates the rule locally, using facts it can
+establish when it is about to act.
 
-The [status policy](../examples/status.shk) already describes what to
-check. In particular:
+## What do the services need to agree on?
+
+They need the same rule and a shared understanding of each input.
+Shikaku already provides a compiler, local evaluation, and an
+[experimental interface descriptor](INTERFACE.md). The host would
+handle distribution and updates. A policy can then run without
+network access, a clock of its own, or mutable global state.
+
+## Check a reader at admission and delivery
+
+A web service accepts a request to read a job's status. A worker
+delivers the reply later. In the [status policy](../examples/status.shk),
+each service checks that the request still belongs to the original
+authenticated exchange and that the grant has not been revoked.
 
 ```text
 predicate live(facts: Facts) {
@@ -14,14 +26,11 @@ predicate live(facts: Facts) {
 }
 ```
 
-The two services should agree on what `revoked` means. They should
-**not** necessarily get the same answer. The grant might be revoked
-between admission and delivery. Each decision needs a fresh snapshot.
-
-Shikaku currently provides a compiler, local evaluation, and an
-[experimental interface descriptor](INTERFACE.md). Distribution and
-installation are proposals. They require no networking, clock, key
-management, or mutable global state in the policy language.
+Suppose `bound` stays true but the grant is revoked between admission
+and delivery. The web service saw `revoked = false`. The worker sees
+`revoked = true` and withholds the reply. Both evaluated the same rule
+correctly. Reusing the first decision would have disclosed the status
+after revocation.
 
 ## What travels with a policy?
 

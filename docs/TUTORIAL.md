@@ -1,6 +1,16 @@
 # Can I still send this reply?
 
-A server accepts a request for a job's status. It prepares a reply, but
+Shikaku lets you write an authorization policy as a yes/no question.
+Your application, called the *host*, supplies the facts, asks the
+question, and decides what to do with the answer.
+
+## When does a service need to ask again?
+
+A *grant* lets a particular reader ask for a job's status. It can
+expire or be revoked. A server can save a reply and still need
+fresh facts before sending it again.
+
+Suppose the server accepts a request. It prepares a reply, but
 the first packet gets lost. Before the reader retries, the server learns
 that the grant has been revoked. Should it resend the packet?
 
@@ -10,7 +20,10 @@ harder question. What if the grant expires exactly as the retry arrives?
 
 ## Read a predicate like a Rust function
 
-Start near the middle of [status.shk](../examples/status.shk).
+A *predicate* asks a yes/no question about its arguments. Read
+`require` as "this must be true." Near the middle of
+[status.shk](../examples/status.shk), `live` checks two facts. Is this
+still the original authenticated exchange? Has the grant been revoked?
 
 ```text
 predicate live(facts: Facts) {
@@ -19,13 +32,10 @@ predicate live(facts: Facts) {
 }
 ```
 
-A *fact* is an input the host supplies for this check. Here `bound`
-means the exchange still has the required binding, and `revoked` tells
-us whether access has been withdrawn. A *predicate* asks a yes/no
-question about its arguments. Read `require` as "this must be true."
-
-If the fields were ordinary Rust booleans, you could write the same
-truth table with this function.
+On the retry, the host still recognizes the exchange, so `bound` is
+true. But `revoked` is now true too. The `!` flips it to false and
+the second requirement fails. In Rust you could write the same test
+with two booleans.
 
 ```rust
 fn live(bound: bool, revoked: bool) -> bool {

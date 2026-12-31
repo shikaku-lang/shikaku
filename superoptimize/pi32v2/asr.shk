@@ -1,3 +1,25 @@
+// # Combining two signed shifts on pi32v2
+//
+// A compiler can save an instruction by combining two shifts. What
+// could the next instruction notice if the compiler gets this wrong?
+//
+// ## About
+//
+// An arithmetic right shift (ASR) works like >> on a Rust i32. Each
+// step drops the low bit and copies the sign bit into the high end.
+// The processor stores the result in a register, a named place to keep
+// a word. It also records the last bit dropped in a flag called carry.
+//
+// Shift 1 right once and the result is 0 with carry 1. Shift again and
+// the result is still 0, now with carry 0. A later branch can tell those
+// cases apart. We want to preserve both the register and the flag.
+//
+// A decoder reads the machine code and names the registers and counts.
+// A builder proposes one shift c to replace a followed by b. Shikaku
+// checks that proposal using just those fields, for any input word.
+//
+// ## Example
+//
 // The decoder supplies low register numbers and effective counts in 1..32.
 // In particular, a zero count field means 32. The first two instructions
 // are fixed. The builder infers the two registers and searches the count.

@@ -1,3 +1,23 @@
+// # Selecting a range of uploaded bytes
+//
+// A client uploads a block of data, called the payload. It also asks
+// the service to use a particular part of it. Before the service takes
+// a slice, it needs to know that the whole part is there.
+//
+// ## About
+//
+// The client describes a window with two numbers. The offset says how
+// many bytes to skip from the beginning. The count says how many bytes
+// to take next. Both can be zero.
+//
+// In Rust a slice carries its length with it. The host, the program
+// calling Shikaku, lends the policy such a slice. That gives us an
+// independent way to check the client's numbers, even if a transfer
+// ended early. Watch for the difference between how much data the
+// service accepts in principle and how much arrived this time.
+//
+// ## Example
+//
 // Does this byte range fit in the payload we actually received?
 //
 // Suppose the client asks for two bytes starting at offset 10 in a

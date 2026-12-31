@@ -1,3 +1,23 @@
+// # Deciding whether a write fits a storage quota
+//
+// A storage service can set a quota for each account. The quota is the
+// maximum space the account may occupy across all its files. Each write
+// competes for whatever space remains.
+//
+// ## About
+//
+// Imagine appending a block to a log. The service already has a count
+// of the bytes stored for this account. Appending the block would add
+// its full length to that count. For a replacement or a compressed file,
+// the service would first have to work out the actual increase.
+//
+// You can think about the write in terms of the total space it would
+// use or the free space already available. On paper either works.
+// On a computer one of those calculations can need an extra bit.
+// We'll write the rule one way and see why the machine uses the other.
+//
+// ## Example
+//
 // Will writing ten more bytes fit a 100-byte quota?
 //
 // Suppose the account has used 90 bytes. The proposed total is 100, so

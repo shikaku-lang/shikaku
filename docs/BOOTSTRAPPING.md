@@ -1,12 +1,13 @@
 # Could Shikaku compile itself?
 
-Shikaku's compiler is written in Lean, and we have no immediate plans to
-change that. This document explores how Shikaku could
-hypothetically become a self-hosted language. Even then, we would
-continue to use Lean to prove the correctness of the implementation.
+A compiler is *self-hosting* when it can compile its own source.
+Shikaku's compiler is written in Lean, and we have no immediate plans
+to change that. What would it take to write a compiler in Shikaku
+and still use Lean to prove it correct?
 
-We can ask a smaller question first. **Could Shikaku check its own
-compilation?** Give a predicate a source program and the bytecode someone
+## Could Shikaku check its own compilation?
+
+Give a predicate a source program and the bytecode someone
 claims to have compiled from it. If we can write that predicate, leave
 the bytecode blank. Can we derive a procedure that fills it in?
 
@@ -17,7 +18,10 @@ without giving policies unrestricted recursion.
 
 ## Both programs pass validation
 
-Consider the entire [grant policy](../examples/grant.shk).
+The [grant policy](../examples/grant.shk) asks whether a grant is
+still valid. In the compiler's core syntax, `within` takes the
+start tick, the lifetime in ticks, and the current tick, in that
+order. Each `word` names a slot in the host's input table.
 
 ```text
 (within word:0 word:1 word:2)

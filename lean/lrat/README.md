@@ -1,12 +1,26 @@
 # Can a Rust SAT solver help prove a Shikaku rewrite?
 
+A *rewrite* replaces one expression with another. For a Shikaku
+comparison, we want to save instructions while preserving the
+decision for every pair of inputs.
+
+## How can Lean check a search it never ran?
+
+Lean describes a disagreement as a set of Boolean constraints. A
+[SAT solver](../../docs/SAT.md) looks for values that satisfy all
+of them. If it derives a contradiction, it can record the steps in
+a file called an *LRAT certificate*. Lean checks those steps against
+the constraints it built from the two expressions.
+
+## Remove a negation
+
 Take two unsigned words, `a = 12` and `b = 20`. Both `!(a <= b)` and
 `b < a` give false. Reversing the loads and changing the comparison
 saves one VM instruction. Forget to reverse the loads and the new
 program grants the request.
 
-[CheckLRAT.lean](../CheckLRAT.lean) describes a counterexample to the
-[shorter translation](../../docs/WITNESSES.md#can-we-discover-optimizations-offline).
+[CheckLRAT.lean](../CheckLRAT.lean) describes what would count as a
+counterexample to the [shorter translation](../../docs/WITNESSES.md#can-we-discover-optimizations-offline).
 [SMT-Rex][rex] and [our fork](../../rust/shikaku-sat/) both produce
 the same two refutations offline. Lean checks the evidence against formulas
 it builds itself. Neither a solver executable nor a new VM operation
