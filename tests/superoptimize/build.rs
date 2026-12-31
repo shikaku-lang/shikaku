@@ -12,8 +12,6 @@ use superoptimize_core::{Operation, Recipe};
 
 #[path = "../../rust/superoptimize-derive/src/emit.rs"]
 mod emit;
-#[path = "../../rust/superoptimize-derive/src/overflow.rs"]
-mod overflow;
 #[path = "../../rust/superoptimize/build.rs"]
 mod profile;
 #[path = "../../rust/superoptimize-derive/src/window.rs"]

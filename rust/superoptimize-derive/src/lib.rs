@@ -12,6 +12,7 @@ mod binary;
 mod bindings;
 mod certificate;
 mod emit;
+#[cfg(test)]
 mod overflow;
 mod window;
 

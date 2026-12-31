@@ -2,6 +2,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod boolean;
 mod checker;
 mod policy;
 mod search;

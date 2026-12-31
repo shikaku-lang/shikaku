@@ -4,6 +4,11 @@
 
 ### Added
 
+- Synthesize three-input Boolean functions with `boolean::synthesize`.
+  Use the 512-byte table for overflow tests and conditional selection
+  on all eleven profiles. Lean proves correctness and minimum update
+  counts for the entire table under the two-writable-register model.
+
 - Optimize clamped products of an `i32` and a signed Q15 or Q31
   coefficient. Check the emitted functions on all eleven profiles,
   including the fixed-count loops on Thumb-1 and RV32I.

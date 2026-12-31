@@ -20,7 +20,21 @@ Register a1 now holds `(y ^ x) & (x ^ z)`. A branch skips the correction when it
 | Blend | 24 | 10 | Public inputs, size |
 | XOR correction | 30 | 12 | Either input secret under `constant_time` |
 
-The [offline generator](src/main.rs) emits [three typed register updates](../../../rust/superoptimize-derive/src/overflow.rs) and the evidence used to check them. The macro uses the same updates across all eleven profiles. Rustc chooses the actual registers and instructions. The solver runs during regeneration and CI, with no new dependency for users of the attribute.
+The [offline solver](src/main.rs) emits [three typed register updates](../../../rust/superoptimize-derive/src/overflow.rs) and the evidence used to check them. A test compares both sequences with the independently generated table the macro uses on all eleven profiles. Rustc chooses the actual registers and instructions. The solver runs during regeneration and CI, with no new dependency for users of the attribute.
+
+## Can one search answer every three-input query?
+
+The [table generator](src/bin/boolean.rs) packs the eight input rows into bytes. In row `x + 2*y + 4*z`, X alternates every row, Y every two, and Z every four. Their initial values are therefore `0xaa`, `0xcc`, and `0xf0`. Each bitwise update executes all rows at once.
+
+Two programs reaching the same **pair** of X and Y bytes can run every suffix with the same result, since Z never changes. Remember the first path to each pair in breadth-first order. Only X is observed at the end, so the first program reaching a particular X wins that table entry. Keep exploring other pairs with the same X because the next step may read Y.
+
+| Minimum updates | 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Functions | 1 | 7 | 27 | 66 | 25 | 2 |
+
+No instruction can set bit zero, so `mask >> 1` indexes every possible answer. Place the length in the low three bits of a word. Append each instruction in five bits, in execution order, using `6*gate + 3*destination + source`. With gate order AND, OR, XOR and register order X, Y, Z, the largest legal code is 17. Five updates fit with four bits to spare. The resulting 128 words occupy 512 bytes.
+
+[Lean checks the packed table](../../../lean/superoptimize/Boolean.lean) independently. For example, replacing the empty program at `0xaa` with `X &= X` preserves every output but fails the minimum-length check. The table can synthesize both overflow predicates and a conditional selection. The SAT experiment below provides a second route to the overflow witnesses and a lower bound for a larger circuit grammar.
 
 ## How the search works
 
@@ -48,10 +62,12 @@ Start in `tests/solvers/sat-window`. The only dependency is the local solver. Us
 
 ```sh
 cargo test --offline --locked
+cargo run --offline --locked --bin boolean > table.rs
+diff -u ../../../rust/superoptimize-core/src/boolean/table.rs table.rs
 cargo run --release --offline --locked -- found
 ```
 
-Compare the generated module with the one compiled by Cargo. If it changes, review the register updates and remeasure the affected probes before updating the shipped file.
+Compare the generated SAT module with the macro's test fixture. If it changes, review the register updates and remeasure the affected probes before updating the shipped file.
 
 ```sh
 diff -u ../../../rust/superoptimize-derive/src/overflow.rs found/overflow.rs

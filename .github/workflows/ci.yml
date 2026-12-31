@@ -170,11 +170,12 @@ jobs:
           lake build
           # Regenerate both Rust methods and the VM fixtures kept under tests/.
           lake env lean -DwarningAsError=true --run Check.lean
-          # One offline run produces the macro's register updates, the two
-          # instruction witnesses, and all seven refutations. Do not
-          # reuse files from a previous run or trust a solver verdict.
+          # Independently regenerate the Boolean table and SAT witnesses.
+          # Check.lean also compares the proved words with the Rust array.
           generator=../../tests/solvers/sat-window/Cargo.toml
           cargo +stable test --locked --manifest-path "$generator"
+          cargo +stable run --locked --manifest-path "$generator" --bin boolean > .lake/table.rs
+          diff -u ../../rust/superoptimize-core/src/boolean/table.rs .lake/table.rs
           output="$(mktemp -d)/synthesis"
           cargo +stable run --locked --manifest-path "$generator" -- "$output"
           lake env lean -DwarningAsError=true --run Images.lean --synthesis "$output"
@@ -182,7 +183,7 @@ jobs:
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay both scalar rules and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Abs Overflow pi32v2.Window Policy Probe Source Saturation Subtract \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose BooleanLower Boolean Abs Overflow pi32v2.Window Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
             x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
             Product riscv.ProductLoop \
@@ -197,6 +198,11 @@ jobs:
             x86_64.Negate x86_64.Add x86_64.Scale \
             riscv.Instructions riscv.Negate riscv.Add riscv.Scale riscv.Halving riscv.ScaleByte \
             ShiftRule pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport Boolean -- \
+            Superoptimize.Boolean.size Superoptimize.Boolean.optimal \
+            Superoptimize.Boolean.addition Superoptimize.Boolean.subtraction \
+            Superoptimize.Boolean.selection Superoptimize.Boolean.blend > .lake/proofs.ndjson
+          nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Overflow -- \
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
             Superoptimize.Overflow.minimal Superoptimize.Overflow.sub_mask \
