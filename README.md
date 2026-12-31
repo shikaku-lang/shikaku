@@ -11,6 +11,15 @@
 Shikaku is an experimental declarative language for writing executable
 specifications alongside Rust.
 
+The central idea is simple: describe what makes an answer correct, and
+leave open the question of how to compute it.
+
+Shikaku can serve as an access control logic, a specification language
+for model checking Rust programs, or a foundation for program synthesis
+and superoptimization.
+
+## Example Use Case
+
 An account has used 90 bytes of its 100-byte quota. A storage service
 can accept a write of 10 bytes. One more byte would put the account
 over its limit. How can we state that [rule](examples/quota.shk) for
