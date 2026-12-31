@@ -48,6 +48,7 @@ Verification at tick 100 needs a fresh decision.
 
 Start with [a grant](#how-long-must-a-grant-last),
 find [a use added by a change](#did-the-new-grant-add-a-use),
+[leave the bytecode blank](#can-we-leave-the-bytecode-blank),
 try [a compiler in Lean](#can-a-checker-produce-a-compiler),
 [choose a grant in two passes](#can-we-choose-in-two-passes), run the
 [SAT experiment](#can-sat-find-a-program), or jump to the
@@ -482,6 +483,130 @@ The proof separates three questions.
   `emit` produces for the specialized tree. The [driver proofs](../lean/Shikaku/ByteCorrect.lean)
   cover both decisions and errors. Parsing and the Rust interpreter
   remain separate questions.
+
+### Can we leave the bytecode blank?
+
+Suppose we have lost the source of [the grant](../examples/grant.shk).
+We still know what the three inputs mean and which requests should
+pass. **Can we recover the program from its behavior?**
+
+In [WebSynth](INFLUENCES.md#emina-torlak-and-solver-aided-languages),
+an interpreter checks a path through a document. Leave the path open
+and ask which path retrieves the desired value. In our Lean experiment
+we leave the instruction bytes open. Keep the interpreter, supply the
+inputs, and ask which programs produce the specified decisions.
+
+Here is the entire grant specification. The host fixes the start at
+`word:0`, the lifetime at `word:1`, and the current tick at `word:2`.
+The sum is a natural number, even if it needs 65 bits.
+
+```lean
+def grant (f : Facts) : Bool :=
+  decide (f.words 0 ≤ f.words 2 ∧ f.words 2 < f.words 0 + f.words 1)
+```
+
+Give the program a budget of four instructions. At tick 39 the
+constant `true` works. Change one word at a time and it quickly fails.
+As a control, run the same search for [quota](../examples/quota.shk).
+Read the three words as bytes used, requested, and available in total.
+The first two must sum to at most the third.
+
+| Three words | Grant | Quota | What changed from the first row? |
+| --- | --- | --- | --- |
+| 10, 30, 39 | Allow | Deny | The age is 29. The sum is 40. |
+| 9, 30, 39 | Deny | Allow | Start one tick earlier, or use one fewer byte. |
+| 10, 29, 39 | Deny | Allow | Shorten the lifetime, or request one fewer byte. |
+| 10, 30, 40 | Deny | Allow | Reach the exclusive end, or raise the limit to the sum. |
+| 10, 30, 10 | Allow | Deny | Ask at the start, or lower the limit. |
+| 10, 30, 41 | Deny | Allow | Go past the end, or leave one byte spare. |
+
+#### One symbolic program for six requests
+
+In [SymbolicGrant.lean](../lean/SymbolicGrant.lean) the header is
+fixed. The body is one unknown 64-bit value. Four short instructions
+fit in it. Each occupies two bytes, an opcode followed by an operand.
+At every position we try the same 21 choices. These are the short
+instructions with operands 0 through 2 after excluding loads from
+the absent flag and identifier tables. The search has no prescribed
+load order or final comparison.
+
+For each request, try a step of the [ordinary VM](../lean/Shikaku/Compiler.lean)
+with each possible instruction. If a step fails, discard that branch.
+If it succeeds, keep the condition that the corresponding 16 bits
+encode that instruction and continue with the resulting stack. At
+the end require exactly one flag with the specified value. This
+builds a Boolean formula describing which bodies work for the request.
+
+**Use the same 64 bits in all six formulas.** With six independent
+bodies the solver could pick a different program for each request.
+We ask Lean's SAT-backed `bv_decide` for a counterexample to the claim
+that no single body works. The model supplies eight bytes. Decoded in
+order they are `word:0`, `word:1`, `word:2`, and `within`.
+
+#### How do we check the solver's answer?
+
+The solver found a candidate in a restricted alphabet. Could a wide
+literal work too? Is there a shorter program? Could the candidate
+fail somewhere we didn't look?
+
+The [independent proof](../lean/CheckSynthesis.lean) starts with any
+list of scalar instructions, including arbitrary constants. The first four
+rows show that changing any one of the three words can flip the
+answer. If a program never reads a particular word, both executions
+start with the same stack and every step preserves agreement. So it
+must read all three. A word load cannot finish the program because
+the result must be a single flag.
+
+That leaves six orders for the three loads. Only `within` and the three
+sum comparisons can consume three words and finish with one flag.
+Lean checks this against every instruction in
+[`step`](../lean/Shikaku/Compiler.lean). The proof of `restrict` is
+what lets us enumerate just 24 possibilities. The ordinary interpreter
+checks the remaining choices. This second search uses Lean's reduction
+and unification alone.
+
+**Four rows still leave two grant programs.** Swapping start and
+lifetime keeps the same end. At tick 10 the intended grant has just
+started, while the swapped one starts at 30. For quota, the first
+four rows let equality stand in for `<=`. The last row separates
+them. Swapping the addends still works on every input.
+
+```lean
+def inferGrant : {p : List Op // solve grant tests = [p]} := ⟨_, rfl⟩
+```
+
+Lean fills the underscore with the only survivor. Requiring a singleton
+would fail for quota. `inferQuota` asks for both answers instead.
+We chose the six inputs by hand. The specification computes the
+expected decisions. Neither search reads a source tree or calls the
+Shikaku compiler.
+
+Lean checks the SAT result against the independently inferred program
+by comparing every byte. The proof requires no assumption about the
+formula generator or the solver.
+
+**What do six examples prove?** `unique` says that with budget four,
+*any scalar byte string* that matches the six grant decisions must
+equal the inferred bytes. `minimum` rules out fewer than four
+instructions or fewer than 12 bytes, even with a larger budget.
+Separately, `replay` proves the inferred program implements the
+interval on **all** inputs. `finite` also covers short tables and
+insufficient budgets. For quota, `quota_iff` accounts for exactly
+two decoded instruction lists, and `quota_runs` proves both correct.
+CI checks the exported proofs with [Nanoda](AUDIT.md#a-second-implementation).
+These claims concern the Lean models. A different instruction set,
+budget, or specification would need its own argument.
+
+From `lean/`, after `lake build`, synthesize first and then ask the
+ordinary compiler for an independent comparison.
+
+```sh
+lake env lean -DwarningAsError=true -o .lake/build/lib/lean/CheckSynthesis.olean CheckSynthesis.lean
+lake env lean -DwarningAsError=true --run SymbolicGrant.lean
+lake env lean --run Main.lean inspect .lake/grant-synth.shkc
+lake env lean --run Main.lean compile ../examples/grant.shk ../grant.shkc
+cmp .lake/grant-synth.shkc ../grant.shkc
+```
 
 ### What would an optimizer choose?
 

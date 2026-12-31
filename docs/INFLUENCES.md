@@ -231,7 +231,8 @@ order on the solutions.
 (section 4.1), WebSynth checks whether a path through an HTML
 document retrieves a particular value. Keep the document and value
 fixed, make the path symbolic, and the same interpreter can help
-synthesize a scraper.
+synthesize a scraper. Try the [Lean experiment](WITNESSES.md#can-we-leave-the-bytecode-blank)
+that leaves a Shikaku program open and supplies the desired decisions.
 
 [Rosette's solver queries](https://docs.racket-lang.org/rosette-guide/ch_syntactic-forms_rosette.html)
 let a Racket program ask for a satisfying assignment (`solve`), a
