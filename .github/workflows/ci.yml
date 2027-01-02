@@ -186,10 +186,10 @@ jobs:
           lake env lean -DwarningAsError=true --run Images.lean
           # Replay both scalar rules and all instruction patterns on the Rust VM.
           cargo +stable test --locked --manifest-path ../../tests/superoptimize/Cargo.toml --test vm -- --include-ignored
-          LEAN_NUM_THREADS=1 lake env leanchecker --verbose BooleanLower Boolean BooleanCare BooleanPrefix \
+          LEAN_NUM_THREADS=1 lake env leanchecker --verbose Dependency BooleanLower Boolean BooleanCare BooleanPrefix \
             Abs Overflow pi32v2.Window Policy Probe Source Saturation Subtract \
             arm.Subtract aarch64.Subtract thumbv6m.Subtract thumbv7m.Subtract thumbv7em.Subtract \
-            x86.Subtract x86_64.Subtract riscv.Subtract pi32v2.Subtract \
+            x86.Subtract x86_64.Subtract riscv.Subtract riscv.Disclosure pi32v2.Subtract \
             Product riscv.ProductLoop \
             arm.Product aarch64.Product thumbv6m.Product thumbv7m.Product thumbv7em.Product \
             x86.Product x86_64.Product riscv.Product pi32v2.Product \
@@ -203,11 +203,14 @@ jobs:
             riscv.Instructions riscv.Negate riscv.Add riscv.Scale riscv.Halving riscv.ScaleByte \
             ShiftRule pi32v2.Arithmetic pi32v2.Fold pi32v2.Shift
           LEAN_ABORT_ON_PANIC=1 lake env leanexport BooleanPrefix -- \
+            Superoptimize.determines_iff Superoptimize.Determines.before Superoptimize.Determines.sample \
             Superoptimize.Boolean.size Superoptimize.Boolean.optimal \
             Superoptimize.Boolean.addition Superoptimize.Boolean.subtraction \
             Superoptimize.Boolean.selection Superoptimize.Boolean.blend \
             Superoptimize.Boolean.optimalCare Superoptimize.Boolean.blendOptimal \
-            Superoptimize.Boolean.optimalFrom Superoptimize.Boolean.blendFrom > .lake/proofs.ndjson
+            Superoptimize.Boolean.optimalFrom Superoptimize.Boolean.blendFrom \
+            Superoptimize.Boolean.budget_iff Superoptimize.Boolean.finish_iff \
+            Superoptimize.Boolean.prefix_complete > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Overflow -- \
             Superoptimize.Overflow.checked Superoptimize.Overflow.mask \
@@ -248,9 +251,12 @@ jobs:
             Superoptimize.Schedule.product15_correct Superoptimize.Schedule.product31_correct \
             > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
-          LEAN_ABORT_ON_PANIC=1 lake env leanexport Policy -- \
+          LEAN_ABORT_ON_PANIC=1 lake env leanexport riscv.Disclosure -- \
             Superoptimize.Policy.decision Superoptimize.Policy.improves_iff \
-            Superoptimize.Policy.optimal Superoptimize.Policy.certificate_sound > .lake/proofs.ndjson
+            Superoptimize.Policy.optimal Superoptimize.Policy.certificate_sound \
+            Superoptimize.RiscV.rv32imac_subtract_size_exec Superoptimize.RiscV.blend_trace_iff \
+            Superoptimize.RiscV.rv32imac_subtract_disclosure \
+            Superoptimize.RiscV.rv32imac_subtract_decision > .lake/proofs.ndjson
           nanoda_bin ../tools/nanoda.json
           LEAN_ABORT_ON_PANIC=1 lake env leanexport Source -- \
             Superoptimize.Probe.sound Superoptimize.CompiledPattern.agrees \
